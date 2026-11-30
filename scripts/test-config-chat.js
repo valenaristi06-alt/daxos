@@ -178,6 +178,30 @@ async function main() {
   const noAdmin = await req('POST', `/admin/api/config-chat-flag/${A.bizId}`, { enabled: false }, { cookie: A.cookie });
   assert(noAdmin.status === 401 || noAdmin.status === 403, 'sin admin → bloqueado');
 
+  // ── (g) Cuenta recién creada, sin negocio guardado: el chat aparece igual ──
+  // Bug real (30/11): una cuenta nueva no veía el chat hasta tocar "Guardar todo".
+  console.log('\nSuite (g): cuenta nueva sin negocio');
+  const rg = await req('POST', '/auth/register', { email: 'nuevo@t.com', password: 'Passw0rd!test' });
+  const gCookie = rg.sc[0].split(';')[0];
+  assert(!db.prepare('SELECT business_id FROM users WHERE email = ?').get('nuevo@t.com').business_id, 'cuenta nueva arranca sin negocio');
+  const gst = await req('GET', '/api/config-chat/state', null, { cookie: gCookie });
+  assert(gst.status === 200 && gst.body.enabled === true, 'state.enabled=true sin negocio guardado');
+  assert(gst.body.next_question && gst.body.next_question.id === 'nombre', 'sin negocio → primero pregunta el nombre');
+  assert(!db.prepare('SELECT business_id FROM users WHERE email = ?').get('nuevo@t.com').business_id, 'mirar el chat no crea negocio');
+  const gFake = JSON.stringify([{ field: 'business_context', value: 'Consultorio odontológico', source: 'texto', confidence: 0.7 }]);
+  const ging = await req('POST', '/api/config-chat/ingest', null, { cookie: gCookie, ...multipart({ _fakeDraft: gFake }) });
+  assert(ging.status === 200, 'ingest sin negocio previo → 200 (antes 400 → "No pude leer eso")');
+  const gUser = db.prepare('SELECT business_id FROM users WHERE email = ?').get('nuevo@t.com');
+  assert(!!gUser.business_id, 'el primer mensaje crea y vincula el negocio');
+  assert(db.prepare('SELECT config_chat_enabled FROM businesses WHERE id = ?').get(gUser.business_id).config_chat_enabled === 1, 'nace con el configurador prendido');
+  assert(ging.body.next_question && ging.body.next_question.id === 'nombre', 'el texto no traía nombre → lo pregunta');
+  const gans = await req('POST', '/api/config-chat/answer', { field: 'name', value: 'Dental Center' }, { cookie: gCookie });
+  assert(gans.body.next_question && gans.body.next_question.id === 'horario', 'con nombre → sigue con horario');
+  const ging2 = await req('POST', '/api/config-chat/ingest', null, { cookie: gCookie, ...multipart({ _fakeDraft: gFake }) });
+  assert(ging2.status === 200 && db.prepare('SELECT COUNT(*) AS n FROM users u JOIN businesses b ON b.id = u.business_id WHERE u.email = ?').get('nuevo@t.com').n === 1, 'segundo mensaje no crea otro negocio');
+  await req('POST', '/api/config-chat/apply', {}, { cookie: gCookie });
+  assert(db.prepare('SELECT name FROM businesses WHERE id = ?').get(gUser.business_id).name === 'Dental Center', 'aplicar guarda el nombre en el negocio');
+
   console.log(`\n── Resultados ── passed=${passed} failed=${failed}`);
   db.close(); serverProc.kill();
   process.exit(failed > 0 ? 1 : 0);

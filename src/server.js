@@ -1335,8 +1335,22 @@ app.post('/admin/api/config-chat-flag/:id', requireAdmin, (req, res) => {
   res.json({ ok: true, config_chat_enabled: enabled ? 1 : 0 });
 });
 
+// Cuenta recién creada: todavía no tiene negocio (se creaba recién al tocar "Guardar todo"),
+// así que el chat no aparecía justo cuando más se necesita. Al primer uso del chat se crea
+// un negocio vacío (nace con el configurador prendido) y se vincula al usuario.
+function _ccEnsureBusiness(user) {
+  if (user.business_id) return getBusinessById(user.business_id);
+  const fresh = getUserById(user.id);
+  if (fresh?.business_id) { user.business_id = fresh.business_id; return getBusinessById(fresh.business_id); }
+  const business = upsertBusiness({ name: '' });
+  setUserBusiness(user.id, business.id);
+  user.business_id = business.id;
+  return business;
+}
+
 function _ccContext(user, business) {
   return {
+    needsName: !(business && business.name && String(business.name).trim()),
     userPhone: user?.phone || null,
     bookingEnabled: !!(business && business.booking_enabled),
     hasSalesExamples: !!(business && Array.isArray(business.sales_examples) && business.sales_examples.length),
@@ -1346,7 +1360,11 @@ function _ccContext(user, business) {
 // Estado: flag, plan (para audio), borrador, resumen, próxima pregunta, si ya está configurado.
 app.get('/api/config-chat/state', requireAuth, (req, res) => {
   const user = getUserById(reqUserId(req));
-  if (!user?.business_id) return res.status(400).json({ error: 'Configurá tu negocio primero.' });
+  if (!user) return res.status(400).json({ error: 'Configurá tu negocio primero.' });
+  if (!user.business_id) {
+    // Cuenta nueva sin negocio: el chat se muestra igual (el negocio se crea al primer mensaje).
+    return res.json({ enabled: true, plan_allows_voice: false, configured: false, draft: [], summary: [], next_question: configChat.nextQuestion([], _ccContext(user, null)) });
+  }
   const business = getBusinessById(user.business_id);
   if (!business?.config_chat_enabled) return res.json({ enabled: false });
   const rows = getConfigDraft(user.business_id);
@@ -1365,8 +1383,8 @@ app.get('/api/config-chat/state', requireAuth, (req, res) => {
 // Ingesta: texto / url / audio / imágenes → lector → borrador.
 app.post('/api/config-chat/ingest', requireAuth, configChatUpload.fields([{ name: 'audio', maxCount: 1 }, { name: 'images', maxCount: 5 }]), async (req, res) => {
   const user = getUserById(reqUserId(req));
-  if (!user?.business_id) return res.status(400).json({ error: 'Configurá tu negocio primero.' });
-  const business = getBusinessById(user.business_id);
+  if (!user) return res.status(400).json({ error: 'Configurá tu negocio primero.' });
+  const business = _ccEnsureBusiness(user);
   if (!business?.config_chat_enabled) return res.status(403).json({ error: 'No habilitado.' });
   try {
     const inputs = {};
@@ -1399,8 +1417,8 @@ app.post('/api/config-chat/ingest', requireAuth, configChatUpload.fields([{ name
 // Respuesta a una pregunta (texto o botón). Guarda en el borrador con origen "respuesta".
 app.post('/api/config-chat/answer', requireAuth, async (req, res) => {
   const user = getUserById(reqUserId(req));
-  if (!user?.business_id) return res.status(400).json({ error: 'Configurá tu negocio primero.' });
-  const business = getBusinessById(user.business_id);
+  if (!user) return res.status(400).json({ error: 'Configurá tu negocio primero.' });
+  const business = _ccEnsureBusiness(user);
   if (!business?.config_chat_enabled) return res.status(403).json({ error: 'No habilitado.' });
   const field = String(req.body?.field || '').trim();
   let value = req.body?.value;

@@ -42,6 +42,8 @@ const BLOCKS = [
 
 // Preguntas en orden. cond(draftMap, ctx) === true → ya lo sabe, no se pregunta.
 const QUESTIONS = [
+  // Solo si el negocio todavía no tiene nombre (cuenta nueva) y el texto no lo trajo.
+  { id: 'nombre', field: 'name', text: '¿Cómo se llama tu negocio?', type: 'text', has: (d, ctx) => !!d.name || !ctx.needsName },
   { id: 'que_vende', field: 'business_context', text: '¿Qué vendés o qué servicio das?', type: 'text', has: (d) => !!d.business_context },
   { id: 'horario', field: 'business_hours', text: '¿En qué horario atendés?', type: 'buttons', options: ['Lun a vie 9 a 18', 'Lun a sáb', 'Siempre', 'Otro'], has: (d) => !!d.business_hours },
   { id: 'da_precios', field: 'da_precios', text: '¿Podés dar precios?', type: 'buttons', options: ['Sí', 'Algunos', 'No'], has: (d) => !!d.pricing_info || !!d.da_precios },
