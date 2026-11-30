@@ -46,6 +46,7 @@ const INFO_TOOL = {
       ubicacion: { type: ['string', 'null'] },
       tono: { type: ['string', 'null'], description: 'formal | informal | neutro' },
       publico: { type: ['string', 'null'] },
+      reglas_asistente: { type: 'array', items: { type: 'string' }, description: 'instrucciones que el dueño le da al asistente sobre CÓMO actuar o hablar (ej: "no des turnos con día y hora", "si alguien tiene dolor pasalo al equipo", "no diagnostiques", "cerrá invitando a agendar", qué datos pedir antes de derivar). Una por ítem, fiel al texto. Si no hay, [].' },
     },
     required: [],
   },
@@ -77,8 +78,52 @@ const PRODUCTS_TOOL = {
   },
 };
 
+// El modelo, con textos largos, a veces devuelve un array como string JSON
+// ("[\"a\", \"b\"]") o un string suelto donde iba un array, o un objeto donde iba
+// un string. Eso rompía el lector entero ("No pude leer eso"). Acá se normaliza
+// cada campo al tipo que pide el esquema; lo que no se puede normalizar se descarta.
+function _parseJsonish(v) {
+  if (typeof v !== 'string') return v;
+  const t = v.trim();
+  if (!/^[\[{]/.test(t)) return v;
+  try { return JSON.parse(t); } catch { return v; }
+}
+function _toText(v) {
+  if (v == null) return null;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(_toText).filter(Boolean).join('; ') || null;
+  if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${k}: ${_toText(x) ?? ''}`).join('; ') || null;
+  return null;
+}
+function _coerceToSchema(data, tool) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+  const props = (tool && tool.input_schema && tool.input_schema.properties) || {};
+  const out = { ...data };
+  for (const [key, spec] of Object.entries(props)) {
+    if (!(key in out) || out[key] == null) continue;
+    const types = [].concat(spec.type || []);
+    let v = out[key];
+    if (types.includes('array')) {
+      v = _parseJsonish(v);
+      if (typeof v === 'string') v = v.split(/\n+/).map((x) => x.replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean);
+      else if (v && typeof v === 'object' && !Array.isArray(v)) v = [v];
+      if (!Array.isArray(v)) { delete out[key]; continue; }
+      const itemType = spec.items && spec.items.type;
+      if (itemType === 'string') v = v.map(_toText).filter(Boolean);
+      else if (itemType === 'object') v = v.map(_parseJsonish).filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+      out[key] = v;
+    } else if (types.includes('boolean')) {
+      out[key] = v === true || v === 'true';
+    } else if (types.includes('string')) {
+      out[key] = _toText(v);
+    }
+  }
+  return out;
+}
+
 // Parseo robusto vía tool use. Captura stop_reason (para distinguir truncado por tokens).
-async function _extractWithTool(messages, tool, { logCost, event, onDebug, maxTokens = 1200 } = {}) {
+async function _extractWithTool(messages, tool, { logCost, event, onDebug, maxTokens = 4096 } = {}) {
   const resp = await _client.messages.create({
     model: EXTRACT_MODEL,
     max_tokens: maxTokens,
@@ -89,9 +134,10 @@ async function _extractWithTool(messages, tool, { logCost, event, onDebug, maxTo
   if (logCost) logCost({ event, inTokens: resp.usage.input_tokens, outTokens: resp.usage.output_tokens });
 
   const block = resp.content.find((c) => c.type === 'tool_use' && c.name === tool.name);
+  if (resp.stop_reason === 'max_tokens') console.warn('[reader] respuesta cortada por max_tokens (' + tool.name + ')');
   if (block && block.input && typeof block.input === 'object') {
     if (onDebug) onDebug({ tool: tool.name, via: 'tool_use', stop_reason: resp.stop_reason, raw: JSON.stringify(block.input).slice(0, 2000), parsed: true });
-    return block.input;
+    return _coerceToSchema(block.input, tool);
   }
   const textRaw = (resp.content.find((c) => c.type === 'text')?.text || '').trim();
   const cleaned = textRaw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
@@ -100,7 +146,7 @@ async function _extractWithTool(messages, tool, { logCost, event, onDebug, maxTo
     const data = JSON.parse(match ? match[0] : cleaned);
     if (typeof data !== 'object' || Array.isArray(data)) throw new Error('no es un objeto');
     if (onDebug) onDebug({ tool: tool.name, via: 'texto', stop_reason: resp.stop_reason, raw: textRaw.slice(0, 2000), parsed: true });
-    return data;
+    return _coerceToSchema(data, tool);
   } catch (e) {
     if (onDebug) onDebug({ tool: tool.name, via: 'texto', stop_reason: resp.stop_reason, raw: textRaw.slice(0, 2000), parsed: false, error: e.message });
     console.error('[reader] no se pudo extraer JSON (' + tool.name + '):', e.message, '| raw[0..200]:', textRaw.slice(0, 200));
@@ -113,8 +159,12 @@ async function _extractWithTool(messages, tool, { logCost, event, onDebug, maxTo
 async function extractBusinessData(pages, logCost, opts = {}) {
   const combined = pages.map((p) => `=== ${p.url} ===\n${p.text}`).join('\n\n').slice(0, 30_000);
   const msgs = [{ role: 'user', content: combined }];
-  const info = await _extractWithTool(msgs, INFO_TOOL, { logCost, event: 'extract_info', onDebug: opts.onDebug, maxTokens: 2000 });
-  const prod = await _extractWithTool(msgs, PRODUCTS_TOOL, { logCost, event: 'extract_products', onDebug: opts.onDebug, maxTokens: 2000 });
+  // En paralelo (antes iban una detrás de otra: el doble de espera con textos largos).
+  // 4096 tokens de salida: con 2000 una clínica con muchos precios/reglas se cortaba.
+  const [info, prod] = await Promise.all([
+    _extractWithTool(msgs, INFO_TOOL, { logCost, event: 'extract_info', onDebug: opts.onDebug, maxTokens: 4096 }),
+    _extractWithTool(msgs, PRODUCTS_TOOL, { logCost, event: 'extract_products', onDebug: opts.onDebug, maxTokens: 4096 }),
+  ]);
   return { ...info, productos: Array.isArray(prod.productos) ? prod.productos : [] };
 }
 
@@ -239,6 +289,7 @@ function _isEmpty(v) {
 
 // Pura y exportada para testear sin red.
 function mapToDraft(data, source = 'web') {
+  data = _coerceToSchema(_coerceToSchema(data, INFO_TOOL), PRODUCTS_TOOL);
   const rows = [];
   const add = (field, value, confidence, needs_confirm = 0) => {
     if (_isEmpty(value)) return;
@@ -310,6 +361,7 @@ function mapToDraft(data, source = 'web') {
   if (!_isEmpty(data.medios_pago)) rules.push(`Medios de pago: ${data.medios_pago}`);
   if (!_isEmpty(data.cambios_devoluciones)) rules.push(`Cambios y devoluciones: ${data.cambios_devoluciones}`);
   if (!_isEmpty(data.personalizados)) rules.push(`A medida / personalizados: ${data.personalizados}`);
+  for (const r of (data.reglas_asistente || [])) if (!_isEmpty(r)) rules.push(`- ${String(r).trim()}`);
   add('owner_rules', rules.join('\n'), 0.4);
 
   // Documentos que el asistente lee: preguntas frecuentes / políticas.
@@ -350,7 +402,17 @@ async function buildDraft(inputs = {}, opts = {}) {
   const primarySource = url ? 'web' : text ? 'texto' : audios && audios.length ? 'audio' : 'web';
 
   const rows = [];
-  if (pages.length) rows.push(...mapToDraft(await extract(pages, opts.logCost), primarySource));
+  if (pages.length) {
+    try {
+      rows.push(...mapToDraft(await extract(pages, opts.logCost), primarySource));
+    } catch (e) {
+      // Si lo que pegó el dueño no se pudo ordenar, no lo rebotamos: guardamos el texto
+      // tal cual como "qué hacés" (el asistente lo lee igual) y el resto se pregunta.
+      if (!(text && text.trim())) throw e;
+      console.error('[reader] extracción falló, se guarda el texto crudo:', e.message);
+      rows.push({ field: 'business_context', value: text.trim().slice(0, 30_000), source: 'texto', confidence: 0.3, needs_confirm: 1 });
+    }
+  }
   if (images && images.length) rows.push(...mapToDraft(await extractImages(images, opts.logCost), 'imagen'));
   if (url) rows.push({ field: 'website_url', value: url, source: 'texto', confidence: 1, needs_confirm: 0 });
 
