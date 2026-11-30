@@ -1,0 +1,236 @@
+'use strict';
+
+// Horario de atención: el ÚNICO formato que guardan el panel y la agenda es JSON
+// { "<día 0=dom … 6=sáb>": [["HH:MM","HH:MM"], …] } (máx 3 tramos por día).
+// Este módulo valida ese formato y convierte texto libre ("Lun a vie 9 a 18, sáb 9 a 13")
+// SOLO cuando la conversión es segura. Si hay cualquier duda devuelve { ok:false } y el
+// configurador lo pregunta con botones. Nunca adivina.
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+// Devuelve null si es válido, o el mensaje de error (mismo texto que usaba server.js).
+function validateHoursJSON(raw) {
+  let parsed;
+  try { parsed = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return 'business_hours: JSON inválido.'; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'business_hours: debe ser un objeto.';
+  for (const [dayStr, slots] of Object.entries(parsed)) {
+    const day = parseInt(dayStr, 10);
+    if (isNaN(day) || day < 0 || day > 6 || String(day) !== String(dayStr).trim()) return `business_hours: día inválido "${dayStr}" (use 0=dom … 6=sáb).`;
+    if (!Array.isArray(slots)) return `business_hours: día ${dayStr}: los tramos deben ser un array.`;
+    if (slots.length > 3) return `business_hours: día ${dayStr}: máximo 3 tramos.`;
+    for (const slot of slots) {
+      if (!Array.isArray(slot) || slot.length !== 2) return `business_hours: día ${dayStr}: tramo inválido (use ["HH:MM","HH:MM"]).`;
+      const [s, e] = slot;
+      if (!HHMM_RE.test(s)) return `business_hours: día ${dayStr}: hora inválida "${s}" (use HH:MM).`;
+      if (!HHMM_RE.test(e)) return `business_hours: día ${dayStr}: hora inválida "${e}" (use HH:MM).`;
+      if (s === e) return `business_hours: día ${dayStr}: inicio y fin no pueden ser iguales.`;
+    }
+  }
+  return null;
+}
+
+function isValidHoursJSON(raw) {
+  if (raw == null || raw === '') return false;
+  return validateHoursJSON(raw) === null;
+}
+
+// JSON canónico: días ordenados, tramos ordenados. Para comparar y guardar.
+function canonicalHours(raw) {
+  const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const out = {};
+  for (const k of Object.keys(obj).map(Number).sort((a, b) => a - b)) {
+    out[String(k)] = [...obj[k]].map((s) => [s[0], s[1]]).sort((a, b) => a[0].localeCompare(b[0]));
+  }
+  return JSON.stringify(out);
+}
+
+// ── Texto libre → JSON ────────────────────────────────────────────────────────
+
+const _strip = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+// Palabras de día (sin tildes). Las letras sueltas solo valen en rangos compactos (L a V, L-V).
+const DAY_WORDS = [
+  [1, ['lunes', 'lun', 'lu']],
+  [2, ['martes', 'mar', 'ma']],
+  [3, ['miercoles', 'mier', 'mie', 'mi', 'x']],
+  [4, ['jueves', 'jue', 'ju']],
+  [5, ['viernes', 'vie', 'vi']],
+  [6, ['sabados', 'sabado', 'sab', 'sa']],
+  [0, ['domingos', 'domingo', 'dom', 'do']],
+];
+const LETTERS = { l: 1, m: 2, x: 3, j: 4, v: 5, s: 6, d: 0 };
+const WORD_TO_DAY = {};
+for (const [d, ws] of DAY_WORDS) for (const w of ws) WORD_TO_DAY[w] = d;
+const DAY_ALT = Object.keys(WORD_TO_DAY).sort((a, b) => b.length - a.length).join('|');
+const DAY_TOKEN = `(?:${DAY_ALT})\\.?`;
+
+function _wordDay(tok) {
+  const t = tok.replace(/\.$/, '');
+  return WORD_TO_DAY[t] != null ? WORD_TO_DAY[t] : null;
+}
+function _range(a, b) {
+  // Lunes(1)…Domingo(0): el orden de la semana uruguaya es 1,2,3,4,5,6,0.
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const ia = order.indexOf(a), ib = order.indexOf(b);
+  if (ia < 0 || ib < 0 || ib < ia) return null;
+  return order.slice(ia, ib + 1);
+}
+
+// Encuentra expresiones de días en un texto ya normalizado. Devuelve [{start,end,days}].
+function _findDayExprs(t) {
+  const found = [];
+  const push = (m, days) => { if (days && days.length) found.push({ start: m.index, end: m.index + m[0].length, days }); };
+  let m;
+  // "todos los dias" / "toda la semana"
+  const allRe = /\b(todos los dias|toda la semana|de lunes a domingo|lunes a domingo)\b/g;
+  while ((m = allRe.exec(t))) push(m, [0, 1, 2, 3, 4, 5, 6]);
+  // Rango con palabras: "lunes a viernes", "lun-vie", "de lun. a sab."
+  const rangeRe = new RegExp(`\\b(${DAY_TOKEN})\\s*(?:a|al|-|–|—|hasta)\\s*(${DAY_TOKEN})(?![a-z])`, 'g');
+  while ((m = rangeRe.exec(t))) push(m, _range(_wordDay(m[1]), _wordDay(m[2])));
+  // Rango compacto con letras: "L a V", "L-S"
+  const letterRe = /\b([lmxjvsd])\s*(?:a|-|–)\s*([lmxjvsd])\b/g;
+  while ((m = letterRe.exec(t))) push(m, _range(LETTERS[m[1]], LETTERS[m[2]]));
+  // Días sueltos: "lunes", "sabados", "mie." — abreviaturas de 1-2 letras solo valen en rangos.
+  const singleRe = new RegExp(`\\b(${DAY_TOKEN})(?![a-z])`, 'g');
+  while ((m = singleRe.exec(t))) {
+    const tok = m[1].replace(/\.$/, '');
+    if (tok.length < 3) continue;
+    push(m, [_wordDay(m[1])]);
+  }
+  // Quitar solapados (gana el primero que empieza y el más largo).
+  found.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+  const out = [];
+  for (const f of found) {
+    const last = out[out.length - 1];
+    if (last && f.start < last.end) continue;
+    out.push(f);
+  }
+  // Unir enumeraciones contiguas: "lunes, miercoles y viernes".
+  const merged = [];
+  for (const f of out) {
+    const last = merged[merged.length - 1];
+    if (last && /^\s*(,|y|e)\s*$/.test(t.slice(last.end, f.start))) {
+      last.days = [...new Set([...last.days, ...f.days])];
+      last.end = f.end;
+    } else merged.push({ ...f });
+  }
+  return merged;
+}
+
+function _toHHMM(h, min, mer) {
+  let hh = parseInt(h, 10);
+  const mm = min != null ? parseInt(min, 10) : 0;
+  if (isNaN(hh) || isNaN(mm) || mm > 59) return null;
+  if (mer) {
+    if (hh < 1 || hh > 12) return null;
+    if (mer === 'pm' && hh !== 12) hh += 12;
+    if (mer === 'am' && hh === 12) hh = 0;
+  }
+  if (hh === 24 && mm === 0) return '23:59';
+  if (hh > 23) return null;
+  return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+}
+
+// Tramos horarios dentro de un segmento: "de 9 a 13 y de 15 a 19", "9:00-18:00", "8.30 a 17 hs".
+// Devuelve { slots, rest } (rest = el segmento sin los tramos) o null si un tramo es raro.
+const SLOT_RE = /(?:de|desde)?\s*(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*(?:hs?\.?|horas)?\s*(?:a|al|-|–|—|hasta)\s*(?:las\s*)?(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*(?:hs?\.?|horas)?/g;
+function _findSlots(seg) {
+  const slots = [];
+  let bad = false;
+  const rest = seg.replace(SLOT_RE, (all, h1, m1, a1, h2, m2, a2) => {
+    const mer1 = a1 ? a1.replace(/\./g, '') : null;
+    const mer2 = a2 ? a2.replace(/\./g, '') : null;
+    let s = _toHHMM(h1, m1, mer1 || mer2);
+    const e = _toHHMM(h2, m2, mer2);
+    // "8 a 5 pm" → 08:00–17:00
+    if (s && e && s >= e && !mer1 && mer2 === 'pm') s = _toHHMM(h1, m1, 'am');
+    if (!s || !e || s >= e) { bad = true; return ' '; } // nocturno o raro → no es seguro
+    slots.push([s, e]);
+    return ' ';
+  });
+  if (bad) return null;
+  return { slots, rest };
+}
+
+// Convierte texto libre a JSON del panel. { ok:true, value } o { ok:false, reason }.
+function parseHoursText(text) {
+  if (text == null) return { ok: false, reason: 'vacío' };
+  if (typeof text !== 'string') {
+    try { if (isValidHoursJSON(text)) return { ok: true, value: canonicalHours(text) }; } catch (_) {}
+    return { ok: false, reason: 'formato' };
+  }
+  const raw = text.trim();
+  if (!raw) return { ok: false, reason: 'vacío' };
+  // Ya es JSON válido.
+  if (raw.startsWith('{')) {
+    if (isValidHoursJSON(raw)) return { ok: true, value: canonicalHours(raw) };
+    return { ok: false, reason: 'json inválido' };
+  }
+  const t = _strip(raw).replace(/\s+/g, ' ');
+
+  // 24 horas todos los días.
+  if (/\b(24 ?(hs?|horas)|las 24 horas|siempre abierto|abierto siempre)\b/.test(t)) {
+    const dx = _findDayExprs(t);
+    const hasOtherTimes = /\d{1,2}[:.h]\d{2}|\b\d{1,2}\s*(a|-|–)\s*\d{1,2}\b/.test(t.replace(/24 ?(hs?|horas)/g, ''));
+    if (hasOtherTimes) return { ok: false, reason: '24h mezclado con otros horarios' };
+    const days = dx.length ? [...new Set(dx.flatMap((d) => d.days))] : [0, 1, 2, 3, 4, 5, 6];
+    const obj = {};
+    for (const d of days) obj[d] = [['00:00', '23:59']];
+    return { ok: true, value: canonicalHours(obj) };
+  }
+
+  const exprs = _findDayExprs(t);
+  if (!exprs.length) return { ok: false, reason: 'sin días' };
+  // Texto antes del primer día con números → horario sin día claro.
+  if (/\d/.test(t.slice(0, exprs[0].start))) return { ok: false, reason: 'horas sin día' };
+
+  const obj = {};
+  for (let i = 0; i < exprs.length; i++) {
+    const seg = t.slice(exprs[i].end, i + 1 < exprs.length ? exprs[i + 1].start : t.length);
+    if (/\b(cerrado|cerramos|no (abrimos|atendemos))\b/.test(seg) && !/\d/.test(seg)) continue; // ese día no abre
+    if (/\bferiad/.test(seg) && !/\d/.test(seg)) continue;
+    const r = _findSlots(seg);
+    if (!r) return { ok: false, reason: 'tramo inválido' };
+    if (!r.slots.length) return { ok: false, reason: 'día sin horario' };
+    // Números sueltos que no son parte de un tramo (ej "9 a 13 y 15") → dudoso.
+    if (/\d/.test(r.rest)) return { ok: false, reason: 'números sin entender' };
+    for (const d of exprs[i].days) {
+      obj[d] = [...(obj[d] || []), ...r.slots];
+      if (obj[d].length > 2) return { ok: false, reason: 'más de 2 tramos (el panel admite 2 por día)' };
+    }
+  }
+  if (!Object.keys(obj).length) return { ok: false, reason: 'sin tramos' };
+  if (validateHoursJSON(obj)) return { ok: false, reason: 'inválido' };
+  // Tramos solapados en un mismo día → dudoso.
+  for (const slots of Object.values(obj)) {
+    const s = [...slots].sort((a, b) => a[0].localeCompare(b[0]));
+    for (let i = 1; i < s.length; i++) if (s[i][0] < s[i - 1][1]) return { ok: false, reason: 'tramos solapados' };
+  }
+  return { ok: true, value: canonicalHours(obj) };
+}
+
+// Une dos horarios (por día; lo nuevo reemplaza el día). Para confirmaciones sueltas.
+function mergeHours(baseJSON, addJSON) {
+  const base = baseJSON && isValidHoursJSON(baseJSON) ? JSON.parse(baseJSON) : {};
+  const add = JSON.parse(addJSON);
+  return canonicalHours({ ...base, ...add });
+}
+
+const DAY_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+// "Lun a Vie 09:00–18:00 · Sáb 09:00–13:00" (para el chat).
+function describeHours(json) {
+  if (!isValidHoursJSON(json)) return '';
+  const obj = JSON.parse(json);
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const groups = [];
+  for (const d of order) {
+    if (!obj[d]) continue;
+    const key = obj[d].map((s) => `${s[0]}–${s[1]}`).join(' y ');
+    const last = groups[groups.length - 1];
+    if (last && last.key === key && order.indexOf(last.to) === order.indexOf(d) - 1) last.to = d;
+    else groups.push({ from: d, to: d, key });
+  }
+  return groups.map((g) => (g.from === g.to ? DAY_SHORT[g.from] : `${DAY_SHORT[g.from]} a ${DAY_SHORT[g.to]}`) + ' ' + g.key).join(' · ');
+}
+
+module.exports = { validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };

@@ -239,11 +239,16 @@ const mockArtesanias = async () => ({
   let dr, threw = null;
   try { dr = await reader.buildDraft({ text: dental }, { extract: mockDentalStringy }); } catch (e) { threw = e; }
   assert(!threw, 'arrays como string JSON no rompen el lector' + (threw ? ` (${threw.message})` : ''));
-  assert(seenText === dental, 'el texto llega entero al modelo (sin cortar)');
+  assert(seenText.length > 3000 && seenText.includes('Ajustes mensuales') && seenText.includes('CÓMO QUEREMOS QUE HABLE'), 'el texto llega entero al modelo (sin cortar)');
+  assert(!/CONFIRMAR/i.test(seenText) && !seenText.includes('$13.800'), 'lo marcado [CONFIRMAR] NO va al modelo');
+  const confItems = (dr || []).filter((r) => /^confirmar\./.test(r.field)).map((r) => r.value);
+  assert(confItems.length === 4, `4 ítems [CONFIRMAR] como preguntas (${confItems.length})`);
+  assert(confItems[0] === 'Ortodoncia (brackets) — Metálicos: $13.800 (1 persona) / $15.800 (2 personas)', 'ítem con el título de su sección');
+  assert(confItems[3] === 'Placas para bruxismo (precio a confirmar)', '[CONFIRMAR precio] → dato que falta');
   const dg = (f) => (dr || []).find((r) => r.field === f)?.value;
   assert(/Dental Center/.test(dg('name') || ''), 'nombre: Dental Center');
   assert(/Prótesis completa superior — \$25\.000/.test(dg('pricing_info') || ''), 'precios leídos aunque vengan como string');
-  assert(/Lunes a miércoles/.test(dg('business_hours') || ''), 'horario sale de las sedes');
+  assert(dg('business_hours') === '{"1":[["10:00","13:00"]],"2":[["10:00","13:00"]],"3":[["10:00","13:00"]],"4":[["15:30","20:30"]],"5":[["15:30","20:30"]]}', 'horario de las 2 sedes → JSON estructurado (días sin pisarse)');
   assert(/radiológico/.test(dg('reference_docs') || ''), 'preguntas frecuentes guardadas');
   assert(/no des turnos/i.test(dg('owner_rules') || '') && /dolor/i.test(dg('owner_rules') || ''), 'reglas del dueño para el asistente → instrucciones libres');
   assert(/sin interés; transferencia/.test(dg('owner_rules') || ''), 'medios de pago como lista → texto');
@@ -252,12 +257,13 @@ const mockArtesanias = async () => ({
   // Si el modelo falla del todo, el texto pegado no se rebota: queda guardado tal cual.
   const fb = await reader.buildDraft({ text: dental }, { extract: async () => { throw new Error('modelo caído'); } });
   const fbCtx = fb.find((r) => r.field === 'business_context');
-  assert(fbCtx && fbCtx.value === dental && fbCtx.needs_confirm === 1, 'modelo caído + texto → se guarda el texto crudo (a confirmar)');
+  assert(fbCtx && fbCtx.value.length > 3000 && !/CONFIRMAR/.test(fbCtx.value), 'modelo caído + texto → se guarda el texto crudo (sin lo marcado [CONFIRMAR])');
+  assert(fb.filter((r) => /^confirmar\./.test(r.field)).length === 4, 'modelo caído → los [CONFIRMAR] igual quedan como preguntas');
   let urlThrew = false;
   try { await reader.buildDraft({ url: 'https://x.uy' }, { fetch: async (u) => ({ url: u, text: 'hola' }), extract: async () => { throw new Error('caído'); } }); } catch { urlThrew = true; }
   assert(urlThrew, 'solo URL + modelo caído → sigue avisando el error (no hay texto que guardar)');
 
-  console.log(`\n── Resultados ── passed=${passed} failed=${failed}`);
+  console.log(`\n── Resultados ── ${passed} passed, ${failed} failed`);
   db.closeDb && db.closeDb();
   process.exit(failed > 0 ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

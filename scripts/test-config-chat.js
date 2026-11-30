@@ -55,9 +55,10 @@ function pureTests() {
   assert(nq && nq.id === 'que_vende', 'primera pregunta = qué vende');
   nq = cc.nextQuestion([{ field: 'business_context', value: 'x' }], {});
   assert(nq && nq.id === 'horario', 'con business_context → pregunta horario');
-  nq = cc.nextQuestion([{ field: 'business_context', value: 'x' }, { field: 'business_hours', value: 'L-V' }, { field: 'pricing_info', value: '$1' }], { userPhone: '099' });
+  const LV = '{"1":[["09:00","18:00"]],"2":[["09:00","18:00"]],"3":[["09:00","18:00"]],"4":[["09:00","18:00"]],"5":[["09:00","18:00"]]}';
+  nq = cc.nextQuestion([{ field: 'business_context', value: 'x' }, { field: 'business_hours', value: LV }, { field: 'pricing_info', value: '$1' }], { userPhone: '099' });
   assert(nq && nq.id === 'pagos', 'con contexto+horario+precios+tel → salta a pagos');
-  const turnosQ = cc.nextQuestion([{ field: 'business_context', value: 'x' }, { field: 'business_hours', value: 'L' }, { field: 'da_precios', value: 'No' }, { field: 'user_phone', value: '099' }, { field: 'pagos_entregas', value: 'tarjeta' }], {});
+  const turnosQ = cc.nextQuestion([{ field: 'business_context', value: 'x' }, { field: 'business_hours', value: LV }, { field: 'da_precios', value: 'No' }, { field: 'user_phone', value: '099' }, { field: 'pagos_entregas', value: 'tarjeta' }], {});
   assert(turnosQ && turnosQ.id === 'turnos' && turnosQ.type === 'buttons', 'turnos es pregunta con botones');
   // summary agrupa como el panel.
   const sum = cc.summary([{ field: 'name', value: 'Mi Negocio', source: 'web' }, { field: 'pricing_info', value: '$1', source: 'web', needs_confirm: 1 }]);
@@ -67,11 +68,18 @@ function pureTests() {
   // changePlan: diff solo de lo que cambia.
   const changes = cc.changePlan([{ field: 'name', value: 'Nuevo' }, { field: 'business_context', value: 'igual' }], { name: 'Viejo', business_context: 'igual' }, null);
   assert(changes.length === 1 && changes[0].field === 'name', 'changePlan detecta solo el cambio real');
-  // applyAccepted respeta la lista aceptada.
+  // applyRows: vacío se llena, texto se suma, distinto sin aceptar NO se pisa.
   const writes = [];
-  cc.applyAccepted(1, [{ field: 'name', value: 'A' }, { field: 'business_context', value: 'B' }], ['name'],
-    { getBusinessById: () => ({ id: 1 }), upsertBusiness: (b) => writes.push(b), setUserPhone: () => {}, setBookingEnabled: () => {}, userId: 9 });
-  assert(writes.length === 1 && writes[0].name === 'A' && writes[0].business_context === undefined, 'applyAccepted escribe solo name (no pisa business_context)');
+  const deps = { getBusinessById: () => ({ id: 1, name: 'Viejo', business_context: 'Ya estaba' }), upsertBusiness: (b) => writes.push(b),
+    setUserPhone: () => {}, setBookingEnabled: () => {}, setStyleProfile: () => {}, userId: 9 };
+  let ar = cc.applyRows(1, [{ field: 'name', value: 'A' }, { field: 'business_context', value: 'B' }, { field: 'website_url', value: 'https://x.uy' }], [], deps);
+  assert(writes.length === 1 && writes[0].name === 'Viejo', 'applyRows: nombre distinto sin aceptar → no se pisa');
+  assert(writes[0].business_context === 'Ya estaba\nB', 'applyRows: qué hacés se SUMA, no se reemplaza');
+  assert(writes[0].website_url === 'https://x.uy', 'applyRows: campo vacío se llena');
+  assert(ar.skipped.includes('name'), 'applyRows informa el campo salteado');
+  writes.length = 0;
+  cc.applyRows(1, [{ field: 'name', value: 'A' }], ['name'], deps);
+  assert(writes[0].name === 'A', 'applyRows: aceptado → se reemplaza');
 }
 
 async function main() {
@@ -126,7 +134,13 @@ async function main() {
   ]);
   const ing = await req('POST', '/api/config-chat/ingest', null, { cookie: A.cookie, ...multipart({ _fakeDraft: fake }) });
   assert(ing.status === 200 && ing.body.draft.length === 4, 'ingest guarda 4 campos del borrador');
-  assert(ing.body.next_question && ing.body.next_question.id === 'celular', 'siguiente pregunta = celular (lo demás ya está)');
+  const bhRow = ing.body.draft.find(r => r.field === 'business_hours');
+  assert(bhRow && /^\{"1":\[\["09:00","18:00"\]\]/.test(bhRow.value), 'horario de texto → JSON estructurado en el borrador');
+  assert(ing.body.fill && ing.body.fill.fields.name && ing.body.fill.fields.business_hours && !ing.body.fill.fields.pricing_info, 'fill: nombre y horario al instante; precio espera confirmación');
+  assert(ing.body.next_question && ing.body.next_question.id === 'confirmar_precios', 'primero confirma los precios');
+  const cp = await req('POST', '/api/config-chat/answer', { field: 'confirm:pricing_info', value: 'Sí, están bien' }, { cookie: A.cookie });
+  assert(cp.body.fill.fields.pricing_info, 'precio confirmado → ahora se llena');
+  assert(cp.body.next_question && cp.body.next_question.id === 'celular', 'siguiente pregunta = celular (lo demás ya está)');
   // responder celular
   let ans = await req('POST', '/api/config-chat/answer', { field: 'user_phone', value: '099111222' }, { cookie: A.cookie });
   assert(ans.body.next_question && ans.body.next_question.id === 'pagos', 'tras celular → pagos');
@@ -139,8 +153,13 @@ async function main() {
 
   // ── (c) Aplicar escribe en el panel ──
   console.log('\nSuite (c): aplicar escribe en el panel');
-  const applied = await req('POST', '/api/config-chat/apply', {}, { cookie: A.cookie });
+  // Como el chat: primero /changes (lo que reemplazaría algo existente), el dueño acepta.
+  const pre = await req('GET', '/api/config-chat/changes', null, { cookie: A.cookie });
+  assert(pre.body.changes.length === 1 && pre.body.changes[0].field === 'name', 'solo el nombre reemplazaría algo (el resto estaba vacío)');
+  const applied = await req('POST', '/api/config-chat/apply', { acceptedFields: ['name'] }, { cookie: A.cookie });
   assert(applied.status === 200, 'apply ok');
+  assert(applied.body.business && applied.body.business.name === 'Tienda MV', 'apply devuelve el negocio actualizado (el panel se llena sin recargar)');
+  assert(Array.isArray(applied.body.applied) && applied.body.applied.some(a => a.field === 'business_hours' && a.origin === 'de tu web'), 'apply informa campos con su origen');
   const biz = db.prepare('SELECT * FROM businesses WHERE id = ?').get(A.bizId);
   assert(biz.name === 'Tienda MV' && biz.business_context === 'Vende muebles' && /Silla/.test(biz.pricing_info), 'campos escritos en businesses');
   assert(/Pagos y entregas|Nunca/.test(biz.owner_rules || ''), 'owner_rules compone pagos/nunca');
@@ -178,7 +197,7 @@ async function main() {
   const noAdmin = await req('POST', `/admin/api/config-chat-flag/${A.bizId}`, { enabled: false }, { cookie: A.cookie });
   assert(noAdmin.status === 401 || noAdmin.status === 403, 'sin admin → bloqueado');
 
-  console.log(`\n── Resultados ── passed=${passed} failed=${failed}`);
+  console.log(`\n── Resultados ── ${passed} passed, ${failed} failed`);
   db.close(); serverProc.kill();
   process.exit(failed > 0 ? 1 : 0);
 }
