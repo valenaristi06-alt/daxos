@@ -1548,6 +1548,23 @@ function setUserBusiness(userId, businessId) {
   db.prepare('UPDATE users SET business_id = ? WHERE id = ?').run(businessId, userId);
 }
 
+// A user who just registered has no business row until the first "Guardar todo". The
+// configurador needs one (it's the flag holder and the draft owner), so it creates an
+// empty one on first open: blank name (the owner fills it in chat or in the form),
+// default plan, configurador on. Idempotent: returns the existing business if linked.
+const _ensureBusinessForUserTxn = db.transaction((userId) => {
+  const user = db.prepare('SELECT id, business_id FROM users WHERE id = ?').get(userId);
+  if (!user) return null;
+  if (user.business_id) return user.business_id;
+  const businessId = db.prepare("INSERT INTO businesses (name, config_chat_enabled) VALUES ('', 1)").run().lastInsertRowid;
+  ensureDefaultTags(businessId);
+  db.prepare('UPDATE users SET business_id = ? WHERE id = ?').run(businessId, userId);
+  return businessId;
+});
+function ensureBusinessForUser(userId) {
+  return _ensureBusinessForUserTxn(userId);
+}
+
 function getUserByBusinessId(businessId) {
   return db.prepare('SELECT * FROM users WHERE business_id = ?').get(businessId) || null;
 }
@@ -2807,6 +2824,7 @@ module.exports = {
   getBusinessByPhoneNumberId, getBusinessByWabaId,
   getBusinessByUserId,
   setUserBusiness,
+  ensureBusinessForUser,
   getConversationsByBusinessId,
   getConversationCountByBusinessId,
   getLastCustomerMessage,
