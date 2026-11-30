@@ -146,6 +146,12 @@ async function main() {
     assert(c1.status === 200 && c1.body.created === true && Number.isInteger(c1.body.business_id),
       'first create → 200 created:true with business_id');
     crmBizId = c1.body.business_id;
+    {
+      const rdb = new Database(path.join(DB_DIR, 'daxos.db'), { readonly: true });
+      const row = rdb.prepare('SELECT config_chat_enabled FROM businesses WHERE id = ?').get(crmBizId);
+      rdb.close();
+      assert(row && row.config_chat_enabled === 1, 'new crm business → configurador ON by default');
+    }
 
     const c2 = await req('POST', '/api/partner/businesses',
       { crm_user_id: 'crm_1', name: 'Peluquería Lola', email: 'lola@test.com' }, bearer(PARTNER_KEY));

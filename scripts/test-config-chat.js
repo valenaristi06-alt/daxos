@@ -92,16 +92,23 @@ async function main() {
     return { cookie, userId: u.id, bizId: u.business_id };
   }
 
-  // ── (a) Sin flag: nada cambia ──
-  console.log('\nSuite (a): sin flag, nada cambia');
+  // ── (a) Negocio nuevo nace con el flag prendido; apagado, nada cambia ──
+  console.log('\nSuite (a): default ON para negocio nuevo; sin flag, nada cambia');
   const A = await seed('a@t.com');
+  assert(db.prepare('SELECT config_chat_enabled FROM businesses WHERE id = ?').get(A.bizId).config_chat_enabled === 1, 'negocio nuevo → flag en 1 por defecto');
   let st = await req('GET', '/api/config-chat/state', null, { cookie: A.cookie });
+  assert(st.body.enabled === true, 'state.enabled=true por defecto en negocio nuevo');
+  // Negocio viejo (fila previa al cambio, columna DEFAULT 0) sigue apagado.
+  const oldId = db.prepare("INSERT INTO businesses (name) VALUES ('viejo')").run().lastInsertRowid;
+  assert(db.prepare('SELECT config_chat_enabled FROM businesses WHERE id = ?').get(oldId).config_chat_enabled === 0, 'negocio viejo (default de columna) sigue en 0');
+  db.prepare('UPDATE businesses SET config_chat_enabled = 0 WHERE id = ?').run(A.bizId);
+  st = await req('GET', '/api/config-chat/state', null, { cookie: A.cookie });
   assert(st.body.enabled === false, 'state.enabled=false sin flag');
   const ig = await req('POST', '/api/config-chat/ingest', null, { cookie: A.cookie, ...multipart({ text: 'hola' }) });
   assert(ig.status === 403, 'ingest sin flag → 403');
   const ap = await req('POST', '/api/config-chat/apply', {}, { cookie: A.cookie });
   assert(ap.status === 403, 'apply sin flag → 403');
-  assert(db.prepare('SELECT config_chat_enabled FROM businesses WHERE id = ?').get(A.bizId).config_chat_enabled === 0, 'flag en 0 por defecto');
+  assert(db.prepare('SELECT config_chat_enabled FROM businesses WHERE id = ?').get(A.bizId).config_chat_enabled === 0, 'flag en 0 tras apagarlo');
 
   // ── (b) Admin prende el flag; negocio nuevo configura ──
   console.log('\nSuite (b): flag on + flujo negocio nuevo');

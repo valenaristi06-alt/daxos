@@ -792,8 +792,9 @@ db.exec(`
     }
   }
 
-  // Flag por negocio del chat configurador (Fase 2). Apagado por defecto: sin flag, nada
-  // cambia en el panel. Lo prende un admin.
+  // Flag por negocio del chat configurador (Fase 2). La columna queda DEFAULT 0 (negocios
+  // viejos no cambian), pero todo negocio NUEVO nace con el flag en 1: los INSERT de
+  // upsertBusiness y createCrmBusiness lo setean explícito. El admin lo puede apagar.
   if (!applied('029_config_chat_flag')) {
     try {
       const bizCols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
@@ -1488,8 +1489,8 @@ function upsertBusiness({ id, name, whatsapp_number = null, sales_examples = nul
 
   if (whatsapp_number) {
     db.prepare(`
-      INSERT INTO businesses (name, whatsapp_number, sales_examples, survey_answers, business_context, website_url, response_mode, response_delay, pricing_info)
-      VALUES (@name, @whatsapp_number, @sales_examples, @survey_answers, @business_context, @website_url, @response_mode, @response_delay, @pricing_info)
+      INSERT INTO businesses (name, whatsapp_number, sales_examples, survey_answers, business_context, website_url, response_mode, response_delay, pricing_info, config_chat_enabled)
+      VALUES (@name, @whatsapp_number, @sales_examples, @survey_answers, @business_context, @website_url, @response_mode, @response_delay, @pricing_info, 1)
       ON CONFLICT(whatsapp_number) DO UPDATE SET
         name=excluded.name, sales_examples=excluded.sales_examples,
         survey_answers=excluded.survey_answers, business_context=excluded.business_context,
@@ -1504,8 +1505,8 @@ function upsertBusiness({ id, name, whatsapp_number = null, sales_examples = nul
   }
 
   const result = db.prepare(`
-    INSERT INTO businesses (name, sales_examples, survey_answers, business_context, website_url, response_mode, pause_keywords, pause_reply_text, response_delay, pricing_info, urgent_keywords, urgent_alert_enabled, business_hours, after_hours_instructions, urgent_phone, owner_rules)
-    VALUES (@name, @sales_examples, @survey_answers, @business_context, @website_url, @response_mode, @pause_keywords, @pause_reply_text, @response_delay, @pricing_info, @urgent_keywords, @urgent_alert_enabled, @business_hours, @after_hours_instructions, @urgent_phone, @owner_rules)
+    INSERT INTO businesses (name, sales_examples, survey_answers, business_context, website_url, response_mode, pause_keywords, pause_reply_text, response_delay, pricing_info, urgent_keywords, urgent_alert_enabled, business_hours, after_hours_instructions, urgent_phone, owner_rules, config_chat_enabled)
+    VALUES (@name, @sales_examples, @survey_answers, @business_context, @website_url, @response_mode, @pause_keywords, @pause_reply_text, @response_delay, @pricing_info, @urgent_keywords, @urgent_alert_enabled, @business_hours, @after_hours_instructions, @urgent_phone, @owner_rules, 1)
   `).run(serialized);
   ensureDefaultTags(result.lastInsertRowid);
   return getBusinessById(result.lastInsertRowid);
@@ -1564,8 +1565,8 @@ function getBusinessByCrmUserId(crmUserId) {
 // plan='crm', subscription_status='active' → never caught by the trial gate or MP billing.
 const _createCrmBusinessTxn = db.transaction(({ crmUserId, name, email, passwordHash, convCap, spendCap, audioEnabled }) => {
   const bizInfo = db.prepare(`
-    INSERT INTO businesses (name, plan, subscription_status, crm_user_id, crm_conv_cap, crm_spend_cap_usd, audio_enabled)
-    VALUES (?, 'crm', 'active', ?, ?, ?, ?)
+    INSERT INTO businesses (name, plan, subscription_status, crm_user_id, crm_conv_cap, crm_spend_cap_usd, audio_enabled, config_chat_enabled)
+    VALUES (?, 'crm', 'active', ?, ?, ?, ?, 1)
   `).run(
     name,
     String(crmUserId),
