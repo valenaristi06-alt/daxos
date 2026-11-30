@@ -3024,3 +3024,22 @@ select option { background: #1a1a1a; }
 .voice-catalog-item > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .voice-catalog-item strong { font-size: 13px; color: var(--text); }
 .voice-catalog-item span { font-size: 12px; color: var(--muted); }
+
+/* ── Configurador: aviso "Completé", selector de horario ── */
+.cfg-done-note { margin-top: 10px; font-size: 13px; line-height: 1.45; color: #facc15; background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.3); border-radius: 6px; padding: 8px 10px; }
+.cfg-hours { display: flex; flex-direction: column; gap: 10px; }
+.cfg-hours-group { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid #2a2a2a; border-radius: 8px; }
+.cfg-day { min-width: 44px; min-height: 36px; }
+.cfg-day--on { background: #c45c1a !important; border-color: #c45c1a !important; color: #fff !important; }
+.cfg-hours-times { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted, #bbb); }
+.cfg-time { width: auto; min-width: 110px; }
+.cfg-hours-err { font-size: 12px; color: #f87171; margin-top: 6px; }
+
+/* Demora: en celular el slider se achica en vez de empujar la página (desbordaba a 390px). */
+.delay-slider-wrap { min-width: 0; }
+.delay-slider-wrap .delay-slider { flex: 1 1 80px; min-width: 0; }
+.delay-slider-wrap .delay-label { flex: 0 1 auto; min-width: 0; white-space: normal; }
+
+/* El contenido principal es un ítem flex: sin min-width:0 un texto largo sin cortes (ej. el
+   resumen de Reglas, que es nowrap con "…") lo ensanchaba y la página scrolleaba de costado. */
+.app-main { min-width: 0; }

@@ -1324,6 +1324,7 @@ app.post('/api/business/bot-paused', requireAuth, (req, res) => {
 // ─── Chat configurador (Fase 2) ───────────────────────────────────────────────
 const reader = require('./reader');          // módulo (no destructurado) para poder mockear en tests
 const configChat = require('./config-chat');
+const hours = require('./hours');
 const configChatUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 // Admin: prende/apaga el flag por negocio.
@@ -1341,6 +1342,24 @@ function _ccContext(user, business) {
     bookingEnabled: !!(business && business.booking_enabled),
     hasSalesExamples: !!(business && Array.isArray(business.sales_examples) && business.sales_examples.length),
   };
+}
+
+// Respuesta común del configurador: borrador, resumen, próxima pregunta y lo que se
+// llena en el panel AL INSTANTE (fill: campos + "Completé: …").
+function _ccPayload(rows, user, business) {
+  return {
+    draft: rows,
+    summary: configChat.summary(rows),
+    next_question: configChat.nextQuestion(rows, _ccContext(user, business)),
+    fill: configChat.formFill(rows),
+  };
+}
+
+// Test-only: extracción fija (sin modelo) para probar el flujo completo en el navegador.
+function _ccTestExtractOpts() {
+  if (process.env.NODE_ENV !== 'test' || !process.env.CONFIG_CHAT_FAKE_EXTRACT) return {};
+  const data = JSON.parse(fs.readFileSync(process.env.CONFIG_CHAT_FAKE_EXTRACT, 'utf8'));
+  return { extract: async () => data };
 }
 
 // Estado: flag, plan (para audio), borrador, resumen, próxima pregunta, si ya está configurado.
@@ -1362,9 +1381,7 @@ app.get('/api/config-chat/state', requireAuth, (req, res) => {
     enabled: true,
     plan_allows_voice: planAllowsVoice,
     configured,
-    draft: rows,
-    summary: configChat.summary(rows),
-    next_question: configChat.nextQuestion(rows, _ccContext(user, business)),
+    ..._ccPayload(rows, user, business),
   });
 });
 
@@ -1387,15 +1404,12 @@ app.post('/api/config-chat/ingest', requireAuth, configChatUpload.fields([{ name
     if (!isFake && !inputs.text && !inputs.url && !inputs.audios && !inputs.images) {
       return res.status(400).json({ error: 'Mandá texto, audio, una URL o capturas.' });
     }
-    const newRows = isFake ? JSON.parse(req.body._fakeDraft) : await reader.buildDraft(inputs);
-    // Fusionar con el borrador existente: lo nuevo gana por campo.
-    const prev = getConfigDraft(user.business_id);
-    const byField = {};
-    for (const r of prev) byField[r.field] = r;
-    for (const r of newRows) byField[r.field] = r;
-    const merged = Object.values(byField);
+    const newRows = isFake ? JSON.parse(req.body._fakeDraft) : await reader.buildDraft(inputs, _ccTestExtractOpts());
+    // Fusionar con el borrador existente sin perder nada (los textos se suman).
+    const merged = configChat.mergeDraft(getConfigDraft(user.business_id), newRows);
     saveConfigDraft(user.business_id, merged);
-    res.json({ ok: true, draft: merged, summary: configChat.summary(merged), next_question: configChat.nextQuestion(merged, _ccContext(user, business)) });
+    const fresh = getConfigDraft(user.business_id);
+    res.json({ ok: true, ..._ccPayload(fresh, user, business) });
   } catch (e) {
     logError('config-chat-ingest', { message: e.message, stack: e.stack || '' });
     res.status(500).json({ error: 'No pude leer eso. Probá de nuevo o escribilo.' });
@@ -1409,16 +1423,13 @@ app.post('/api/config-chat/answer', requireAuth, async (req, res) => {
   const business = getBusinessById(user.business_id);
   if (!business?.config_chat_enabled) return res.status(403).json({ error: 'No habilitado.' });
   const field = String(req.body?.field || '').trim();
-  let value = req.body?.value;
+  const value = req.body?.value;
   if (!field) return res.status(400).json({ error: 'Falta el campo.' });
-  if (field === 'sales_examples' && typeof value === 'string') value = value.split('\n').map((s) => s.trim()).filter(Boolean);
-  const rows = getConfigDraft(user.business_id).filter((r) => r.field !== field);
-  if (value != null && value !== '') {
-    rows.push({ field, value: Array.isArray(value) ? JSON.stringify(value) : String(value), source: 'respuesta', confidence: 1, needs_confirm: field === 'pricing_info' ? 1 : 0 });
-  }
-  saveConfigDraft(user.business_id, rows);
+  const r = configChat.answer(getConfigDraft(user.business_id), field, value);
+  if (r.error) return res.status(400).json({ error: r.error });
+  saveConfigDraft(user.business_id, r.rows);
   const fresh = getConfigDraft(user.business_id);
-  res.json({ ok: true, draft: fresh, summary: configChat.summary(fresh), next_question: configChat.nextQuestion(fresh, _ccContext(user, business)) });
+  res.json({ ok: true, ..._ccPayload(fresh, user, business) });
 });
 
 // Plan de cambios (negocio ya configurado) vs aplicar.
@@ -1439,12 +1450,15 @@ app.post('/api/config-chat/apply', requireAuth, (req, res) => {
   const business = getBusinessById(user.business_id);
   if (!business?.config_chat_enabled) return res.status(403).json({ error: 'No habilitado.' });
   const rows = getConfigDraft(user.business_id);
-  const accepted = Array.isArray(req.body?.acceptedFields) ? req.body.acceptedFields : null;
-  const result = configChat.applyAccepted(user.business_id, rows, accepted, {
-    getBusinessById, upsertBusiness, setUserPhone, setBookingEnabled, userId: user.id,
+  const accepted = Array.isArray(req.body?.acceptedFields) ? req.body.acceptedFields : [];
+  const result = configChat.applyRows(user.business_id, rows, accepted, {
+    getBusinessById, upsertBusiness, setUserPhone, setBookingEnabled, setStyleProfile, userId: user.id, userPhone: user.phone,
   });
-  clearConfigDraft(user.business_id);
-  res.json({ ok: true, applied: result.appliedFields });
+  // Queda en el borrador solo lo que sigue pendiente de confirmar (no se aplicó).
+  saveConfigDraft(user.business_id, configChat.remainingAfterApply(rows));
+  const freshUser = getUserById(user.id);
+  res.json({ ok: true, applied: result.applied, skipped: result.skipped,
+    business: ownerView(getBusinessById(user.business_id)), owner_phone: freshUser?.phone || null });
 });
 
 // SSRF guard — shared implementation in src/ssrf.js
@@ -1495,8 +1509,8 @@ async function fetchAndSummarizeWebsite(rawUrl) {
   throw new Error('Demasiados redirects');
 }
 
-app.put('/api/business', requireAuth, async (req, res) => {
-  const { name, whatsapp_number, sales_examples, survey_answers, business_context, website_url, response_mode, pause_keywords, pause_reply_text, response_delay, pricing_info, urgent_keywords, urgent_alert_enabled, business_hours, after_hours_instructions, urgent_phone, owner_rules, owner_pause_hours } = req.body;
+async function _saveBusinessBody(req, res, body, opts = {}) {
+  const { name, whatsapp_number, sales_examples, survey_answers, business_context, website_url, response_mode, pause_keywords, pause_reply_text, response_delay, pricing_info, urgent_keywords, urgent_alert_enabled, business_hours, after_hours_instructions, urgent_phone, owner_rules, owner_pause_hours } = body;
   if (!name || !name.trim()) return res.status(400).json({ error: 'El nombre del negocio es requerido' });
 
   const prtClean = pause_reply_text != null ? String(pause_reply_text).trim() : null;
@@ -1505,7 +1519,8 @@ app.put('/api/business', requireAuth, async (req, res) => {
   }
 
   const bhClean = business_hours != null && business_hours !== '' ? String(business_hours).trim() : null;
-  if (bhClean) {
+  // Solo se valida si el dueño lo cambió: un horario viejo raro no bloquea guardar otra cosa.
+  if (bhClean && (!opts.changed || opts.changed.has('business_hours'))) {
     const bhErr = _validateBusinessHoursJSON(bhClean);
     if (bhErr) return res.status(400).json({ error: bhErr, field: 'business_hours' });
   }
@@ -1531,18 +1546,18 @@ app.put('/api/business', requireAuth, async (req, res) => {
       pause_reply_text: prtClean || null,
       response_delay: response_delay != null ? Math.min(20, Math.max(0, parseInt(response_delay, 10) || 5)) : 5,
       pricing_info: pricing_info ? pricing_info.trim() : null,
-      urgent_keywords:       'urgent_keywords'       in req.body ? (urgent_keywords ? urgent_keywords.trim() : null)            : (currentBiz?.urgent_keywords       ?? null),
-      urgent_alert_enabled:  'urgent_alert_enabled'  in req.body ? (urgent_alert_enabled ? 1 : 0)                               : (currentBiz?.urgent_alert_enabled  ?? 0),
-      business_hours:        'business_hours'        in req.body ? (bhClean || null)                                            : (currentBiz?.business_hours        ?? null),
-      after_hours_instructions: 'after_hours_instructions' in req.body ? (after_hours_instructions ? String(after_hours_instructions).trim() : null) : (currentBiz?.after_hours_instructions ?? null),
-      urgent_phone:          'urgent_phone'          in req.body ? (urgent_phone ? String(urgent_phone).trim() : null)          : (currentBiz?.urgent_phone          ?? null),
-      owner_rules:           'owner_rules'           in req.body ? (owner_rules ? String(owner_rules).slice(0, 6000).trim() : null) : (currentBiz?.owner_rules           ?? null),
+      urgent_keywords:       'urgent_keywords'       in body ? (urgent_keywords ? urgent_keywords.trim() : null)            : (currentBiz?.urgent_keywords       ?? null),
+      urgent_alert_enabled:  'urgent_alert_enabled'  in body ? (urgent_alert_enabled ? 1 : 0)                               : (currentBiz?.urgent_alert_enabled  ?? 0),
+      business_hours:        'business_hours'        in body ? (bhClean || null)                                            : (currentBiz?.business_hours        ?? null),
+      after_hours_instructions: 'after_hours_instructions' in body ? (after_hours_instructions ? String(after_hours_instructions).trim() : null) : (currentBiz?.after_hours_instructions ?? null),
+      urgent_phone:          'urgent_phone'          in body ? (urgent_phone ? String(urgent_phone).trim() : null)          : (currentBiz?.urgent_phone          ?? null),
+      owner_rules:           'owner_rules'           in body ? (owner_rules ? String(owner_rules).slice(0, 6000).trim() : null) : (currentBiz?.owner_rules           ?? null),
     });
     console.log('[PUT /api/business] upsertBusiness result id:', business?.id ?? 'null');
-    if ('owner_pause_hours' in req.body) setOwnerPauseHours(business.id, owner_pause_hours);
+    if ('owner_pause_hours' in body) setOwnerPauseHours(business.id, owner_pause_hours);
 
     // Owner-rules contradiction check — non-blocking, never interrupts the save.
-    if ('owner_rules' in req.body) {
+    if ('owner_rules' in body && (!opts.changed || opts.changed.has('owner_rules'))) {
       if (!business.owner_rules) {
         setOwnerRulesWarning(business.id, null);
       } else {
@@ -1557,7 +1572,7 @@ app.put('/api/business', requireAuth, async (req, res) => {
     }
 
     // Style analysis — non-blocking, failure never interrupts save
-    if (Array.isArray(sales_examples) && sales_examples.length > 0) {
+    if (Array.isArray(sales_examples) && sales_examples.length > 0 && (!opts.changed || opts.changed.has('sales_examples'))) {
       analyzeStyle(sales_examples)
         .then(profile => setStyleProfile(business.id, profile))
         .catch(err => console.error('[style-analysis] failed:', err.message));
@@ -1574,10 +1589,96 @@ app.put('/api/business', requireAuth, async (req, res) => {
       }
     }
 
+    if (opts.onSaved) return opts.onSaved(business);
     res.json(ownerView(business));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+}
+
+app.put('/api/business', requireAuth, (req, res) => _saveBusinessBody(req, res, req.body || {}));
+
+// ── Guardar solo lo cambiado ──────────────────────────────────────────────────
+// El panel manda { changes: {clave: valor}, base: {clave: valor-cuando-lo-cargó} }.
+// Las claves son las del formulario; survey_answers va por clave ("survey_answers.prioridad").
+// Si un campo cambió en la base desde que el dueño lo cargó (otra pestaña, el configurador)
+// y el dueño también lo tocó → 409 con la lista, NO se pisa. force:true guarda igual.
+const PANEL_SAVE_KEYS = ['name', 'business_context', 'website_url', 'owner_rules', 'owner_pause_hours', 'sales_examples',
+  'pause_keywords', 'pause_reply_text', 'urgent_keywords', 'urgent_alert_enabled', 'business_hours',
+  'after_hours_instructions', 'urgent_phone', 'response_delay', 'response_mode', 'pricing_info'];
+const PANEL_SURVEY_KEYS = ['objeciones_precio', 'prioridad', 'sin_respuesta', 'largo_mensajes'];
+const PANEL_STYLE_KEYS = ['tono', 'uso_emojis'];
+const PANEL_KEY_LABELS = { name: 'Nombre', business_context: 'Qué hacés', website_url: 'Sitio web', owner_rules: 'Reglas',
+  owner_pause_hours: 'Pausa del dueño', sales_examples: 'Mensajes tuyos', pause_keywords: 'Palabras de derivación',
+  pause_reply_text: 'Mensaje al derivar', urgent_keywords: 'Palabras de urgencia', urgent_alert_enabled: 'Alertas de urgencia',
+  business_hours: 'Horarios', after_hours_instructions: 'Qué hacer cuando cerrados', urgent_phone: 'Teléfono de urgencias',
+  response_delay: 'Demora', response_mode: 'Modo de respuesta', pricing_info: 'Precios',
+  'survey_answers.objeciones_precio': 'Qué decís cuando es caro', 'survey_answers.prioridad': 'Prioridad',
+  'survey_answers.sin_respuesta': 'Sin respuesta', 'survey_answers.largo_mensajes': 'Largo de mensajes', 'style_profile.tono': 'Tono', 'style_profile.uso_emojis': 'Emojis' };
+
+function _panelNorm(key, v) {
+  if (v == null) return '';
+  if (key === 'business_hours') {
+    const t = String(v).trim();
+    if (!t) return '';
+    try { return hours.isValidHoursJSON(t) ? hours.canonicalHours(t) : t; } catch (_) { return t; }
+  }
+  if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean).join('\n\n');
+  if (typeof v === 'boolean') return v ? '1' : '0';
+  return String(v).trim();
+}
+
+function _panelFlat(biz) {
+  const out = {};
+  for (const k of PANEL_SAVE_KEYS) out[k] = biz ? biz[k] : null;
+  const sa = (biz && biz.survey_answers) || {};
+  for (const k of PANEL_SURVEY_KEYS) out['survey_answers.' + k] = sa[k] != null ? sa[k] : '';
+  for (const k of PANEL_STYLE_KEYS) out['style_profile.' + k] = (biz && biz.style_profile && biz.style_profile[k]) || '';
+  return out;
+}
+
+app.patch('/api/business', requireAuth, async (req, res) => {
+  const changes = (req.body && typeof req.body.changes === 'object' && req.body.changes) || {};
+  const base = (req.body && typeof req.body.base === 'object' && req.body.base) || {};
+  const allowed = new Set([...PANEL_SAVE_KEYS, ...PANEL_SURVEY_KEYS.map((k) => 'survey_answers.' + k), ...PANEL_STYLE_KEYS.map((k) => 'style_profile.' + k)]);
+  const keys = Object.keys(changes).filter((k) => allowed.has(k));
+  const user = getUserById(reqUserId(req));
+  if (!user) return res.status(401).json({ error: 'No autenticado' });
+  const current = user.business_id ? getBusinessById(user.business_id) : null;
+  const curFlat = _panelFlat(current);
+  if (!keys.length) return res.json({ ...ownerView(current), _unchanged: true });
+
+  if (!req.body.force) {
+    const conflicts = [];
+    for (const k of keys) {
+      const now = _panelNorm(k, curFlat[k]);
+      if (now !== _panelNorm(k, base[k]) && now !== _panelNorm(k, changes[k])) {
+        conflicts.push({ field: k, label: PANEL_KEY_LABELS[k] || k });
+      }
+    }
+    if (conflicts.length) {
+      return res.status(409).json({ error: 'Mientras tanto cambió algo que vos también editaste.', conflicts, business: ownerView(current) });
+    }
+  }
+
+  // Cuerpo completo = lo que hay en la base + lo que el dueño cambió.
+  const body = {};
+  for (const k of PANEL_SAVE_KEYS) body[k] = curFlat[k];
+  body.survey_answers = { ...((current && current.survey_answers) || {}) };
+  const stylePatch = {};
+  for (const k of keys) {
+    if (k.startsWith('style_profile.')) stylePatch[k.slice(14)] = changes[k] || null;
+    else if (k.startsWith('survey_answers.')) body.survey_answers[k.slice(15)] = changes[k];
+    else body[k] = changes[k];
+  }
+  if (body.response_delay == null) body.response_delay = 5;
+  await _saveBusinessBody(req, res, body, {
+    changed: new Set(keys),
+    onSaved: (business) => {
+      if (Object.keys(stylePatch).length) setStyleProfile(business.id, stylePatch);
+      res.json(ownerView(getBusinessById(business.id)));
+    },
+  });
 });
 
 app.put('/api/business/billing', requireAuth, (req, res) => {
@@ -3269,25 +3370,9 @@ function getMvdDate() {
   return new Date(Date.now() - 3 * 60 * 60 * 1000);
 }
 
+// Mismo validador que usa el configurador (src/hours.js): una sola definición del formato.
 function _validateBusinessHoursJSON(raw) {
-  let parsed;
-  try { parsed = JSON.parse(raw); } catch { return 'business_hours: JSON inválido.'; }
-  if (typeof parsed !== 'object' || Array.isArray(parsed)) return 'business_hours: debe ser un objeto.';
-  const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-  for (const [dayStr, slots] of Object.entries(parsed)) {
-    const day = parseInt(dayStr, 10);
-    if (isNaN(day) || day < 0 || day > 6) return `business_hours: día inválido "${dayStr}" (use 0=dom … 6=sáb).`;
-    if (!Array.isArray(slots)) return `business_hours: día ${dayStr}: los tramos deben ser un array.`;
-    if (slots.length > 3) return `business_hours: día ${dayStr}: máximo 3 tramos.`;
-    for (const slot of slots) {
-      if (!Array.isArray(slot) || slot.length !== 2) return `business_hours: día ${dayStr}: tramo inválido (use ["HH:MM","HH:MM"]).`;
-      const [s, e] = slot;
-      if (!HHMM_RE.test(s)) return `business_hours: día ${dayStr}: hora inválida "${s}" (use HH:MM).`;
-      if (!HHMM_RE.test(e)) return `business_hours: día ${dayStr}: hora inválida "${e}" (use HH:MM).`;
-      if (s === e) return `business_hours: día ${dayStr}: inicio y fin no pueden ser iguales.`;
-    }
-  }
-  return null;
+  return hours.validateHoursJSON(raw);
 }
 
 function _HHMMtoMin(hhmm) {

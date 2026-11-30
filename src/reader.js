@@ -15,6 +15,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { validateUrl, MAX_RESPONSE_BYTES, TIMEOUT_MS } = require('./ssrf');
 const { transcribeAudio } = require('./elevenlabs');
 const { findPrices } = require('./pricecap');
+const hours = require('./hours');
 
 const _client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const EXTRACT_MODEL = 'claude-haiku-4-5-20251001';
@@ -46,6 +47,10 @@ const INFO_TOOL = {
       ubicacion: { type: ['string', 'null'] },
       tono: { type: ['string', 'null'], description: 'formal | informal | neutro' },
       publico: { type: ['string', 'null'] },
+      turnos: { type: ['string', 'null'], description: 'cómo maneja turnos/citas el dueño: "agenda" si quiere que el asistente agende día y hora, "avisa" si el asistente junta datos y le pasa al equipo para coordinar, "no" si no trabaja con turnos. null si no lo dice.' },
+      largo_mensajes: { type: ['string', 'null'], description: 'si el dueño pide mensajes cortos, medios o largos: corto | medio | largo. null si no lo dice.' },
+      uso_emojis: { type: ['string', 'null'], description: 'si el dueño dice algo de emojis: ninguno | moderado | frecuente. null si no lo dice.' },
+      ejemplos_mensajes: { type: 'array', items: { type: 'string' }, description: 'mensajes de ejemplo que el dueño escribió tal cual le responde a sus clientes (ej: "Hola! Gracias por escribir a…"). Copialos literal, uno por ítem. Si no hay, [].' },
       reglas_asistente: { type: 'array', items: { type: 'string' }, description: 'instrucciones que el dueño le da al asistente sobre CÓMO actuar o hablar (ej: "no des turnos con día y hora", "si alguien tiene dolor pasalo al equipo", "no diagnostiques", "cerrá invitando a agendar", qué datos pedir antes de derivar). Una por ítem, fiel al texto. Si no hay, [].' },
     },
     required: [],
@@ -262,7 +267,7 @@ function cleanHtml(html) {
 
 // ─── Mapeo esquema → borrador del panel ───────────────────────────────────────
 const ALLOWED_STYLE_KEYS  = new Set(['tono', 'uso_emojis', 'largo_mensajes', 'forma_de_cerrar', 'caracteristicas', 'mensajes_separados']);
-const ALLOWED_SURVEY_KEYS = new Set(['prioridad', 'objeciones_precio', 'sin_respuesta', 'turnos', 'pagos', 'entrega']);
+const ALLOWED_SURVEY_KEYS = new Set(['prioridad', 'objeciones_precio', 'sin_respuesta', 'turnos', 'pagos', 'entrega', 'largo_mensajes']);
 const STYLE_TONO_VALUES   = new Set(['cercano', 'formal', 'directo', 'persuasivo', 'informativo']);
 const TONO_MAP = { informal: 'cercano', neutro: 'informativo', formal: 'formal' };
 // Palabras de rubro genérico que NO son un nombre propio de negocio.
@@ -296,6 +301,11 @@ function mapToDraft(data, source = 'web') {
     if (!_validField(field)) return;
     rows.push({ field, value: typeof value === 'string' ? value.trim() : value, source, confidence, needs_confirm });
   };
+  // Dato que el lector deduce (no lo dijo el dueño): origen "lo supuse".
+  const addGuess = (field, value, confidence) => {
+    if (_isEmpty(value) || !_validField(field)) return;
+    rows.push({ field, value: typeof value === 'string' ? value.trim() : value, source: 'derivado', confidence, needs_confirm: 0 });
+  };
 
   // name = nombre PROPIO del negocio. Si es solo el rubro genérico (ej "Veterinaria"),
   // queda vacío: lo pregunta la Fase 2. Nunca un genérico.
@@ -309,13 +319,19 @@ function mapToDraft(data, source = 'web') {
 
   // ¿Qué hacés o vendés? + datos de contacto que la web muestra (dirección, teléfono),
   // para que el asistente los tenga a mano. El panel no tiene campo propio de contacto.
+  const sedesAll = Array.isArray(data.sedes) ? data.sedes.filter((x) => x && typeof x === 'object') : [];
+  const sedesTxt = sedesAll.map((x) => [x.nombre, x.direccion, x.telefono ? `Tel. ${x.telefono}` : null, x.horario ? `Horario: ${x.horario}` : null]
+    .filter((v) => !_isEmpty(v)).join(' — ')).filter(Boolean);
   const ctx = [
-    data.descripcion,
+    data.descripcion || (data.rubro ? String(data.rubro).trim() : null),
+    (data.servicios || []).length ? `Servicios: ${data.servicios.join(', ')}.` : null,
     data.publico ? `Público: ${data.publico}` : null,
     data.ubicacion ? `Dirección: ${data.ubicacion}` : null,
+    sedesTxt.length > 1 ? `Sedes: ${sedesTxt.join(' | ')}` : (sedesTxt.length === 1 && !data.ubicacion ? `Dirección: ${sedesTxt[0]}` : null),
     data.telefono ? `Teléfono: ${data.telefono}` : null,
     data.whatsapp ? `WhatsApp: ${data.whatsapp}` : null,
-  ].filter(Boolean).join(' ');
+    (data.promos || []).length ? `Promociones o novedades (no son precios fijos): ${data.promos.join('; ')}` : null,
+  ].filter(Boolean).join('\n');
   add('business_context', ctx, 0.7);
 
   // Precios. Preferimos la lista estructurada de productos (con conflicto si hay 2 precios).
@@ -344,16 +360,44 @@ function mapToDraft(data, source = 'web') {
   }
   add('pricing_info', [...new Set(priceLines)].join('\n'), 0.5, 1);
 
-  const sedes = Array.isArray(data.sedes) ? data.sedes : [];
-  const horario = data.horarios || sedes.map((s) => s && s.horario).find(Boolean);
-  add('business_hours', horario, 0.45, 1);
+  const sedes = sedesAll;
+  // El horario se guarda SIEMPRE en el formato estructurado del panel (días + horas). Si el
+  // texto no se puede convertir con seguridad, queda como texto aparte y el chat lo pregunta.
+  // Varias sedes: se unen sus horarios solo si no comparten días (si no, se pregunta).
+  const sedeHorarios = [...new Set(sedes.map((x) => x.horario).filter((v) => !_isEmpty(v)).map((v) => String(v).trim()))];
+  let parsedHours = null;
+  let horario = data.horarios || (sedeHorarios.length === 1 ? sedeHorarios[0] : null);
+  if (_isEmpty(horario) && sedeHorarios.length > 1) {
+    const parts = sedeHorarios.map((h) => hours.parseHoursText(h));
+    const days = parts.filter((p) => p.ok).flatMap((p) => Object.keys(JSON.parse(p.value)));
+    if (parts.every((p) => p.ok) && new Set(days).size === days.length) {
+      parsedHours = { ok: true, value: parts.reduce((acc, p) => hours.mergeHours(acc, p.value), null) };
+      horario = sedes.filter((x) => !_isEmpty(x.horario)).map((x) => (x.nombre ? `${x.nombre}: ` : '') + x.horario).join(' · ');
+    }
+  }
+  if (!parsedHours) parsedHours = _isEmpty(horario) ? null : hours.parseHoursText(String(horario));
+  if (parsedHours && parsedHours.ok) add('business_hours', parsedHours.value, 0.8);
+  else if (!_isEmpty(horario)) add('business_hours_text', String(horario).trim(), 0.45, 1);
+  else if (sedeHorarios.length > 1) add('business_hours_text', sedeHorarios.join(' | '), 0.45, 1);
 
   // Teléfono de urgencias SOLO si la web habla de urgencias/24h.
   const anyPhone = sedes.map((s) => s && s.telefono).find(Boolean) || data.telefono || data.whatsapp;
   if (data.es_urgencias === true) add('urgent_phone', anyPhone, 0.4);
 
-  const tono = TONO_MAP[data.tono];
-  if (tono && STYLE_TONO_VALUES.has(tono)) add('style_profile.tono', tono, 0.4);
+  // Tono: lo infiere el lector → "lo supuse".
+  const tono = TONO_MAP[data.tono] || (STYLE_TONO_VALUES.has(data.tono) ? data.tono : null);
+  if (tono && STYLE_TONO_VALUES.has(tono)) addGuess('style_profile.tono', tono, 0.4);
+
+  // Cómo habla: largo de mensajes y emojis, si el dueño lo dijo.
+  if (['corto', 'medio', 'largo'].includes(data.largo_mensajes)) add('survey_answers.largo_mensajes', data.largo_mensajes, 0.8);
+  if (['ninguno', 'moderado', 'frecuente'].includes(data.uso_emojis)) add('style_profile.uso_emojis', data.uso_emojis, 0.8);
+  // Turnos: cómo los maneja (lo dijo el dueño).
+  const TURNOS = { agenda: 'Que agende', avisa: 'Que me avise', no: 'No' };
+  if (TURNOS[data.turnos]) add('turnos', TURNOS[data.turnos], 0.8);
+
+  // Cómo habla: mensajes de ejemplo que escribió el dueño, literales.
+  const ejemplos = (data.ejemplos_mensajes || []).map((x) => String(x).trim()).filter(Boolean);
+  if (ejemplos.length) add('sales_examples', ejemplos, 0.8);
 
   // Instrucciones libres (Reglas): envíos, pagos, cambios/devoluciones.
   const rules = [];
@@ -368,13 +412,14 @@ function mapToDraft(data, source = 'web') {
   add('reference_docs', (data.preguntas_frecuentes || []).filter(Boolean).join('\n'), 0.4);
 
   // Qué decís cuando es caro: el diferencial del negocio.
-  add('survey_answers.objeciones_precio', data.diferencial, 0.4);
+  addGuess('survey_answers.objeciones_precio', data.diferencial, 0.4);
 
   // Qué hacer cuando cerrados: se redacta con el horario (+ urgencias si corresponde).
-  if (!_isEmpty(horario)) {
-    let ah = `Fuera de nuestro horario de atención (${String(horario).trim()}) te respondemos apenas reabrimos.`;
+  if (!_isEmpty(horario) || sedeHorarios.length) {
+    const hTxt = parsedHours && parsedHours.ok ? hours.describeHours(parsedHours.value) : String(horario || sedeHorarios.join(' | ')).trim();
+    let ah = `Fuera de nuestro horario de atención (${hTxt}) te respondemos apenas reabrimos.`;
     if (data.es_urgencias === true && !_isEmpty(anyPhone)) ah += ` Si es una urgencia, comunicate al ${anyPhone}.`;
-    add('after_hours_instructions', ah, 0.4);
+    addGuess('after_hours_instructions', ah, 0.4);
   }
 
   return rows;
@@ -393,7 +438,15 @@ async function buildDraft(inputs = {}, opts = {}) {
     const got = await fetchFn(url);                       // puede ser una página o un array
     for (const p of (Array.isArray(got) ? got : [got])) if (p && p.text) pages.push(p);
   }
-  if (text && text.trim()) pages.push({ url: 'texto', text });
+  // Lo que el dueño marcó [CONFIRMAR] NO va al lector: se pregunta en el chat, de a uno.
+  const confirmItems = [];
+  let cleanText = text;
+  if (text && text.trim()) {
+    const sp = splitConfirm(text);
+    cleanText = sp.text;
+    confirmItems.push(...sp.items);
+    if (cleanText.trim()) pages.push({ url: 'texto', text: cleanText });
+  }
   if (audios && audios.length) {
     const t = await transcribe(audios);
     if (t && t.trim()) pages.push({ url: 'audio', text: t });
@@ -408,16 +461,65 @@ async function buildDraft(inputs = {}, opts = {}) {
     } catch (e) {
       // Si lo que pegó el dueño no se pudo ordenar, no lo rebotamos: guardamos el texto
       // tal cual como "qué hacés" (el asistente lo lee igual) y el resto se pregunta.
-      if (!(text && text.trim())) throw e;
+      if (!(cleanText && cleanText.trim())) throw e;
       console.error('[reader] extracción falló, se guarda el texto crudo:', e.message);
-      rows.push({ field: 'business_context', value: text.trim().slice(0, 30_000), source: 'texto', confidence: 0.3, needs_confirm: 1 });
+      rows.push({ field: 'business_context', value: cleanText.trim().slice(0, 30_000), source: 'texto', confidence: 0.3, needs_confirm: 0 });
     }
   }
   if (images && images.length) rows.push(...mapToDraft(await extractImages(images, opts.logCost), 'imagen'));
   if (url) rows.push({ field: 'website_url', value: url, source: 'texto', confidence: 1, needs_confirm: 0 });
 
+  confirmItems.forEach((it, i) => rows.push({ field: `confirmar.${i + 1}`, value: it, source: 'texto', confidence: 1, needs_confirm: 1 }));
+
   const seen = new Set();
   return rows.filter((r) => (seen.has(r.field) ? false : (seen.add(r.field), true)));
+}
+
+// [CONFIRMAR] (también "[CONFIRMAR precio]" o "(confirmar)") → lo marcado sale del texto que
+// lee el modelo y queda como pregunta del chat. Funciona con listas en un solo párrafo
+// ("ORTODONCIA - Metálicos: $13.800 [CONFIRMAR] - Cerámicos: …"): cada ítem marcado se
+// toma con el título de su sección para que la pregunta se entienda sola.
+const CONFIRM_SRC = '[\\[(]\\s*(?:a\\s+)?confirmar\\b([^\\])]{0,40})[\\])]';
+const CONFIRM_RE = new RegExp(CONFIRM_SRC, 'i');
+const HEADER_RE = /^((?:[A-ZÁÉÍÓÚÑÜ]+\s+){0,6}[A-ZÁÉÍÓÚÑÜ]{3,}(?:\s*\([^)]*\))?)(?=[\s:]|$)/;
+const _sentenceCase = (h) => { const t = h.toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
+function _header(unit) {
+  const m = unit.match(HEADER_RE);
+  if (!m) return null;
+  const caps = m[1].replace(/\([^)]*\)/, '').trim();
+  return caps.length >= 4 && caps === caps.toUpperCase() ? m[1].trim() : null;
+}
+function splitConfirm(text) {
+  const items = [];
+  const outLines = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    if (!CONFIRM_RE.test(line)) { outLines.push(line); continue; }
+    const units = line.split(/\s+-\s+|(?<=[.;!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡"(])/);
+    const keep = [];
+    let header = null;
+    for (const u of units) {
+      const h = _header(u);
+      if (h) header = h;
+      if (!CONFIRM_RE.test(u)) { keep.push(u); continue; }
+      const re = new RegExp(CONFIRM_SRC, 'gi');
+      let cursor = 0, m;
+      while ((m = re.exec(u))) {
+        let subject = u.slice(cursor, m.index).replace(/^[\s\-•*]+/, '').replace(/[\s.;,:]+$/, '').trim();
+        const hint = (m[1] || '').trim().replace(/[.:]$/, '');
+        cursor = m.index + m[0].length;
+        if (!subject) continue;
+        const subjHeader = _header(subject);
+        if (subjHeader && subjHeader === subject) subject = _sentenceCase(subject);
+        else if (subjHeader) subject = _sentenceCase(subjHeader) + ' — ' + subject.slice(subjHeader.length).replace(/^[\s:\-]+/, '');
+        else if (header) subject = _sentenceCase(header) + ' — ' + subject;
+        items.push(hint ? `${subject} (${hint} a confirmar)` : subject);
+      }
+      const after = u.slice(cursor).trim();
+      if (after) keep.push(after);
+    }
+    if (keep.join(' ').trim()) outLines.push(keep.join('\n'));
+  }
+  return { text: outLines.join('\n'), items };
 }
 
 module.exports = {
@@ -430,6 +532,7 @@ module.exports = {
   cleanHtml,
   mapToDraft,
   buildDraft,
+  splitConfirm,
   ALLOWED_STYLE_KEYS,
   ALLOWED_SURVEY_KEYS,
   INFO_TOOL,

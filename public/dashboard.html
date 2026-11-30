@@ -136,6 +136,18 @@
       .cfg-card-header { padding: 14px 16px; }
       .cfg-card-body   { padding: 4px 16px 20px; }
     }
+
+    /* Campos que llenó el configurador */
+    .ai-filled { background: rgba(250, 204, 21, 0.07); border-left: 3px solid #facc15; border-radius: 6px; padding: 10px 12px; margin-left: -12px; margin-right: -12px; }
+    .ai-tag { display: inline-block; font-size: 11px; font-weight: 600; color: #facc15; background: rgba(250, 204, 21, 0.12); border-radius: 999px; padding: 2px 9px; margin-bottom: 6px; }
+    .ai-suggest { margin-top: 8px; font-size: 13px; color: #ddd; background: rgba(250, 204, 21, 0.07); border: 1px dashed rgba(250, 204, 21, 0.5); border-radius: 6px; padding: 8px 10px; line-height: 1.5; white-space: pre-wrap; }
+    .ai-suggest-lbl { color: #facc15; font-weight: 600; }
+    .ai-suggest-btn { margin-left: 6px; font-size: 12px; padding: 4px 10px; border-radius: 4px; border: 1px solid #facc15; background: transparent; color: #facc15; cursor: pointer; }
+    .field-load-warn { font-size: 12px; color: #f59e0b; background: rgba(245, 158, 11, 0.08); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
+    .unsaved-note { font-size: 13px; color: #facc15; align-self: center; }
+    .conflict-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+    .btn-conflict { font-size: 13px; padding: 6px 12px; border-radius: 4px; border: 1px solid #ef4444; background: #ef4444; color: #fff; cursor: pointer; }
+    .btn-conflict--ghost { background: transparent; color: #fca5a5; }
   </style>
   <!-- Meta SDK: fbAsyncInit debe estar definido ANTES que el script cargue -->
   <script>
@@ -891,6 +903,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       <div class="actions" id="actions-bar">
         <div id="save-success-banner" class="save-success-banner" style="display:none">✓ Todo guardado correctamente</div>
         <div id="save-error-banner" class="save-error-banner" style="display:none"></div>
+        <span id="unsaved-note" class="unsaved-note" style="display:none">Tenés cambios sin guardar</span>
         <button type="submit" class="btn-save" id="btn-save">Guardar todo</button>
       </div>
 
@@ -990,6 +1003,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
   <script>
     let currentBusiness = null;
     let audioOptionsLocked = false;
+    let isDirty = false; // hay cambios sin guardar (lo calcula panelSync contra lo último cargado)
 
     // ── Accordion cards ──
     function initAccordion() {
@@ -1034,7 +1048,8 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       const hasMensajes = b && Array.isArray(b.sales_examples) && b.sales_examples.length > 0;
       const largoMap = { corto: 'Cortos', medio: 'Medios', largo: 'Largos' };
       const largoLabel = largoMap[b && b.survey_answers && b.survey_answers.largo_mensajes] || '';
-      set('sum-habla', hasMensajes ? (largoLabel ? 'Con mensajes · ' + largoLabel : 'Con mensajes') : 'Sin mensajes');
+      const tonoLabel = b && b.style_profile && b.style_profile.tono ? 'Tono ' + (TONO_LABELS[b.style_profile.tono] || b.style_profile.tono).toLowerCase() : '';
+      set('sum-habla', hasMensajes ? (largoLabel ? 'Con mensajes · ' + largoLabel : 'Con mensajes') : (tonoLabel || 'Sin mensajes'));
 
       // Reglas para tu asistente
       const hasReglas = b && b.owner_rules && b.owner_rules.trim().length > 0;
@@ -1281,17 +1296,22 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       if (!profile) { document.getElementById('style-card').style.display = 'none'; return; }
       document.getElementById('style-card').style.display = 'block';
       const grid = document.getElementById('style-grid');
+      const chip = (v) => v ? `<div class="style-chip">${escapeHtml(v)}</div>` : '';
       grid.innerHTML = `
-        <div class="style-chip">${escapeHtml(TONO_LABELS[profile.tono] || profile.tono)}</div>
-        <div class="style-chip">${escapeHtml(EMOJI_LABELS[profile.uso_emojis] || profile.uso_emojis)}</div>
-        <div class="style-chip">${escapeHtml(LARGO_LABELS[profile.largo_mensajes] || profile.largo_mensajes)}</div>
-        <div class="style-chip">${escapeHtml(CIERRE_LABELS[profile.forma_de_cerrar] || profile.forma_de_cerrar)}</div>
-        ${(profile.caracteristicas || []).map(c => `<div class="style-chip style-chip-muted">${escapeHtml(c)}</div>`).join('')}
+        ${chip(profile.tono && ('Tono ' + (TONO_LABELS[profile.tono] || profile.tono).toLowerCase()))}
+        ${chip(EMOJI_LABELS[profile.uso_emojis] || profile.uso_emojis)}
+        ${chip(LARGO_LABELS[profile.largo_mensajes] || profile.largo_mensajes)}
+        ${chip(CIERRE_LABELS[profile.forma_de_cerrar] || profile.forma_de_cerrar)}
+        ${(Array.isArray(profile.caracteristicas) ? profile.caracteristicas : []).map(c => `<div class="style-chip style-chip-muted">${escapeHtml(c)}</div>`).join('')}
       `;
     }
 
     // ── Load existing business data ──
     async function loadBusiness(prefetch) {
+      try { await _loadBusinessInner(prefetch); }
+      finally { panelSync.afterLoad(); }
+    }
+    async function _loadBusinessInner(prefetch) {
       const res = await (prefetch || fetch('/api/business'));
       const b = await res.json();
       currentBusiness = b;
@@ -1394,15 +1414,20 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       document.getElementById('owner_pause_hours').value = b.owner_pause_hours ?? '';
       document.getElementById('website_url').value = b.website_url || '';
 
-      if (Array.isArray(b.sales_examples)) {
-        document.getElementById('sales_examples').value = b.sales_examples.join('\n\n');
-      }
+      guardField('sales_examples', () => {
+        const se = b.sales_examples;
+        if (se != null && !Array.isArray(se)) throw new Error('formato');
+        document.getElementById('sales_examples').value = (se || []).join('\n\n');
+      });
 
-      const s = b.survey_answers || {};
-      document.getElementById('objeciones_precio').value = s.objeciones_precio || '';
-      document.getElementById('sin_respuesta').value = s.sin_respuesta || '';
-      setRadio('prioridad', s.prioridad);
-      setRadio('largo_mensajes', s.largo_mensajes);
+      guardField('objeciones_precio', () => {
+        const s = b.survey_answers || {};
+        if (typeof s !== 'object') throw new Error('formato');
+        document.getElementById('objeciones_precio').value = s.objeciones_precio || '';
+        document.getElementById('sin_respuesta').value = s.sin_respuesta || '';
+        setRadio('prioridad', s.prioridad);
+        setRadio('largo_mensajes', s.largo_mensajes);
+      });
       document.getElementById('pause_keywords').value = b.pause_keywords || '';
       document.getElementById('pause_reply_text').value = b.pause_reply_text || '';
       const urgentAlertEl = document.getElementById('urgent_alert_enabled');
@@ -1410,7 +1435,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       urgentAlertEl.checked = urgentAlertOn;
       document.getElementById('urgent-alert-label').textContent = urgentAlertOn ? 'Activado' : 'Apagado';
       document.getElementById('urgent_keywords').value = b.urgent_keywords || '';
-      loadBhFromBusiness(b);
+      guardField('business_hours', () => loadBhFromBusiness(b), b.business_hours);
       document.getElementById('after_hours_instructions').value = b.after_hours_instructions || '';
       document.getElementById('urgent_phone').value = b.urgent_phone || '';
       const bookingEl = document.getElementById('booking_enabled');
@@ -1430,8 +1455,8 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       document.getElementById('response_delay').value = delayVal;
       document.getElementById('delay-display').textContent = delayVal;
 
-      renderStyleProfile(b.style_profile);
-      renderSummaries(b);
+      guardField('style-card', () => renderStyleProfile(b.style_profile));
+      guardField(null, () => renderSummaries(b));
 
       if (b.document_name) {
         document.getElementById('doc-name').textContent = b.document_name;
@@ -1518,9 +1543,287 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       }
     }
 
+    // ── Una sola fuente de verdad: formulario ↔ base ↔ configurador ──
+    // baseline = lo último que se cargó de la base (por clave plana). "Guardar todo" manda solo
+    // lo que difiere de baseline (+ el valor base, para que el server detecte si otro cambio
+    // llegó en el medio). El configurador llena campos al instante (amarillo, con origen) y
+    // nunca pisa lo que el dueño escribió: si choca, ofrece "Usar esta".
+    function guardField(fieldId, fn, rawValue) {
+      try { fn(); if (fieldId) clearFieldWarn(fieldId); }
+      catch (err) {
+        console.error('[loadBusiness] campo con formato inesperado:', fieldId, err);
+        if (!fieldId) return;
+        if (fieldId === 'business_hours') { try { loadBhFromBusiness({ business_hours: null }); } catch (_) {} }
+        else if (fieldId === 'style-card') { document.getElementById('style-card').style.display = 'none'; }
+        else { const el = document.getElementById(fieldId); if (el && 'value' in el) el.value = ''; }
+        const raw = rawValue != null && String(rawValue).trim() ? ` Tenías guardado: «${String(rawValue).slice(0, 160)}».` : '';
+        showFieldWarn(fieldId, `No pudimos leer este dato (vino en un formato inesperado), así que quedó vacío.${raw} Cargalo de nuevo y tocá Guardar todo.`);
+      }
+    }
+    function _fieldAnchor(fieldId) {
+      if (fieldId === 'business_hours') return document.getElementById('bh-days');
+      return document.getElementById(fieldId);
+    }
+    function showFieldWarn(fieldId, msg) {
+      const anchor = _fieldAnchor(fieldId); if (!anchor) return;
+      let w = document.getElementById('warn-' + fieldId);
+      if (!w) { w = document.createElement('p'); w.id = 'warn-' + fieldId; w.className = 'field-load-warn'; anchor.insertAdjacentElement('afterend', w); }
+      w.textContent = msg;
+    }
+    function clearFieldWarn(fieldId) { const w = document.getElementById('warn-' + fieldId); if (w) w.remove(); }
+
+    const panelSync = (() => {
+      const KEYS = ['name', 'business_context', 'website_url', 'owner_rules', 'owner_pause_hours', 'sales_examples',
+        'pause_keywords', 'pause_reply_text', 'urgent_keywords', 'urgent_alert_enabled', 'business_hours',
+        'after_hours_instructions', 'urgent_phone', 'response_delay', 'response_mode', 'pricing_info',
+        'survey_answers.objeciones_precio', 'survey_answers.prioridad', 'survey_answers.sin_respuesta',
+        'survey_answers.largo_mensajes', 'style_profile.tono', 'style_profile.uso_emojis'];
+      const BILLING = ['billing_requires_invoice', 'billing_legal_name', 'billing_rut', 'billing_address', 'billing_email'];
+      // Dónde se marca cada clave en pantalla (el .field que la contiene) y en qué tarjeta vive.
+      const EL_ID = { business_hours: 'bh-days', 'style_profile.tono': 'style-card', 'style_profile.uso_emojis': 'style-card', 'survey_answers.objeciones_precio': 'objeciones_precio', 'survey_answers.largo_mensajes': 'largo-group', owner_phone: 'owner_phone' };
+      const LABELS = { name: 'Nombre', business_context: 'Qué hacés', website_url: 'Web', pricing_info: 'Precios', business_hours: 'Horarios',
+        after_hours_instructions: 'Qué hacer cuando cerrados', urgent_phone: 'Teléfono de urgencias', sales_examples: 'Mensajes tuyos',
+        owner_rules: 'Reglas', 'survey_answers.objeciones_precio': 'Qué decís cuando es caro', 'style_profile.tono': 'Tono', owner_phone: 'Tu celular' };
+      let baseline = null;      // { clave: valor normalizado }
+      let ready = false;
+      const pending = [];       // eventos del configurador que llegaron antes de cargar el form
+      const aiValue = {};       // clave → valor que puso el asistente (para saber si el dueño lo tocó)
+      let style = {};           // style_profile.{tono,uso_emojis} no son inputs: viven acá
+
+      const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+      function norm(k, v) {
+        if (v == null) return '';
+        if (k === 'business_hours') {
+          const t = String(v).trim(); if (!t) return '';
+          try { const o = JSON.parse(t); const out = {}; Object.keys(o).map(Number).sort((a, b) => a - b).forEach(d => { out[d] = [...o[d]].map(x => [x[0], x[1]]).sort((a, b) => a[0].localeCompare(b[0])); }); return JSON.stringify(out); } catch (_) { return t; }
+        }
+        if (Array.isArray(v)) return v.map(x => String(x).trim()).filter(Boolean).join('\n\n');
+        if (typeof v === 'boolean') return v ? '1' : '0';
+        return String(v).trim();
+      }
+      function get(k) {
+        switch (k) {
+          case 'sales_examples': { const raw = val('sales_examples'); return raw ? raw.split(/\n\n+/).map(x => x.trim()).filter(Boolean) : []; }
+          case 'business_hours': return collectBhJSON();
+          case 'urgent_alert_enabled': return document.getElementById('urgent_alert_enabled').checked ? 1 : 0;
+          case 'response_delay': return parseInt(document.getElementById('response_delay').value, 10);
+          case 'response_mode': return audioOptionsLocked ? (currentBusiness?.response_mode || 'texto') : (document.querySelector('input[name="response_mode"]:checked')?.value || 'texto');
+          case 'survey_answers.objeciones_precio': return val('objeciones_precio');
+          case 'survey_answers.sin_respuesta': return document.getElementById('sin_respuesta').value;
+          case 'survey_answers.prioridad': return document.querySelector('input[name="prioridad"]:checked')?.value || '';
+          case 'survey_answers.largo_mensajes': return document.querySelector('input[name="largo_mensajes"]:checked')?.value || '';
+          case 'style_profile.tono': return style.tono || '';
+          case 'style_profile.uso_emojis': return style.uso_emojis || '';
+          case 'owner_phone': return val('owner_phone');
+          case 'billing_requires_invoice': return document.getElementById('billing_requires_invoice').checked ? 1 : 0;
+          case 'billing_rut': return val('billing_rut').replace(/[\s.\-]/g, '');
+          default: return val(k);
+        }
+      }
+      function set(k, v) {
+        switch (k) {
+          case 'sales_examples': document.getElementById('sales_examples').value = Array.isArray(v) ? v.join('\n\n') : (v || ''); break;
+          case 'business_hours': guardField('business_hours', () => loadBhFromBusiness({ business_hours: v || null }), v); break;
+          case 'urgent_alert_enabled': { const on = !!Number(v); document.getElementById('urgent_alert_enabled').checked = on; document.getElementById('urgent-alert-label').textContent = on ? 'Activado' : 'Apagado'; break; }
+          case 'response_delay': document.getElementById('response_delay').value = v ?? 5; document.getElementById('delay-display').textContent = v ?? 5; break;
+          case 'response_mode': if (!audioOptionsLocked) setRadio('response_mode', v || 'texto'); break;
+          case 'survey_answers.objeciones_precio': document.getElementById('objeciones_precio').value = v || ''; break;
+          case 'survey_answers.sin_respuesta': document.getElementById('sin_respuesta').value = v || ''; break;
+          case 'survey_answers.prioridad': setRadio('prioridad', v); break;
+          case 'survey_answers.largo_mensajes': setRadio('largo_mensajes', v); break;
+          case 'style_profile.tono': case 'style_profile.uso_emojis': {
+            style = { ...style, [k.slice(14)]: v || undefined };
+            const prof = { ...((currentBusiness && currentBusiness.style_profile) || {}), ...style };
+            renderStyleProfile(Object.values(prof).some(Boolean) ? prof : null);
+            break;
+          }
+          case 'owner_phone': document.getElementById('owner_phone').value = v || ''; break;
+          default: { const el = document.getElementById(k); if (el) { el.value = v == null ? '' : v; if (k === 'owner_rules') document.getElementById('owner-rules-count').textContent = el.value.length; } }
+        }
+      }
+      function snapshot(keys) { const o = {}; for (const k of keys) o[k] = norm(k, get(k)); return o; }
+      const ALL = () => [...KEYS, 'owner_phone', ...BILLING];
+      function changedKeys() {
+        if (!baseline) return [];
+        return ALL().filter(k => k in baseline && norm(k, get(k)) !== baseline[k]);
+      }
+      // Resúmenes de las tarjetas según lo que se VE en el formulario (incluye lo sin guardar).
+      function refreshSummaries() {
+        const b = { ...(currentBusiness || {}) };
+        b.name = get('name'); b.business_hours = get('business_hours'); b.sales_examples = get('sales_examples');
+        b.owner_rules = get('owner_rules'); b.pause_keywords = get('pause_keywords'); b.urgent_alert_enabled = get('urgent_alert_enabled');
+        b.survey_answers = { ...(b.survey_answers || {}), largo_mensajes: get('survey_answers.largo_mensajes'), prioridad: get('survey_answers.prioridad') };
+        b.style_profile = { ...(b.style_profile || {}), tono: style.tono };
+        guardField(null, () => renderSummaries(b));
+      }
+      function refreshDirtyUi() {
+        const dirty = changedKeys().length > 0;
+        isDirty = dirty;
+        document.getElementById('btn-save').classList.toggle('btn-save--dirty', dirty);
+        const n = document.getElementById('unsaved-note'); if (n) n.style.display = dirty ? '' : 'none';
+      }
+
+      function fieldBox(k) {
+        const el = document.getElementById(EL_ID[k] || k);
+        return el ? (el.closest('.field') || el.closest('.style-card') || el) : null;
+      }
+      function openCardOf(k) {
+        const el = document.getElementById(EL_ID[k] || k);
+        const body = el && el.closest('.cfg-card-body');
+        if (!body || !body.hidden) return;
+        body.hidden = false;
+        const head = document.querySelector(`.cfg-card-header[aria-controls="${body.id}"]`);
+        if (head) head.setAttribute('aria-expanded', 'true');
+      }
+      function markAi(k, origin, saved) {
+        const box = fieldBox(k); if (!box) return;
+        box.classList.add('ai-filled');
+        let tag = box.querySelector(':scope > .ai-tag');
+        if (!tag) { tag = document.createElement('span'); tag.className = 'ai-tag'; box.insertBefore(tag, box.firstChild); }
+        tag.textContent = `Completado por el asistente · ${origin || 'de lo que contaste'}${saved ? '' : ' · sin guardar'}`;
+      }
+      function clearAiMarks() {
+        document.querySelectorAll('.ai-filled').forEach(b => b.classList.remove('ai-filled'));
+        document.querySelectorAll('.ai-tag, .ai-suggest').forEach(t => t.remove());
+        for (const k in aiValue) delete aiValue[k];
+      }
+      function suggest(k, v, origin, verb) {
+        const box = fieldBox(k); if (!box) return;
+        let sg = box.querySelector(':scope > .ai-suggest');
+        if (!sg) { sg = document.createElement('div'); sg.className = 'ai-suggest'; box.appendChild(sg); }
+        const shown = k === 'business_hours' ? describeBh(v) : Array.isArray(v) ? v.join(' / ') : String(v);
+        sg.innerHTML = `<span class="ai-suggest-lbl">${verb || 'El asistente sugiere'} (${escapeHtml(origin || '')}):</span> <span class="ai-suggest-val"></span> <button type="button" class="ai-suggest-btn">Usar esta</button>`;
+        sg.querySelector('.ai-suggest-val').textContent = shown.length > 300 ? shown.slice(0, 300) + '…' : shown;
+        sg.querySelector('.ai-suggest-btn').onclick = () => {
+          set(k, v); aiValue[k] = norm(k, v); sg.remove(); markAi(k, origin, false); refreshDirtyUi();
+        };
+      }
+      function describeBh(json) {
+        try { const o = JSON.parse(json); const N = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']; return [1, 2, 3, 4, 5, 6, 0].filter(d => o[d]).map(d => N[d] + ' ' + o[d].map(s => s[0] + '–' + s[1]).join(' y ')).join(' · '); } catch (_) { return String(json); }
+      }
+      // ¿El dueño escribió algo propio en este campo? (no vacío y no es lo que puso el asistente)
+      function ownerHasText(k) {
+        const cur = norm(k, get(k));
+        return cur !== '' && cur !== aiValue[k];
+      }
+
+      // Configurador → panel, al instante (sin guardar todavía).
+      function onFill(fill) {
+        const fields = (fill && fill.fields) || {};
+        for (const [k, f] of Object.entries(fields)) {
+          if (k === 'booking_enabled') continue; // se guarda con Aplicar (tiene su propio interruptor)
+          const v = k === 'sales_examples' ? String(f.value).split(/\n\n+/).filter(Boolean) : f.value;
+          const cur = norm(k, get(k));
+          if (cur === norm(k, v)) { if (aiValue[k] === cur) markAi(k, f.origin, false); continue; }
+          if (!ownerHasText(k)) { set(k, v); aiValue[k] = norm(k, v); markAi(k, f.origin, false); openCardOf(k); }
+          else { suggest(k, v, f.origin); openCardOf(k); }
+        }
+        refreshSummaries();
+        refreshDirtyUi();
+      }
+
+      // Configurador aplicó a la base → el panel muestra lo mismo que la base, sin recargar.
+      // Lo que el dueño estaba editando a mano no se toca (si choca, queda la sugerencia).
+      function onApplied(detail) {
+        const b = detail && detail.business; if (!b) return;
+        const manual = {};
+        for (const k of changedKeys()) if (ownerHasText(k)) manual[k] = get(k);
+        currentBusiness = b;
+        fillFromBusiness(b, detail.owner_phone);
+        guardField(null, () => renderActivationPanel(b));
+        const origins = {}; (detail.applied || []).forEach(a => { origins[a.field] = a.origin; });
+        clearAiMarks();
+        for (const [k, v] of Object.entries(manual)) {
+          const server = get(k);
+          set(k, v);
+          if (origins[k] && norm(k, server) !== norm(k, v)) suggest(k, server, origins[k], 'El asistente guardó');
+        }
+        for (const [k, o] of Object.entries(origins)) { if (!(k in manual)) { markAi(k, o, true); openCardOf(k); } }
+        refreshSummaries();
+        refreshDirtyUi();
+      }
+
+      // Cargar valores de la base en el form (todos los campos sincronizados) y fijar baseline.
+      function fillFromBusiness(b, ownerPhone) {
+        const sa = b.survey_answers || {};
+        const src = {
+          name: b.name, business_context: b.business_context, website_url: b.website_url, owner_rules: b.owner_rules,
+          owner_pause_hours: b.owner_pause_hours, sales_examples: Array.isArray(b.sales_examples) ? b.sales_examples : [],
+          pause_keywords: b.pause_keywords, pause_reply_text: b.pause_reply_text, urgent_keywords: b.urgent_keywords,
+          urgent_alert_enabled: b.urgent_alert_enabled ? 1 : 0, business_hours: b.business_hours,
+          after_hours_instructions: b.after_hours_instructions, urgent_phone: b.urgent_phone, response_delay: b.response_delay ?? 5,
+          response_mode: b.response_mode || 'texto', pricing_info: b.pricing_info,
+          'survey_answers.objeciones_precio': sa.objeciones_precio, 'survey_answers.prioridad': sa.prioridad,
+          'survey_answers.sin_respuesta': sa.sin_respuesta, 'survey_answers.largo_mensajes': sa.largo_mensajes,
+          'style_profile.tono': b.style_profile && b.style_profile.tono,
+          'style_profile.uso_emojis': b.style_profile && b.style_profile.uso_emojis,
+        };
+        for (const [k, v] of Object.entries(src)) { try { set(k, v); } catch (e) { console.error('[panelSync] set', k, e); } }
+        if (ownerPhone !== undefined) set('owner_phone', ownerPhone);
+        guardField(null, () => renderSummaries(b));
+        baseline = { ...(baseline || {}), ...snapshot(KEYS), ...(ownerPhone !== undefined ? snapshot(['owner_phone']) : {}) };
+      }
+
+      function afterLoad() {
+        const sp = (currentBusiness && currentBusiness.style_profile) || {};
+        style = { tono: sp.tono, uso_emojis: sp.uso_emojis };
+        baseline = { ...snapshot([...KEYS, ...BILLING]), ...(baseline && 'owner_phone' in baseline ? { owner_phone: baseline.owner_phone } : {}) };
+        ready = true;
+        while (pending.length) { const [fn, d] = pending.shift(); fn(d); }
+        refreshDirtyUi();
+      }
+      function setPhoneBaseline() { baseline = { ...(baseline || {}), owner_phone: norm('owner_phone', get('owner_phone')) }; refreshDirtyUi(); }
+
+      window.addEventListener('config-chat:fill', (e) => { ready ? onFill(e.detail) : pending.push([onFill, e.detail]); });
+      window.addEventListener('config-chat:applied', (e) => { ready ? onApplied(e.detail) : pending.push([onApplied, e.detail]); });
+
+      // Guardar todo: solo lo cambiado. 409 → avisar, no pisar.
+      async function save(force) {
+        const keys = changedKeys();
+        const bizKeys = keys.filter(k => KEYS.includes(k));
+        const changes = {}, base = {};
+        for (const k of bizKeys) { changes[k] = get(k); base[k] = baseline[k]; }
+        const phoneChanged = keys.includes('owner_phone');
+        const billingChanged = keys.some(k => BILLING.includes(k));
+        return { bizKeys, changes, base, phoneChanged, billingChanged, force: !!force };
+      }
+      function afterSaved(b) {
+        currentBusiness = b;
+        if (b && b.style_profile) style = { tono: b.style_profile.tono, uso_emojis: b.style_profile.uso_emojis };
+        baseline = snapshot(ALL());
+        clearAiMarks();
+        guardField(null, () => renderSummaries(b));
+        guardField(null, () => renderActivationPanel(b));
+        refreshDirtyUi();
+      }
+      function showConflict(conflicts, serverBiz, retry) {
+        const box = document.getElementById('save-error-banner');
+        const names = conflicts.map(c => c.label).join(', ');
+        box.innerHTML = `<span>Mientras editabas, cambió en otra pestaña o lo guardó el asistente: <b></b>. No pisé nada.</span>
+          <span class="conflict-actions"><button type="button" class="btn-conflict" data-a="load">Traer lo nuevo</button>
+          <button type="button" class="btn-conflict btn-conflict--ghost" data-a="force">Guardar lo mío igual</button></span>`;
+        box.querySelector('b').textContent = names;
+        box.style.display = 'block';
+        box.querySelector('[data-a="load"]').onclick = () => {
+          // Los campos en conflicto toman lo de la base; el resto de lo que editaste queda.
+          const manual = {};
+          for (const k of changedKeys()) if (!conflicts.some(c => c.field === k)) manual[k] = get(k);
+          currentBusiness = serverBiz;
+          fillFromBusiness(serverBiz);
+          for (const [k, v] of Object.entries(manual)) set(k, v);
+          box.style.display = 'none';
+          refreshDirtyUi();
+        };
+        box.querySelector('[data-a="force"]').onclick = () => { box.style.display = 'none'; retry(true); };
+      }
+
+      return { afterLoad, setPhoneBaseline, save, afterSaved, showConflict, changedKeys, refreshDirtyUi, get, norm, _state: () => ({ baseline, aiValue }) };
+    })();
+
     // ── Load account (user phone) ──
     fetch('/auth/me').then(r => r.json()).then(u => {
       document.getElementById('owner_phone').value = u.phone || '';
+      panelSync.setPhoneBaseline();
       if (u.phone) {
         const el = document.getElementById('sum-avisos');
         if (el && el.textContent === 'Sin configurar') {
@@ -1531,18 +1834,11 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
     });
 
     // ── Dirty state ──
-    let isDirty = false;
-    function markDirty() {
-      if (isDirty) return;
-      isDirty = true;
-      document.getElementById('btn-save').classList.add('btn-save--dirty');
-    }
-    function markClean() {
-      isDirty = false;
-      document.getElementById('btn-save').classList.remove('btn-save--dirty');
-    }
+    // isDirty se declara arriba (panelSync lo usa); acá solo se refresca según baseline.
+    function markDirty() { panelSync.refreshDirtyUi(); }
+    function markClean() { panelSync.refreshDirtyUi(); }
     window.addEventListener('beforeunload', (e) => {
-      if (isDirty) { e.preventDefault(); e.returnValue = ''; }
+      if (isDirty) { e.preventDefault(); e.returnValue = 'Tenés cambios sin guardar'; return 'Tenés cambios sin guardar'; }
     });
     document.getElementById('form').addEventListener('input', markDirty);
     document.getElementById('form').addEventListener('change', markDirty);
@@ -1609,131 +1905,92 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       }
     }
 
-    document.getElementById('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('btn-save');
+    document.getElementById('form').addEventListener('submit', (e) => { e.preventDefault(); saveAll(false); });
 
-      btn.disabled = true;
-      btn.textContent = 'Guardando…';
+    // Guardar todo = guarda SOLO lo que cambiaste a mano desde lo último cargado. Si en el medio
+    // otro cambio tocó esos mismos campos (otra pestaña, el configurador), avisa y no pisa.
+    async function saveAll(force) {
+      const btn = document.getElementById('btn-save');
       document.getElementById('save-success-banner').style.display = 'none';
       document.getElementById('save-error-banner').style.display = 'none';
+      document.querySelectorAll('[id^="billing-err-"]').forEach(el => { el.style.display = 'none'; el.textContent = ''; });
 
-      // Clear any previous billing field errors
-      document.querySelectorAll('[id^="billing-err-"]').forEach(el => {
-        el.style.display = 'none'; el.textContent = '';
-      });
+      const plan = await panelSync.save(force);
+      if (!plan.bizKeys.length && !plan.phoneChanged && !plan.billingChanged) {
+        showSaveBanner('ok');
+        panelSync.refreshDirtyUi();
+        return;
+      }
 
-      const rawExamples = document.getElementById('sales_examples').value.trim();
-      const sales_examples = rawExamples
-        ? rawExamples.split(/\n\n+/).map(s => s.trim()).filter(Boolean)
-        : [];
-
-      const prioridad = document.querySelector('input[name="prioridad"]:checked')?.value || '';
-      const largo_mensajes = document.querySelector('input[name="largo_mensajes"]:checked')?.value || '';
-
-      const payload = {
-        name: document.getElementById('name').value.trim(),
-        business_context: document.getElementById('business_context').value.trim() || null,
-        website_url: document.getElementById('website_url').value.trim() || null,
-        owner_rules: document.getElementById('owner_rules').value.trim() || null,
-        owner_pause_hours: document.getElementById('owner_pause_hours').value.trim() || null,
-        sales_examples,
-        survey_answers: {
-          objeciones_precio: document.getElementById('objeciones_precio').value.trim(),
-          prioridad,
-          sin_respuesta: document.getElementById('sin_respuesta').value,
-          largo_mensajes,
-        },
-        pause_keywords: document.getElementById('pause_keywords').value.trim() || null,
-        pause_reply_text: document.getElementById('pause_reply_text').value.trim() || null,
-        urgent_keywords: document.getElementById('urgent_keywords').value.trim() || null,
-        urgent_alert_enabled: document.getElementById('urgent_alert_enabled').checked ? 1 : 0,
-        business_hours: collectBhJSON(),
-        after_hours_instructions: document.getElementById('after_hours_instructions').value.trim() || null,
-        urgent_phone: document.getElementById('urgent_phone').value.trim() || null,
-        response_delay: parseInt(document.getElementById('response_delay').value, 10),
-        response_mode: audioOptionsLocked
-          ? (currentBusiness?.response_mode || 'texto')
-          : (document.querySelector('input[name="response_mode"]:checked')?.value || 'texto'),
-        pricing_info: document.getElementById('pricing_info').value.trim() || null,
-      };
-
-      // Build billing payload
-      const billingChecked = document.getElementById('billing_requires_invoice').checked;
-      const rawBillingRut   = document.getElementById('billing_rut').value;
-      const cleanBillingRut = rawBillingRut.replace(/[\s.\-]/g, '');
-      const billingPayload = {
-        billing_requires_invoice: billingChecked ? 1 : 0,
-        billing_legal_name: document.getElementById('billing_legal_name').value.trim() || null,
-        billing_rut: cleanBillingRut || null,
-        billing_address: document.getElementById('billing_address').value.trim() || null,
-        billing_email: document.getElementById('billing_email').value.trim() || null,
-      };
-
-      // Client-side billing validation (only when checked)
-      let billingClientErr = false;
-      if (billingChecked) {
-        if (cleanBillingRut && !/^\d{12}$/.test(cleanBillingRut)) {
-          showBillingFieldError('rut', 'El RUT debe tener 12 números.');
-          billingClientErr = true;
+      // Billing (solo si cambió) — validación cliente igual que antes.
+      let billingFetchProm = null;
+      if (plan.billingChanged) {
+        const billingChecked = document.getElementById('billing_requires_invoice').checked;
+        const cleanBillingRut = document.getElementById('billing_rut').value.replace(/[\s.\-]/g, '');
+        const billingPayload = {
+          billing_requires_invoice: billingChecked ? 1 : 0,
+          billing_legal_name: document.getElementById('billing_legal_name').value.trim() || null,
+          billing_rut: cleanBillingRut || null,
+          billing_address: document.getElementById('billing_address').value.trim() || null,
+          billing_email: document.getElementById('billing_email').value.trim() || null,
+        };
+        let billingClientErr = false;
+        if (billingChecked) {
+          if (cleanBillingRut && !/^\d{12}$/.test(cleanBillingRut)) { showBillingFieldError('rut', 'El RUT debe tener 12 números.'); billingClientErr = true; }
+          const bEmail = billingPayload.billing_email;
+          if (!billingClientErr && bEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bEmail)) { showBillingFieldError('email', 'El mail de facturación es inválido.'); billingClientErr = true; }
         }
-        const bEmail = billingPayload.billing_email;
-        if (!billingClientErr && bEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bEmail)) {
-          showBillingFieldError('email', 'El mail de facturación es inválido.');
-          billingClientErr = true;
+        if (!billingClientErr) {
+          billingFetchProm = fetch('/api/business/billing', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(billingPayload) }).catch(() => null);
         }
       }
 
-      // Start billing fetch in parallel (already in flight during main save)
-      const billingFetchProm = billingClientErr
-        ? null
-        : fetch('/api/business/billing', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(billingPayload),
-          }).catch(() => null);
-
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
       try {
-        const [bizRes] = await Promise.all([
-          fetch('/api/business', {
-            method: 'PUT',
+        let phoneOk = true;
+        if (plan.phoneChanged) {
+          const normalized = normalizePhone(document.getElementById('owner_phone').value.trim());
+          if (validatePhone(normalized)) {
+            const pr = await fetch('/auth/me', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: normalized || null }) });
+            phoneOk = pr.ok;
+          } else phoneOk = false;
+        }
+        let b = currentBusiness;
+        if (plan.bizKeys.length) {
+          const bizRes = await fetch('/api/business', {
+            method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          }),
-          (async () => {
-            const rawPhone = document.getElementById('owner_phone').value.trim();
-            const normalized = normalizePhone(rawPhone);
-            if (validatePhone(normalized)) {
-              await fetch('/auth/me', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ phone: normalized || null }),
-              });
-            }
-          })(),
-        ]);
-
-        if (bizRes.ok) {
-          const b = await bizRes.json();
-          currentBusiness = b;
-          markClean();
-          showSaveBanner('ok');
+            body: JSON.stringify({ changes: plan.changes, base: plan.base, force: plan.force }),
+          });
+          const data = await bizRes.json().catch(() => ({}));
+          if (bizRes.status === 409) {
+            panelSync.showConflict(data.conflicts || [], data.business, (f) => saveAll(f));
+            return;
+          }
+          if (!bizRes.ok) {
+            showSaveBanner('err', data.error || 'No se pudo guardar. Intentá de nuevo.');
+            if (data.field === 'pause_reply_text') { const errEl = document.getElementById('err-pause-reply-text'); if (errEl) { errEl.textContent = data.error; errEl.style.display = ''; } }
+            if (data.field === 'business_hours') { const errEl = document.getElementById('err-business-hours'); if (errEl) { errEl.textContent = data.error; errEl.style.display = ''; } }
+            return;
+          }
+          b = data;
+        }
+        if (billingFetchProm) {
+          const billingRes = await billingFetchProm;
+          if (billingRes && !billingRes.ok) {
+            const data = await billingRes.json().catch(() => ({}));
+            const rawField = (data.field || '').replace('billing_', '');
+            if (rawField) showBillingFieldError(rawField, data.error || 'Error en datos de facturación.');
+          }
+        }
+        panelSync.afterSaved(b);
+        showSaveBanner(phoneOk ? 'ok' : 'err', phoneOk ? undefined : 'Se guardó todo menos tu celular: revisá el número.');
+        if (plan.changes.sales_examples) {
           setTimeout(async () => {
-            const fresh = await fetch('/api/business');
-            const freshB = await fresh.json();
+            const freshB = await (await fetch('/api/business')).json();
             if (freshB?.style_profile) renderStyleProfile(freshB.style_profile);
           }, 4000);
-        } else {
-          const data = await bizRes.json();
-          showSaveBanner('err', data.error || 'No se pudo guardar. Intentá de nuevo.');
-          if (data.field === 'pause_reply_text') {
-            const errEl = document.getElementById('err-pause-reply-text');
-            if (errEl) { errEl.textContent = data.error; errEl.style.display = ''; }
-          }
-          if (data.field === 'business_hours') {
-            const errEl = document.getElementById('err-business-hours');
-            if (errEl) { errEl.textContent = data.error; errEl.style.display = ''; }
-          }
         }
       } catch {
         showSaveBanner('err', 'Sin conexión. Revisá tu internet e intentá de nuevo.');
@@ -1741,19 +1998,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
         btn.disabled = false;
         btn.textContent = 'Guardar todo';
       }
-
-      // Handle billing result independently — never blocks main config result
-      if (billingFetchProm) {
-        try {
-          const billingRes = await billingFetchProm;
-          if (billingRes && !billingRes.ok) {
-            const data = await billingRes.json().catch(() => ({}));
-            const rawField = (data.field || '').replace('billing_', '');
-            if (rawField) showBillingFieldError(rawField, data.error || 'Error en datos de facturación.');
-          }
-        } catch { /* ignore billing network error */ }
-      }
-    });
+    }
 
     // ── Voice section ──
 

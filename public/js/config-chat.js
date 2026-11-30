@@ -17,8 +17,25 @@
     if (html != null) n.innerHTML = html;
     return n;
   }
-  function bot(text) { msgs.appendChild(el('div', { class: 'cfg-bub cfg-bub--bot' }, text)); }
-  function me(text) { msgs.appendChild(el('div', { class: 'cfg-bub cfg-bub--me' }, text)); }
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+  function bot(text) { msgs.appendChild(el('div', { class: 'cfg-bub cfg-bub--bot' }, esc(text).replace(/\n/g, '<br>'))); }
+  function me(text) { msgs.appendChild(el('div', { class: 'cfg-bub cfg-bub--me' }, esc(text).replace(/\n/g, '<br>'))); }
+
+  // Aviso corto debajo del chat: "Completé: Horarios, Precios, Reglas".
+  const doneNote = el('div', { class: 'cfg-done-note', id: 'cfg-done-note', style: 'display:none' });
+  sec.appendChild(doneNote);
+  function showCompleted(blocks, saved) {
+    if (!blocks || !blocks.length) { doneNote.style.display = 'none'; return; }
+    doneNote.textContent = (saved ? 'Guardé: ' : 'Completé: ') + blocks.join(', ') +
+      (saved ? '. Ya está en tu configuración (marcado en amarillo abajo).' : '. Lo ves marcado en amarillo abajo, sin guardar todavía.');
+    doneNote.style.display = 'block';
+  }
+  // Lo que se llena en el panel al instante (dashboard.html escucha este evento).
+  function emitFill(fill) {
+    if (!fill) return;
+    window.dispatchEvent(new CustomEvent('config-chat:fill', { detail: fill }));
+    showCompleted(fill.blocks, false);
+  }
   function scroll() { msgs.scrollTop = msgs.scrollHeight; }
 
   // Inside the partner embed there are no cookies — auth rides on X-Embed-Token.
@@ -45,6 +62,7 @@
   function applyStateFromResponse(resp) {
     state.draft = resp.draft; state.summary = resp.summary; state.next_question = resp.next_question;
     stage = resp.next_question ? 'questions' : 'summary';
+    emitFill(resp.fill);
     render();
   }
 
@@ -168,19 +186,71 @@
     }
   }
 
+  // Horario con botones: días + desde/hasta (+ un segundo grupo de días). Nunca texto libre.
+  const DAYS = [['1', 'Lun'], ['2', 'Mar'], ['3', 'Mié'], ['4', 'Jue'], ['5', 'Vie'], ['6', 'Sáb'], ['0', 'Dom']];
+  function hoursGroup(defaultDays, from, to) {
+    const g = el('div', { class: 'cfg-hours-group' });
+    const days = el('div', { class: 'cfg-btn-row cfg-hours-days' });
+    for (const [d, lbl] of DAYS) {
+      const b = el('button', { type: 'button', class: 'cfg-chip cfg-day' + (defaultDays.includes(d) ? ' cfg-day--on' : ''), 'data-day': d, 'aria-pressed': defaultDays.includes(d) ? 'true' : 'false' }, lbl);
+      b.onclick = () => { const on = !b.classList.contains('cfg-day--on'); b.classList.toggle('cfg-day--on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); };
+      days.appendChild(b);
+    }
+    const times = el('div', { class: 'cfg-hours-times' });
+    const f = el('input', { type: 'time', class: 'cfg-input cfg-time', 'aria-label': 'Desde', value: from, step: '900' });
+    const t = el('input', { type: 'time', class: 'cfg-input cfg-time', 'aria-label': 'Hasta', value: to, step: '900' });
+    times.append(el('span', {}, 'Desde'), f, el('span', {}, 'hasta'), t);
+    g.append(days, times);
+    return g;
+  }
+  function hoursInput(q, wrap) {
+    const groups = el('div', { class: 'cfg-hours' });
+    groups.appendChild(hoursGroup(['1', '2', '3', '4', '5'], '09:00', '18:00'));
+    const add = el('button', { type: 'button', class: 'cfg-chip' }, '+ Otros días con otro horario');
+    add.onclick = () => { groups.appendChild(hoursGroup([], '09:00', '13:00')); add.style.display = 'none'; };
+    const err = el('div', { class: 'cfg-hours-err', style: 'display:none' });
+    const ok = el('button', { type: 'button', class: 'cfg-send', style: 'margin-top:8px;' }, 'Listo');
+    ok.onclick = () => {
+      const out = {}; const parts = [];
+      for (const g of groups.querySelectorAll('.cfg-hours-group')) {
+        const ds = [...g.querySelectorAll('.cfg-day--on')].map((b) => b.dataset.day);
+        const [f, t] = g.querySelectorAll('.cfg-time');
+        if (!ds.length) continue;
+        if (!f.value || !t.value || f.value >= t.value) { err.textContent = 'Revisá las horas: "desde" tiene que ser antes que "hasta".'; err.style.display = 'block'; return; }
+        for (const d of ds) { out[d] = out[d] || []; out[d].push([f.value, t.value]); }
+        parts.push(ds.map((d) => DAYS.find((x) => x[0] === d)[1]).join(' ') + ' ' + f.value + '–' + t.value);
+      }
+      if (!Object.keys(out).length) { err.textContent = 'Marcá al menos un día.'; err.style.display = 'block'; return; }
+      me(parts.join(' · '));
+      answer('business_hours', JSON.stringify(out));
+    };
+    const none = el('button', { type: 'button', class: 'cfg-chip cfg-chip--opt' }, 'No tengo horario fijo');
+    none.onclick = () => { me('No tengo horario fijo'); answer('business_hours', 'sin_horario'); };
+    const row = el('div', { class: 'cfg-btn-row', style: 'margin-top:8px;' }); row.append(add, none);
+    wrap.append(groups, row, err, ok);
+  }
+
   function questionInput(q) {
     const wrap = el('div', { class: 'cfg-qinput' });
+    if (q.type === 'hours') { hoursInput(q, wrap); foot.appendChild(wrap); return; }
     if (q.type === 'buttons' && q.options) {
       const row = el('div', { class: 'cfg-btn-row' });
       for (const opt of q.options) {
         const b = el('button', { type: 'button', class: 'cfg-chip cfg-chip--opt' }, opt);
-        b.onclick = () => { if (opt === 'Otro') { ta.style.display = 'block'; ta.focus(); } else { me(opt); answer(q.field, opt); } };
+        b.onclick = () => {
+          if (opt === 'Otro' || opt === 'Corregir' || opt === 'Completar') {
+            ta.style.display = 'block'; send.style.display = '';
+            if (opt !== 'Otro' && q.prefill && !ta.value) ta.value = q.prefill;
+            ta.focus();
+          } else { me(opt); answer(q.field, opt); }
+        };
         row.appendChild(b);
       }
       wrap.appendChild(row);
     }
     const ta = el('textarea', { class: 'cfg-ta', rows: '2', placeholder: 'Escribí tu respuesta…', style: (q.type === 'buttons' && !q.freeText) ? 'display:none;margin-top:8px;' : 'margin-top:8px;' });
-    const send = el('button', { type: 'button', class: 'cfg-send', style: 'margin-top:8px;' }, 'Enviar');
+    const hiddenTa = q.type === 'buttons' && !q.freeText;
+    const send = el('button', { type: 'button', class: 'cfg-send', style: 'margin-top:8px;' + (hiddenTa ? 'display:none;' : '') }, 'Enviar');
     send.onclick = () => { if (ta.value.trim()) { me(ta.value.trim()); answer(q.field, ta.value.trim()); } };
     wrap.append(ta, send);
     foot.appendChild(wrap);
@@ -189,7 +259,7 @@
   async function answer(field, value) {
     foot.innerHTML = '';
     try { applyStateFromResponse(await post('/api/config-chat/answer', { field, value })); }
-    catch (e) { bot('Ups, no se guardó. Probá de nuevo.'); render(); }
+    catch (e) { render(); bot(e.message && e.message !== 'Error' ? e.message : 'Ups, no se guardó. Probá de nuevo.'); scroll(); }
   }
 
   // ── Resumen "Esto es lo que entendí" ──
@@ -200,9 +270,9 @@
       box.appendChild(el('div', { class: 'cfg-sum-block' }, block.title));
       for (const it of block.items) {
         const row = el('div', { class: 'cfg-sum-item' });
-        row.appendChild(el('div', { class: 'cfg-sum-label' }, it.label + (it.needs_confirm ? ' <span class="cfg-sum-flag">a confirmar</span>' : '')));
-        row.appendChild(el('div', { class: 'cfg-sum-val' }, (it.value || '').slice(0, 180)));
-        row.appendChild(el('div', { class: 'cfg-sum-src' }, it.source || ''));
+        row.appendChild(el('div', { class: 'cfg-sum-label' }, esc(it.label) + (it.needs_confirm ? ' <span class="cfg-sum-flag">a confirmar</span>' : '')));
+        row.appendChild(el('div', { class: 'cfg-sum-val' }, esc(String(it.value || '').slice(0, 180))));
+        row.appendChild(el('div', { class: 'cfg-sum-src' }, esc(it.source || '')));
         box.appendChild(row);
       }
     }
@@ -212,21 +282,31 @@
     foot.appendChild(apply);
   }
 
+  // Aplicar: lo vacío se llena y los textos se suman solos. Solo si algo REEMPLAZARÍA un dato
+  // que ya tenés, se pregunta cuál querés.
   async function onApply() {
-    if (state.configured) {
-      const r = await fetch('/api/config-chat/changes', { credentials: 'same-origin', headers: embedHeaders() });
-      const data = r.ok ? await r.json() : { changes: [] };
-      state.changes = data.changes || [];
-      stage = 'changes'; render();
-    } else {
-      await post('/api/config-chat/apply', {});
-      window.dispatchEvent(new Event('config-chat:applied'));
+    const r = await fetch('/api/config-chat/changes', { credentials: 'same-origin', headers: embedHeaders() });
+    const data = r.ok ? await r.json() : { changes: [] };
+    state.changes = data.changes || [];
+    if (state.changes.length) { stage = 'changes'; render(); }
+    else await doApply([]);
+  }
+  async function doApply(acceptedFields) {
+    foot.innerHTML = '';
+    try {
+      const resp = await post('/api/config-chat/apply', { acceptedFields });
+      window.dispatchEvent(new CustomEvent('config-chat:applied', { detail: resp }));
+      state.applied = resp.applied || [];
+      const blocks = [];
+      const B = { name: 'Tu negocio', business_context: 'Tu negocio', website_url: 'Tu negocio', pricing_info: 'Precios', business_hours: 'Horarios', after_hours_instructions: 'Horarios', urgent_phone: 'Horarios', sales_examples: 'Cómo habla', 'style_profile.tono': 'Cómo habla', owner_rules: 'Reglas', 'survey_answers.objeciones_precio': 'Cómo actúa', booking_enabled: 'Cómo actúa', owner_phone: 'Cuándo avisarte' };
+      for (const a of state.applied) { const b = B[a.field]; if (b && !blocks.includes(b)) blocks.push(b); }
+      showCompleted(blocks, true);
       stage = 'done'; render();
-    }
+    } catch (e) { bot('No se pudo aplicar. Probá de nuevo.'); render(); }
   }
 
   function renderChanges() {
-    bot('Estos son los cambios sobre tu configuración actual. Aceptá los que quieras:');
+    bot('Esto reemplazaría datos que ya tenés. Marcá los que querés cambiar (lo demás ya se suma solo):');
     const box = el('div', { class: 'cfg-summary' });
     const checks = [];
     if (!state.changes.length) box.appendChild(el('div', { class: 'cfg-sum-val' }, 'No hay cambios.'));
@@ -234,18 +314,13 @@
       const row = el('label', { class: 'cfg-change' });
       const cb = el('input', { type: 'checkbox' }); cb.checked = true; cb.dataset.field = c.field;
       checks.push(cb);
-      const txt = el('div', {}, `<b>${c.label}</b><div class="cfg-chg-from">antes: ${c.from || '(vacío)'}</div><div class="cfg-chg-to">ahora: ${c.to}</div>`);
+      const txt = el('div', {}, `<b>${esc(c.label)}</b><div class="cfg-chg-from">antes: ${esc(c.from || '(vacío)')}</div><div class="cfg-chg-to">ahora: ${esc(c.to)}</div>`);
       row.append(cb, txt);
       box.appendChild(row);
     }
     foot.appendChild(box);
     const btn = el('button', { type: 'button', class: 'cfg-send cfg-apply' }, 'Confirmar cambios');
-    btn.onclick = async () => {
-      const acceptedFields = checks.filter((c) => c.checked).map((c) => c.dataset.field);
-      await post('/api/config-chat/apply', { acceptedFields });
-      window.dispatchEvent(new Event('config-chat:applied'));
-      stage = 'done'; render();
-    };
+    btn.onclick = () => doApply(checks.filter((c) => c.checked).map((c) => c.dataset.field));
     foot.appendChild(btn);
   }
 
@@ -262,13 +337,8 @@
     } else if (stage === 'changes') {
       renderChanges();
     } else if (stage === 'done') {
-      bot('¡Listo! Tu asistente quedó configurado.');
-      // En el embed no se puede recargar (el token de un solo uso ya fue consumido).
-      if (!window.__EMBED_TOKEN__) {
-        const b = el('button', { type: 'button', class: 'cfg-send' }, 'Ver mi configuración');
-        b.onclick = () => location.reload();
-        foot.appendChild(b);
-      }
+      bot('¡Listo! Lo guardé en tu configuración: lo ves abajo, marcado en amarillo. Podés seguir contándome cosas cuando quieras.');
+      ingestInput();
     }
     scroll();
   }
@@ -280,6 +350,8 @@
     // Si ya hay borrador en curso, retomar en preguntas o resumen.
     if (state.draft && state.draft.length) stage = state.next_question ? 'questions' : 'summary';
     else stage = 'intro';
+    // Borrador sin aplicar de otra visita: se vuelve a mostrar en el panel (nada se pierde).
+    if (state.draft && state.draft.length) emitFill(state.fill);
     render();
   })();
 })();

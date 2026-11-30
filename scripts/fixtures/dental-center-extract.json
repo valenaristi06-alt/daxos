@@ -1,0 +1,57 @@
+{
+  "_nota": "Salida esperada del modelo (tools cargar_info_negocio + cargar_productos) para scripts/fixtures/dental-center-texto.txt SIN las partes marcadas [CONFIRMAR]. Se usa en tests sin red (CONFIG_CHAT_FAKE_EXTRACT).",
+  "nombre": "Dental Center",
+  "rubro": "Consultorio odontológico",
+  "descripcion": "Consultorio odontológico de la Dra. Marengo en la Costa de Canelones, con dos consultorios: Salinas y Atlántida. Lo más consultado es prótesis y ortodoncia; también blanqueamiento, limpieza de sarro y placas para bruxismo. Precios en pesos uruguayos.",
+  "servicios": ["Prótesis", "Ortodoncia (brackets)", "Blanqueamiento en consultorio (láser)", "Kit de blanqueamiento domiciliario Opalescence", "Limpieza de sarro", "Placas para bruxismo"],
+  "promos": ["Kit domiciliario Opalescence en promo especial (precio regular $11.000)"],
+  "preguntas_frecuentes": [
+    "Radiografías: aproximadamente $3.600, se hacen en un centro radiológico y se pagan aparte",
+    "Jubilados: 20% de descuento en prótesis",
+    "Blanqueamiento en consultorio: 3 sesiones de láser de unos 20 minutos, una semana entre cada una; incluye limpieza antes y al mes de terminar",
+    "Kit domiciliario: primero se evalúa y se toman moldes, después se entrega el kit con cubetas personalizadas; resultados en pocos días"
+  ],
+  "horarios": null,
+  "telefono": null,
+  "whatsapp": null,
+  "es_urgencias": false,
+  "envios": null,
+  "medios_pago": "Tarjetas de crédito hasta 12 cuotas sin interés, transferencia bancaria o planes de pago en entregas (se consultan). Ajustes de ortodoncia: $1.500 en efectivo o transferencia, $1.600 con crédito o débito",
+  "cambios_devoluciones": null,
+  "personalizados": null,
+  "diferencial": "Hacemos todo el proceso de prótesis nosotros: evaluación y diagnóstico, moldes, prueba y ajustes, colocación y seguimiento",
+  "sedes": [
+    { "nombre": "Salinas", "direccion": "Gualconda entre Yamandú e Interbalnearia", "horario": "Lunes a miércoles de 10 a 13 hs", "telefono": null },
+    { "nombre": "Atlántida", "direccion": "Roger Balet entre Calle 9 y Circunvalación", "horario": "Jueves y viernes de 15:30 a 20:30 hs", "telefono": null }
+  ],
+  "ubicacion": null,
+  "tono": "informal",
+  "publico": "Pacientes que escriben por WhatsApp, la mayoría desde anuncios de Instagram y Facebook",
+  "turnos": "avisa",
+  "largo_mensajes": "corto",
+  "uso_emojis": "moderado",
+  "ejemplos_mensajes": [],
+  "reglas_asistente": [
+    "No des turnos con día y hora. Cuando alguien quiere agendar o hablar con la doctora, pedile: nombre, tratamiento que le interesa, consultorio que le queda mejor (Salinas o Atlántida) y si es jubilado",
+    "Después decile: \"¡Bárbaro! Danos unos minutos y alguien del equipo te contacta para coordinar el día y la hora\", y pasá la conversación al equipo",
+    "Hablá cercano, uruguayo, de \"vos\". Mensajes cortos, algún emoji sin exagerar",
+    "Siempre que se pueda, cerrá invitando a agendar la evaluación",
+    "No diagnostiques ni opines sobre casos clínicos. Si preguntan por un caso particular o por algo que no está en la lista, no inventes un precio: decí que la doctora lo evalúa y ofrecé agendar",
+    "Si alguien tiene dolor, una urgencia o una inflamación, pasalo directo al equipo",
+    "Para convenios y novedades, invitá a seguirnos en Instagram (@dentalcenterweb) y Facebook"
+  ],
+  "productos": [
+    { "nombre": "Prótesis completa superior", "precio": "$25.000 (jubilados $20.000)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Prótesis completa inferior", "precio": "$25.000 (jubilados $20.000)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Prótesis parcial a placa superior", "precio": "$27.500 (jubilados 20% de descuento)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Prótesis parcial a placa inferior", "precio": "$27.500 (jubilados $22.000)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Prótesis parcial de cromo superior", "precio": "$29.800 (jubilados $23.840)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Prótesis parcial de cromo inferior", "precio": "$29.800 (jubilados $23.840)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Prótesis flexible", "precio": "$34.300 (jubilados $27.500)", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Ortodoncia: ajustes mensuales", "precio": "$1.500 efectivo o transferencia / $1.600 crédito o débito", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Radiografías (centro radiológico, aparte)", "precio": "aprox. $3.600", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Blanqueamiento en consultorio (láser)", "precio": "$12.500", "precio_anterior": null, "conflicto": false },
+    { "nombre": "Kit domiciliario Opalescence", "precio": "$8.500", "precio_anterior": "$11.000", "conflicto": false },
+    { "nombre": "Limpieza de sarro + profilaxis", "precio": "$2.000", "precio_anterior": null, "conflicto": false }
+  ]
+}

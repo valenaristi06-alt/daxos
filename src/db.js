@@ -986,6 +986,30 @@ db.exec(`
     }
   }
 
+  // Horarios guardados como texto libre (el configurador viejo los escribía así). El panel y
+  // la agenda solo entienden JSON por día. Se convierten los que se pueden convertir con
+  // seguridad; los que no, quedan como están (no se pierde nada) y se listan en el log para
+  // revisarlos a mano (scripts/report-hours-text.js da el mismo listado).
+  if (!applied('038_business_hours_text_to_json')) {
+    try {
+      const hoursLib = require('./hours');
+      const rows = db.prepare("SELECT id, name, business_hours FROM businesses WHERE business_hours IS NOT NULL AND TRIM(business_hours) != ''").all();
+      const upd = db.prepare('UPDATE businesses SET business_hours = ? WHERE id = ?');
+      let converted = 0; const pending = [];
+      for (const r of rows) {
+        if (hoursLib.isValidHoursJSON(r.business_hours)) continue;
+        const p = hoursLib.parseHoursText(r.business_hours);
+        if (p.ok) { upd.run(p.value, r.id); converted++; }
+        else pending.push(r);
+      }
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('038_business_hours_text_to_json');
+      console.log(`[migration 038] business_hours texto → JSON: ${converted} convertido(s), ${pending.length} para revisar`);
+      for (const r of pending) console.log(`[migration 038] REVISAR negocio id=${r.id} nombre=${JSON.stringify(r.name)} horario=${JSON.stringify(String(r.business_hours).slice(0, 120))}`);
+    } catch (e) {
+      console.error('[migration 038] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
