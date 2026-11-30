@@ -1010,6 +1010,57 @@ db.exec(`
     }
   }
 
+  // ── Migration 039: agenda — the DATABASE rejects overlapping appointments ──
+  // Until now only the code checked overlaps (createAppointment / reschedule*), and the only DB guard was a
+  // unique index on (business_id, starts_at): two confirmed appointments with different start times could
+  // overlap if a write ever skipped those functions. These triggers make it impossible from any path:
+  // a confirmed appointment cannot overlap another confirmed one of the same business, taking duration
+  // into account. Ranges are half-open [starts_at, ends_at): back-to-back appointments are allowed.
+  // Appointments have no person/resource column, so the rule is per business.
+  // Idempotent: IF NOT EXISTS. Existing rows are not modified; pre-existing overlaps are only reported.
+  if (!applied('039_agenda_no_overlap')) {
+    try {
+      const overlapWhere = `
+        NEW.status = 'confirmed' AND EXISTS (
+          SELECT 1 FROM agenda_appointments a
+          WHERE a.business_id = NEW.business_id AND a.status = 'confirmed' AND a.id != NEW.id
+            AND a.starts_at < NEW.ends_at AND a.ends_at > NEW.starts_at
+        )`;
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS trg_apt_range_insert
+        BEFORE INSERT ON agenda_appointments
+        WHEN NEW.ends_at <= NEW.starts_at
+        BEGIN SELECT RAISE(ABORT, 'BAD_APPOINTMENT_RANGE'); END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_apt_range_update
+        BEFORE UPDATE OF starts_at, ends_at ON agenda_appointments
+        WHEN NEW.ends_at <= NEW.starts_at
+        BEGIN SELECT RAISE(ABORT, 'BAD_APPOINTMENT_RANGE'); END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_apt_no_overlap_insert
+        BEFORE INSERT ON agenda_appointments
+        WHEN ${overlapWhere.replace('AND a.id != NEW.id', '')}
+        BEGIN SELECT RAISE(ABORT, 'SLOT_TAKEN'); END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_apt_no_overlap_update
+        BEFORE UPDATE OF starts_at, ends_at, status, business_id ON agenda_appointments
+        WHEN ${overlapWhere}
+        BEGIN SELECT RAISE(ABORT, 'SLOT_TAKEN'); END;
+      `);
+      const pre = db.prepare(`
+        SELECT COUNT(*) AS n FROM agenda_appointments a
+        JOIN agenda_appointments b
+          ON a.business_id = b.business_id AND a.id < b.id
+         AND a.status = 'confirmed' AND b.status = 'confirmed'
+         AND a.starts_at < b.ends_at AND b.starts_at < a.ends_at
+      `).get().n;
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('039_agenda_no_overlap');
+      console.log(`[migration 039] agenda overlap triggers created; pre-existing overlapping pairs: ${pre}`);
+    } catch (e) {
+      console.error('[migration 039] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -2522,6 +2573,14 @@ const rescheduleAppointment = db.transaction(({
   if (conflict) {
     throw Object.assign(new Error('SLOT_TAKEN'), { conflictId: conflict.id });
   }
+  // Free the old slot first, then book the new one (same transaction: if the insert fails, the old one
+  // stays confirmed). This way the new time may overlap the appointment being moved (e.g. 10:00 → 10:15).
+  db.prepare(`
+    UPDATE agenda_appointments
+    SET status = 'cancelled', cancelled_by = 'client',
+        cancel_reason = 'rescheduled', updated_at = datetime('now')
+    WHERE id = ?
+  `).run(oldId);
   const r = db.prepare(`
     INSERT INTO agenda_appointments
       (business_id, conversation_id, service_id, customer_phone,
@@ -2531,12 +2590,6 @@ const rescheduleAppointment = db.transaction(({
     businessId, conversationId ?? null, serviceId ?? null, customerPhone,
     clientName ?? null, notes ?? null, startsAt, endsAt,
   );
-  db.prepare(`
-    UPDATE agenda_appointments
-    SET status = 'cancelled', cancelled_by = 'client',
-        cancel_reason = 'rescheduled', updated_at = datetime('now')
-    WHERE id = ?
-  `).run(oldId);
   console.log(`[agenda] rescheduled oldId=${oldId} → newId=${r.lastInsertRowid} biz=${businessId}`);
   return getAppointmentById(r.lastInsertRowid);
 });
@@ -2566,19 +2619,20 @@ const rescheduleAppointmentByOwner = db.transaction(({
   `).get(businessId, endsAt, startsAt, oldId);
   if (conflict) throw Object.assign(new Error('SLOT_TAKEN'), { conflictId: conflict.id });
 
-  const r = db.prepare(`
-    INSERT INTO agenda_appointments
-      (business_id, conversation_id, service_id, customer_phone, client_name, notes, starts_at, ends_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(businessId, old.conversation_id ?? null, serviceId ?? null, old.customer_phone,
-    old.client_name ?? null, old.notes ?? null, startsAt, endsAt);
-
+  // Same order as rescheduleAppointment: free the old slot, then book the new one (one transaction).
   db.prepare(`
     UPDATE agenda_appointments
     SET status = 'cancelled', cancelled_by = 'owner',
         cancel_reason = 'rescheduled', updated_at = datetime('now')
     WHERE id = ?
   `).run(oldId);
+
+  const r = db.prepare(`
+    INSERT INTO agenda_appointments
+      (business_id, conversation_id, service_id, customer_phone, client_name, notes, starts_at, ends_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(businessId, old.conversation_id ?? null, serviceId ?? null, old.customer_phone,
+    old.client_name ?? null, old.notes ?? null, startsAt, endsAt);
 
   console.log(`[agenda] owner-rescheduled oldId=${oldId} → newId=${r.lastInsertRowid} biz=${businessId}`);
   return getAppointmentById(r.lastInsertRowid);
