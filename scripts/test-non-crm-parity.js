@@ -2,7 +2,9 @@
 'use strict';
 /**
  * A business that is NOT on the crm plan behaves exactly like Daxos before the Pupi work.
- * Base = 9ead46e (main before any embed/crm change; override with PARITY_BASE).
+ * Base = origin/main al momento de correr (se hace fetch). Así cada rama se compara contra lo
+ * que está en producción, no contra un main viejo. Override con PARITY_BASE (ej. un hash).
+ * Corrido sobre el mismo main, base y rama son iguales y todo debe coincidir.
  * Runs the base (git archive) and this branch side by side, with the same mocks
  * (Meta Graph, ElevenLabs, Anthropic) and the same steps, and compares what each returns
  * and stores. The only intended differences are listed and asserted separately.
@@ -16,7 +18,7 @@ const Database = require('better-sqlite3');
 
 const ROOT = path.join(__dirname, '..');
 const MAIN_DIR = '/tmp/test-parity-main-src';
-const BASE_REF = process.env.PARITY_BASE || '9ead46e';
+const BASE_REF = process.env.PARITY_BASE || 'origin/main';
 const RUNS = {
   main:   { port: 3137, db: '/tmp/test-parity-db-main', cwd: MAIN_DIR },
   branch: { port: 3138, db: '/tmp/test-parity-db-branch', cwd: ROOT },
@@ -169,10 +171,11 @@ function strip(v) {
   ok('/api/business: same fields and values', JSON.stringify(strip(M.biz)) === JSON.stringify(strip(B.biz)));
   ok('tags (panel): same as main', JSON.stringify(strip(M.tags.body)) === JSON.stringify(strip(B.tags.body)));
 
-  console.log('\nIntended difference (fix for everyone): long chats show the newest messages');
+  // Chats largos: desde el fix (ya en main) se muestran los 200 más nuevos, en base y rama.
+  console.log('\nLong chats show the newest messages (fix already in main)');
   const mLong = M.long.body.messages.map(m => m.content), bLong = B.long.body.messages.map(m => m.content);
-  ok('main: first 200 (m0…m199) — newest 50 were hidden', mLong.length === 200 && mLong[0] === 'm0' && mLong[199] === 'm199');
-  ok('branch: same 200 count, the latest ones (m50…m249)', bLong.length === 200 && bLong[0] === 'm50' && bLong[199] === 'm249');
+  ok('main: the latest 200 (m50…m249)', mLong.length === 200 && mLong[0] === 'm50' && mLong[199] === 'm249');
+  ok('branch: same as main', JSON.stringify(bLong) === JSON.stringify(mLong));
 
   console.log(`\nNon-crm parity — ${passed} passed, ${failed} failed`);
   cleanup();
