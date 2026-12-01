@@ -7,7 +7,7 @@ PROJ="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJ"
 
 kill_ports() {
-  for port in 3000 3142 3143 3132 3133 3134 3135 3136 3137 3138 3139 3140 3141 3091 3095 3096 3097 3098 3099 3100 3105 3106 3107 3108 3109 3110 3119 3215 3216 3222 3225 3230 3240 3241 3242 3271 3272 3273 3274 3275 3276 3277 3278 3279 3280 3281 3282 3283 3284 3285 3286 3287 3288 3131 3290 3291 3292 3293 3296 3297; do
+  for port in 3000 3142 3143 3132 3133 3134 3135 3136 3137 3138 3139 3140 3141 3091 3095 3096 3097 3098 3099 3100 3105 3106 3107 3108 3109 3110 3119 3215 3216 3222 3225 3230 3240 3241 3242 3271 3272 3273 3274 3275 3276 3277 3278 3279 3280 3281 3282 3283 3284 3285 3286 3287 3288 3131 3290 3291 3292 3293 3296 3297 3298 3299; do
     pids=$(lsof -ti tcp:$port 2>/dev/null)
     [ -n "$pids" ] && kill -9 $pids 2>/dev/null
   done
@@ -25,7 +25,7 @@ cleanup_dbs() {
          /tmp/test-runtime-config /tmp/test-sale-intent-booking /tmp/test-sale-intent-db \
          /tmp/test-partner /tmp/test-embed /tmp/test-embed-convs-ui /tmp/test-embed-parent /tmp/test-disk-usage /tmp/test-agenda-notice /tmp/test-security /tmp/test-security-prod /tmp/test-silent-window /tmp/test-spending-cap \
          /tmp/test-trial-grace /tmp/test-wa-disconnect /tmp/test-wa-health-check \
-         /tmp/test-perf-static /tmp/test-agenda-form /tmp/test-config-mic /tmp/test-demo-publica /tmp/test-config-chat-new-user /tmp/test-config-chat /tmp/test-config-sync /tmp/test-config-sync-mig /tmp/test-config-panel-sync /tmp/test-elevenlabs \
+         /tmp/test-perf-static /tmp/test-agenda-form /tmp/test-config-mic /tmp/test-demo-publica /tmp/test-reply-guards /tmp/test-demo-aislamiento /tmp/test-config-chat-new-user /tmp/test-config-chat /tmp/test-config-sync /tmp/test-config-sync-mig /tmp/test-config-panel-sync /tmp/test-elevenlabs \
          /tmp/test-grounding /tmp/test-incoming-media /tmp/test-voice-note /tmp/test-trial-emails /tmp/test-trial-emails-history /tmp/test-pending-data-alert /tmp/test-plan-screen \
          2>/dev/null || true
 }
@@ -122,6 +122,7 @@ run_suite "test-pending-data"        "scripts/test-pending-data-alert.js"
 run_suite "test-plan-screen"         "scripts/test-plan-screen.js"
 run_suite "test-demo-publica"     "scripts/test-demo-publica.js"
 run_suite "test-demo-aislamiento" "scripts/test-demo-aislamiento.js"
+run_suite "test-reply-guards"     "scripts/test-reply-guards.js"
 
 echo "================================================================"
 echo "Done."
