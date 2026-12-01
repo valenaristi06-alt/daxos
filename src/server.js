@@ -4151,6 +4151,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       state: agendaOk ? null : currentBookingState,
     }, ctx, conversation.id, imageData);
     rawReply = await _generate(runtimeCtx);
+    let _groundingRetry = null; // segunda versión del verificador de montos (para los controles extra)
     logError('webhook-claude-ok', { message: `business_id=${business.id} reply_length=${rawReply.length}`, stack: '' });
     incrementAnthropicCall(business.id);
 
@@ -4165,6 +4166,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       regenerate: async (note) => {
         const r = await _generate({ ...runtimeCtx, groundingNote: note });
         incrementAnthropicCall(business.id);
+        _groundingRetry = r;
         return r;
       },
       mode: groundingMode(),
@@ -4179,6 +4181,13 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
     // ── Controles extra (solo negocios con la opción prendida): productos del catálogo y
     // afirmaciones no cargadas. Mismo mecanismo: una regeneración; si insiste, solo lo seguro.
+    let _guardsDeferred = false;
+    if (replyGuards.enabledFor(business) && groundingMode() === 'enforce' && _grounding.action === 'replaced' && _groundingRetry && _grounding.second.length) {
+      // El verificador de montos iba a reemplazar TODA la respuesta. Con los controles extra se
+      // rescata lo seguro: se sacan solo las oraciones con el dato inventado y se deriva el resto.
+      const _rescued = replyGuards.rescueUngrounded(_groundingRetry, _grounding.second);
+      if (_rescued) { rawReply = _rescued; _guardsDeferred = true; _grounding = { ..._grounding, action: 'trimmed' }; }
+    }
     if (replyGuards.enabledFor(business) && groundingMode() === 'enforce' && _grounding.action !== 'replaced') {
       const _gSources = buildGroundingSources({
         business, runtimeCtx, bookingState: currentBookingState, history,
@@ -4197,7 +4206,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       if (_guards.catalog.first.length || _guards.claims.first.length) {
         logError('reply-guards', { message: `biz=${business.id} conv=${conversation.id} deferred=${_guards.deferred} regen=${_guards.regenerations} ms=${_guards.ms} judge_ms=${_guards.judgeMs} catalog1=[${replyGuards.summarize(_guards.catalog.first)}] catalog2=[${replyGuards.summarize(_guards.catalog.second)}] claims1=[${replyGuards.summarize(_guards.claims.first)}] claims2=[${replyGuards.summarize(_guards.claims.second)}]`, stack: '' });
       }
-      rawReply = _guards.deferred ? `${_guards.reply}\n[DATO_PENDIENTE]` : _guards.reply;
+      rawReply = (_guards.deferred || _guardsDeferred) ? `${_guards.reply}\n[DATO_PENDIENTE]` : _guards.reply;
     }
   } catch (claudeErr) {
     logError('webhook-claude-error', claudeErr);

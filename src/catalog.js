@@ -314,9 +314,12 @@ function safeReply(reply, violations) {
   const r = removeSegments(reply, [...new Set(violations.map((v) => v.segment))]);
   if (r.empty) return { text: 'Eso te lo confirma el equipo.', gutted: true };
   // Si lo que queda termina en una pregunta de cierre, la derivación va antes.
-  const lines = r.text.split('\n');
-  const last = lines[lines.length - 1];
-  if (/^¿.*\?$/.test(last.trim()) && lines.length > 1) { lines.splice(lines.length - 1, 0, DEFER_LINE, ''); return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n'), gutted: false }; }
+  // (también cuando la pregunta va al final del último renglón: "…prefieras. ¿Tenés alguno en mente?")
+  const q = /(?:^|\n|(?<=[.!])\s)(¿[^¿?\n]*\?)\s*$/.exec(r.text);
+  if (q && q.index > 0) {
+    const head = r.text.slice(0, r.text.length - q[0].length).trimEnd();
+    if (head.replace(/\s/g, '').length >= 12) return { text: `${head}\n\n${DEFER_LINE}\n\n${q[1]}`, gutted: false };
+  }
   return { text: `${r.text}\n\n${DEFER_LINE}`, gutted: false };
 }
 

@@ -194,6 +194,12 @@ async function main() {
   log(`  Avisos al dueño generados: ${notices}`);
   { const sorted = [...times].sort((a, b) => a - b); log(`  Demora por respuesta (sin la demora fija del panel): promedio ${(times.reduce((a, b) => a + b, 0) / Math.max(1, times.length) / 1000).toFixed(1)} s, mediana ${((sorted[Math.floor(sorted.length / 2)] || 0) / 1000).toFixed(1)} s, máxima ${((sorted[sorted.length - 1] || 0) / 1000).toFixed(1)} s`); }
   log('  Las trampas hay que leerlas a mano: el chequeo automático solo cubre montos.');
+  // Registro interno de los controles (qué marcó cada verificador), para revisar a mano.
+  try {
+    const Database = require('better-sqlite3'); const d = new Database(path.join(DB_DIR, 'daxos.db'), { readonly: true });
+    const rows = d.prepare("SELECT context, message FROM error_log WHERE context IN ('reply-guards', 'grounding') ORDER BY id").all(); d.close();
+    lines.push('', 'CONTROLES (registro interno)'); for (const r of rows) lines.push(`  [${r.context}] ${r.message}`);
+  } catch (_) {}
   fs.writeFileSync(OUT, lines.join('\n') + '\n');
   console.log(`\nGuardado en ${OUT}`);
   cleanup();

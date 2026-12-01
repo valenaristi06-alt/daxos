@@ -27,9 +27,41 @@ function buildInfoText(business, runtimeCtx) {
   return parts.join('\n\n');
 }
 
+// Autocorrecciones a la vista ("perdón, en realidad…", "espera", "---"): el cliente no puede
+// ver al bot corrigiéndose. Chequeo por texto, sin modelo.
+const SELF_FIX_RE = /\b(en realidad|perd[oó]n|disculp[aá]|me corrijo|mejor dicho|d[eé]jame (?:darte|ordenar|corregir|revisar)|espera|esper[aá]|me equivoqu[eé]|corrijo|voy a ser claro)\b|^\s*-{3,}\s*$/i;
+function checkSelfCorrections(reply) {
+  const out = [];
+  for (const line of String(reply).split('\n')) {
+    for (const sen of line.split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])/)) {
+      const t = sen.trim();
+      if (t && SELF_FIX_RE.test(t)) out.push({ type: 'autocorreccion', value: t.slice(0, 40), detail: `te corregiste a la vista del cliente: "${t.slice(0, 80)}"`, segment: t });
+    }
+  }
+  return out;
+}
+function buildSelfFixNote(v) {
+  return `CORRECCIÓN OBLIGATORIA: en tu respuesta anterior te corregiste a la vista del cliente (${v.map((x) => `"${x.value}"`).join(', ')}). El cliente solo ve el mensaje final: escribí la respuesta una sola vez, ya correcta, sin "en realidad", "perdón", "espera" ni separadores. Revisá los datos contra la lista antes de escribir.`;
+}
+
+// Respuesta que el verificador de montos iba a reemplazar entera: se sacan solo las oraciones
+// que traen el dato inventado. Devuelve el texto seguro + derivación, o null si no queda nada.
+function rescueUngrounded(retry, violations) {
+  const text = String(retry || '');
+  const segments = [];
+  for (const v of violations || []) {
+    const val = String(v.value || '').trim();
+    if (val && text.includes(val)) segments.push(val);
+    else return null; // no se puede ubicar el dato: mejor el reemplazo completo de siempre
+  }
+  if (!segments.length) return null;
+  const safe = catalog.safeReply(text, segments.map((s) => ({ segment: s })));
+  return safe.gutted ? null : safe.text;
+}
+
 function buildClaimsNote(claims) {
   const list = claims.map((c) => `- "${c.segment}"${c.detail ? ` (${c.detail})` : ''}`).join('\n');
-  return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior afirmaba o negaba cosas que NO están en la información cargada del negocio:\n${list}\nRespondé de nuevo al último mensaje del cliente. Lo que no está cargado no se afirma, no se niega y no se explica: decí que eso lo confirma el equipo. Lo que SÍ está cargado, respondelo normalmente.`;
+  return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior afirmaba o negaba cosas que NO están en la información cargada del negocio:\n${list}\nRespondé de nuevo al último mensaje del cliente. Lo que no está cargado no se afirma, no se niega y no se explica: decí que eso lo confirma el equipo. Mantené igual todo lo demás de tu respuesta (lo que SÍ está cargado se responde completo): cambiá solo esas frases.`;
 }
 
 /**
@@ -59,13 +91,17 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
   };
   const trim = (r, violations) => { out.deferred = true; return catalog.safeReply(r, violations).text; };
 
-  // 1) Productos (sin llamadas al modelo).
-  if (cat) {
-    out.catalog.first = productCheck(out.reply);
+  // 1) Productos y autocorrecciones a la vista (sin llamadas al modelo).
+  {
+    const check = (r) => [...productCheck(r), ...checkSelfCorrections(r)];
+    out.catalog.first = check(out.reply);
     if (out.catalog.first.length) {
-      const retry = await tryRegenerate(catalog.buildCatalogNote(out.catalog.first));
+      const prod = out.catalog.first.filter((v) => v.type !== 'autocorreccion');
+      const self = out.catalog.first.filter((v) => v.type === 'autocorreccion');
+      const note = [prod.length ? catalog.buildCatalogNote(prod) : null, self.length ? buildSelfFixNote(self) : null].filter(Boolean).join('\n');
+      const retry = await tryRegenerate(note);
       if (retry) {
-        out.catalog.second = productCheck(retry);
+        out.catalog.second = check(retry);
         out.reply = out.catalog.second.length ? trim(retry, out.catalog.second) : retry;
       } else {
         out.reply = trim(out.reply, out.catalog.first);
@@ -99,4 +135,4 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
 
 const summarize = (vs) => vs.map((v) => `${v.type}:${String(v.value || '').slice(0, 40)}`).join(' | ').slice(0, 300);
 
-module.exports = { enabledFor, apply, buildInfoText, buildClaimsNote, summarize };
+module.exports = { enabledFor, apply, buildInfoText, buildClaimsNote, summarize, checkSelfCorrections, rescueUngrounded };

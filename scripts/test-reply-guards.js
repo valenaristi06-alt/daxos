@@ -115,6 +115,17 @@ async function mechanism() {
   assert(r.reply === claim && !r.deferred && r.regenerations === 0, 'si el revisor falla, la respuesta sale igual (no frena al bot)');
   r = await guards.apply({ business: { ...biz, claims_check_enabled: 0 }, reply: claim, userText: 'x', runtimeCtx: {}, regenerate: async () => claim, groundCheck: () => [], claimsJudge: async () => { throw new Error('no debería llamarse'); } });
   assert(r.reply === claim, 'control de afirmaciones apagado → no se llama al revisor');
+  // Autocorrecciones a la vista
+  const rambling = 'Sí, tenemos iPhone 13 en negro. Hay dos opciones:\niPhone 13 128GB seminuevo color Negro: $13590.\nEn realidad el único iPhone 13 en negro es el de 128GB a $13590. ¿Te interesa?';
+  r = await guards.apply({ business: biz, reply: rambling, userText: 'x', runtimeCtx: {}, regenerate: async (n) => { notes = [n]; return 'Sí, hay un iPhone 13 128GB seminuevo color Negro a $13590. ¿Te interesa?'; }, groundCheck: () => [], claimsJudge: async () => [] });
+  assert(!/En realidad/.test(r.reply) && r.regenerations === 1 && /te corregiste a la vista/.test(notes[0]), 'autocorrección a la vista ("en realidad…") → regenera');
+  r = await guards.apply({ business: biz, reply: rambling, userText: 'x', runtimeCtx: {}, regenerate: async () => rambling, groundCheck: () => [], claimsJudge: async () => [] });
+  assert(!/En realidad/.test(r.reply) && /iPhone 13 128GB seminuevo color Negro: \$13590/.test(r.reply), 'si insiste → se quita esa oración');
+  assert(guards.checkSelfCorrections('Perdón, ese es el iPhone 16 Pro Max.\n---\nEspera, déjame ordenarte bien el listado:').length === 3 && guards.checkSelfCorrections('El iPhone 11 64GB sale $6990. ¿Te interesa?').length === 0, 'detecta "perdón", "---", "espera"; no marca una respuesta normal');
+  // Rescate cuando el verificador de montos iba a reemplazar todo
+  const calc = 'El iPhone 16 Pro Max 256GB está en $36.690. Con Mercado Pago serían $40.726 en total. También podés pagarlo en 12 cuotas de $3.390.';
+  assert(guards.rescueUngrounded(calc, [{ type: 'precio', value: '$40.726' }]) === 'El iPhone 16 Pro Max 256GB está en $36.690. También podés pagarlo en 12 cuotas de $3.390.\n\nLo demás te lo confirma el equipo.', 'monto calculado: se quita esa oración y queda lo cargado (en vez de reemplazar todo)');
+  assert(guards.rescueUngrounded('Sale $40.726.', [{ type: 'precio', value: '$40.726' }]) === null && guards.rescueUngrounded(calc, [{ type: 'precio', value: 'otra cosa' }]) === null, 'si no queda nada seguro o no se ubica el dato → reemplazo completo de siempre');
   assert(guards.enabledFor({ catalog_guard_enabled: 0, claims_check_enabled: 0 }) === false && guards.enabledFor({}) === false && guards.enabledFor(null) === false, 'negocio sin opciones → los controles ni se ejecutan');
 }
 
