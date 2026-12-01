@@ -1485,7 +1485,7 @@ select option { background: #1a1a1a; }
 }
 
 .label-badge--cliente       { background: #1a3a1a; color: #6dca6d; border: 1px solid #2e5a2e; }
-.label-badge--prospecto     { background: rgba(196, 92, 26, 0.15); color: #C45C1A; border: 1px solid rgba(196, 92, 26, 0.45); }
+.label-badge--prospecto     { background: #3a2e10; color: #d4a940; border: 1px solid #5a4820; }
 .label-badge--no_interesado { background: #2a2a2a; color: #888; border: 1px solid #3a3a3a; }
 
 .conv-label-select {
