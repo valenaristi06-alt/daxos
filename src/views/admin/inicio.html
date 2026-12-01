@@ -194,7 +194,7 @@
       white-space: nowrap;
     }
     .status-paying   { border-color: var(--accent); color: var(--accent); }
-    .status-trial    { border-color: rgba(250,200,60,0.5); color: #fac83c; }
+    .status-trial    { border-color: var(--border-2); color: var(--text); }
     .status-expired  { border-color: var(--border-2); color: var(--muted-2); }
     .status-cortesia { border-color: rgba(96,165,250,0.5); color: #60a5fa; }
     .status-nopay    { border-color: var(--border-2); color: var(--muted); }
@@ -445,7 +445,7 @@
       const data = await res.json();
       if (!res.ok) { cell.innerHTML = `<span style="color:var(--danger)">${escHtml(data.error || 'Error')}</span>`; return; }
       const icon = data.verdict === 'ok' ? '✓' : data.verdict === 'warn' ? '⚠' : '✗';
-      const color = data.verdict === 'ok' ? '#4ade80' : data.verdict === 'warn' ? '#facc15' : 'var(--danger)';
+      const color = data.verdict === 'ok' ? '#4ade80' : data.verdict === 'warn' ? 'var(--accent)' : 'var(--danger)';
       const reasonsHtml = data.reasons.length
         ? `<ul style="margin:4px 0 0 0;padding:0 0 0 14px;font-size:10px;color:var(--muted-2)">${data.reasons.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>`
         : '';
@@ -468,7 +468,7 @@
       if (!res.ok) { cell.innerHTML = `<span style="color:var(--danger)">${escHtml(data.error || 'Error')}</span>`; return; }
       const fixMsg = data.fix_applied ? ` (fix: ${escHtml(data.fix_applied)})` : '';
       const icon = data.verdict === 'ok' ? '✓' : data.verdict === 'warn' ? '⚠' : '✗';
-      const color = data.verdict === 'ok' ? '#4ade80' : data.verdict === 'warn' ? '#facc15' : 'var(--danger)';
+      const color = data.verdict === 'ok' ? '#4ade80' : data.verdict === 'warn' ? 'var(--accent)' : 'var(--danger)';
       const reasonsHtml = data.reasons.length
         ? `<ul style="margin:4px 0 0 0;padding:0 0 0 14px;font-size:10px;color:var(--muted-2)">${data.reasons.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>`
         : '';

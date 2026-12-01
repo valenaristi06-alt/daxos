@@ -333,7 +333,7 @@ body {
   flex-shrink: 0;
 }
 .bot-pause-resume:hover { border-color: rgba(196, 92, 26, 0.7); }
-/* Punto ámbar para el estado "Pausado" en Inicio (selector compuesto para ganar al verde) */
+/* Punto del color de la marca para el estado "Pausado" en Inicio (selector compuesto para ganar al verde) */
 .inicio-status-dot.inicio-status-dot--paused { background: #c45c1a; }
 
 .plan-upgrade-wrap { display: flex; flex-direction: column; gap: 10px; width: 100%; }
@@ -3026,7 +3026,7 @@ select option { background: #1a1a1a; }
 .voice-catalog-item span { font-size: 12px; color: var(--muted); }
 
 /* ── Configurador: aviso "Completé", selector de horario ── */
-.cfg-done-note { margin-top: 10px; font-size: 13px; line-height: 1.45; color: #facc15; background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.3); border-radius: 6px; padding: 8px 10px; }
+.cfg-done-note { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--text, #f0ede8); background: rgba(196, 92, 26, 0.12); border: 1px solid rgba(196, 92, 26, 0.45); border-radius: 6px; padding: 8px 10px; }
 .cfg-hours { display: flex; flex-direction: column; gap: 10px; }
 .cfg-hours-group { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid #2a2a2a; border-radius: 8px; }
 .cfg-day { min-width: 44px; min-height: 36px; }

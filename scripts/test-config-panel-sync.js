@@ -197,7 +197,7 @@ async function flow(browser, vp) {
     tags: [...document.querySelectorAll('.ai-tag')].map(t => t.textContent),
     unsaved: getComputedStyle(document.getElementById('unsaved-note')).display !== 'none',
   }));
-  assert(ui2.tags.length >= 5 && ui2.tags.every(t => !/sin guardar/.test(t)) && ui2.tags.some(t => /lo supuse/.test(t)), `${vp.name}: amarillo con origen ("de lo que escribiste" / "lo supuse"), ya guardado`, J(ui2.tags));
+  assert(ui2.tags.length >= 5 && ui2.tags.every(t => !/sin guardar/.test(t)) && ui2.tags.some(t => /lo supuse/.test(t)), `${vp.name}: resaltado con origen ("de lo que escribiste" / "lo supuse"), ya guardado`, J(ui2.tags));
   assert(!ui2.unsaved, `${vp.name}: sin cambios pendientes después de aplicar`);
   assert(await page.evaluate(() => !/Información del negocio/.test(document.getElementById('activation-panel').textContent) || !!document.querySelector('#activation-panel .activation-step--done .step-label') && [...document.querySelectorAll('#activation-panel .activation-step--done .step-label')].some(e => /Información del negocio/.test(e.textContent))), `${vp.name}: pasos de activación al día sin recargar`);
   await shot(page, `3-despues-de-aplicar-${vp.name}.png`);
