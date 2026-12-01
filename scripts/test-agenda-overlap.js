@@ -147,8 +147,10 @@ console.log('\n--- migration 039 ---');
   const applied = raw.prepare(`SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '039_agenda_no_overlap'`).get().c;
   ok('recorded once in schema_migrations', applied === 1);
   const triggers = raw.prepare(`SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'agenda_appointments' ORDER BY name`).all().map((r) => r.name);
-  ok('four triggers on agenda_appointments', ['trg_apt_no_overlap_insert', 'trg_apt_no_overlap_update', 'trg_apt_range_insert', 'trg_apt_range_update'].every((t) => triggers.includes(t)), triggers.join(','));
-  ok('the old unique index is still there', !!raw.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_apt_biz_start'`).get());
+  // Migration 042 replaced the two overlap triggers of 039 with capacity-aware ones (same rule at capacity 1).
+  ok('four triggers on agenda_appointments', ['trg_apt_capacity_insert', 'trg_apt_capacity_update', 'trg_apt_range_insert', 'trg_apt_range_update'].every((t) => triggers.includes(t)) && triggers.length === 4, triggers.join(','));
+  const idx = raw.prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_apt_biz_start'`).get();
+  ok('the start-time index is still there, no longer unique (042)', !!idx && !/UNIQUE/i.test(idx.sql));
 
   // Idempotent on a database that already has overlapping rows (created before the triggers existed):
   // the migration must not fail, must not delete or change them, and must protect new writes.
@@ -165,8 +167,8 @@ console.log('\n--- migration 039 ---');
   const legacy = new Database(path.join(DIR2, 'daxos.db'));
   const bizId = legacy.prepare(`INSERT INTO businesses (name, whatsapp_number) VALUES ('Legacy', '+59899555000')`).run().lastInsertRowid;
   // Simulate the old state: drop the triggers and the migration mark, then insert two overlapping rows.
-  for (const t of ['trg_apt_no_overlap_insert', 'trg_apt_no_overlap_update', 'trg_apt_range_insert', 'trg_apt_range_update']) legacy.exec(`DROP TRIGGER IF EXISTS ${t}`);
-  legacy.prepare(`DELETE FROM schema_migrations WHERE version = '039_agenda_no_overlap'`).run();
+  for (const t of ['trg_apt_no_overlap_insert', 'trg_apt_no_overlap_update', 'trg_apt_range_insert', 'trg_apt_range_update', 'trg_apt_capacity_insert', 'trg_apt_capacity_update']) legacy.exec(`DROP TRIGGER IF EXISTS ${t}`);
+  legacy.prepare(`DELETE FROM schema_migrations WHERE version IN ('039_agenda_no_overlap', '042_agenda_auto_confirm')`).run();
   const ins = legacy.prepare(`INSERT INTO agenda_appointments (business_id, customer_phone, starts_at, ends_at) VALUES (?, ?, ?, ?)`);
   ins.run(bizId, '+59891000001', at('13:00'), at('14:00'));
   ins.run(bizId, '+59891000002', at('13:30'), at('14:30'));

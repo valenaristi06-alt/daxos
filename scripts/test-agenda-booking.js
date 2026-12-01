@@ -486,7 +486,7 @@ function reqHttp(method, urlPath, body, cb) {
 
           const Database = require('better-sqlite3');
           const a1db = new Database(path.join(A1_DB_DIR, 'daxos.db'));
-          a1db.prepare("UPDATE businesses SET plan='crecimiento', plan_paid_at=datetime('now'), agenda_enabled=1 WHERE name='E2E Biz'").run();
+          a1db.prepare("UPDATE businesses SET plan='crecimiento', plan_paid_at=datetime('now'), agenda_enabled=1, agenda_legacy=1 WHERE name='E2E Biz'").run();
           a1db.close();
 
           const svcR = await reqA1('POST', '/api/agenda/services', { name: 'Consulta', durationMin: 30, sortOrder: 0 }, { cookie });

@@ -190,6 +190,8 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   getLastMailTest, recordMailTest,
   cancelBooking,
   getAgendaServices, getAgendaServiceById, getFutureAppointmentsForService,
+  getAgendaBlocksInRange, createAgendaBlock, deleteAgendaBlock, applyAgendaActivationDefaults,
+  setAgendaAutoConfirm, setAgendaCapacity, setAgendaServiceDuration, getPendingBookingsByBusiness, getBookingById,
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById,
   createAppointment, cancelAppointment, rescheduleAppointment,
@@ -248,7 +250,7 @@ if (_apiKey) {
 }
 const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions } = require('./claude');
 initAnthropicKey(_apiKey);
-const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking } = require('./bookings');
+const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking, resolveBooking } = require('./bookings');
 const { extractPricesFromMany, enforcePriceCap } = require('./pricecap');
 const { buildSources: buildGroundingSources, groundReply, findUngrounded, summarizeViolations, groundingMode, isTeamDeferral } = require('./grounding');
 // Controles extra de respuesta (por negocio, apagados por defecto): catálogo y afirmaciones.
@@ -404,6 +406,7 @@ async function extractTextFromFile(buffer, mimetype, originalname) {
 const fs = require('fs');
 const { sendWhatsAppMessage, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, parseSplitParts, splitAndSend, sanitizeForClient } = require('./whatsapp');
 const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getAllSlotsForDate } = require('./agenda');
+const agendaFlow = require('./agenda-flow');
 const { generateAudioBuffer, transcribeAudio, getSubscriptionUsage, generateNaturalAudio, usesNaturalRecipe, getCreditState, planTakes, onCreditsExhausted } = require('./elevenlabs');
 const { convertToOgg, analyzeVoiceNote } = require('./audio');
 const { mediaReply, mediaPlaceholder, readIncomingDocument, IMAGE_MAX_BYTES, DOC_MAX_BYTES } = require('./incoming-media');
@@ -794,7 +797,7 @@ const OWNER_BUSINESS_FIELDS = new Set([
   'business_hours', 'after_hours_instructions', 'urgent_phone', 'owner_rules', 'owner_pause_hours', 'owner_rules_warning',
   'booking_enabled', 'weekly_summary_enabled',
   'bot_paused', 'bot_paused_at', 'config_chat_enabled',
-  'agenda_enabled', 'agenda_slot_min', 'agenda_cancel_min_before',
+  'agenda_enabled', 'agenda_slot_min', 'agenda_cancel_min_before', 'agenda_auto_confirm', 'agenda_capacity',
   'billing_requires_invoice', 'billing_legal_name', 'billing_rut', 'billing_address', 'billing_email', 'billing_updated_at',
   'spending_cap_hit_today',
   'crm_conv_cap', 'audio_enabled',
@@ -807,6 +810,8 @@ function ownerView(biz) {
     if (k in biz) out[k] = biz[k];
   }
   out.agenda_plan_ok = _agendaAccessOk(biz);
+  // 'legacy' = already had the agenda before "confirmar turnos automáticamente" existed and nobody chose yet.
+  out.agenda_mode = agendaFlow.modeFor(biz);
   // admin_silenced: a Daxos admin set silent_until in the future. The owner can see
   // this but cannot clear it (their switch only controls bot_paused).
   const _silMs = biz.silent_until ? parseSqliteUtc(biz.silent_until) : null;
@@ -1832,7 +1837,118 @@ app.patch('/api/business/agenda-enabled', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'Creá al menos un servicio antes de activar la agenda.', code: 'NO_SERVICES' });
   }
   setAgendaEnabled(user.business_id, enabled);
-  res.json({ ok: true, agenda_enabled: enabled });
+  // First activation: the assistant confirms appointments on its own by default. Businesses
+  // that already had the agenda before this option existed are not switched from here.
+  if (enabled) applyAgendaActivationDefaults(user.business_id);
+  const after = getBusinessById(user.business_id);
+  res.json({ ok: true, agenda_enabled: enabled, agenda_auto_confirm: after.agenda_auto_confirm, agenda_capacity: after.agenda_capacity });
+});
+
+// Configuración → Turnos: the assistant confirms on its own / how many appointments fit at once.
+app.patch('/api/business/agenda-settings', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  const { auto_confirm, capacity } = req.body || {};
+  if (auto_confirm !== undefined && typeof auto_confirm !== 'boolean')
+    return res.status(400).json({ error: 'auto_confirm debe ser true o false' });
+  if (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 20))
+    return res.status(400).json({ error: 'Los turnos a la vez tienen que ser un número entre 1 y 20.' });
+  if (auto_confirm === undefined && capacity === undefined) return res.status(400).json({ error: 'Nada para guardar.' });
+  if (auto_confirm !== undefined) setAgendaAutoConfirm(user.business_id, auto_confirm);
+  if (capacity !== undefined) setAgendaCapacity(user.business_id, capacity);
+  const after = getBusinessById(user.business_id);
+  console.log(`[agenda-settings] business=${user.business_id} auto_confirm=${after.agenda_auto_confirm} capacity=${after.agenda_capacity}`);
+  res.json({ ok: true, agenda_auto_confirm: after.agenda_auto_confirm, agenda_capacity: after.agenda_capacity, agenda_mode: agendaFlow.modeFor(after) });
+});
+
+app.patch('/api/agenda/services/:id', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  const dur = req.body?.duration_min;
+  if (!Number.isInteger(dur) || dur < 5 || dur > 480)
+    return res.status(400).json({ error: 'La duración tiene que ser entre 5 y 480 minutos.' });
+  if (!setAgendaServiceDuration(Number(req.params.id), user.business_id, dur))
+    return res.status(404).json({ error: 'Servicio no encontrado.' });
+  res.json({ ok: true, services: getAgendaServices(user.business_id) });
+});
+
+// ── Blocked times: the owner closes a range; no appointment can be given inside it. ──
+function _agendaRangeFromQuery(from, to) {
+  if (!from || !to || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
+  const a = new Date(`${from}T00:00:00-03:00`), b = new Date(`${to}T00:00:00-03:00`);
+  if (isNaN(a.getTime()) || isNaN(b.getTime()) || b < a || (b - a) > 62 * 86_400_000) return null;
+  b.setUTCDate(b.getUTCDate() + 1);
+  return { fromUtc: a.toISOString(), toUtc: b.toISOString() };
+}
+
+app.get('/api/agenda/blocks', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const range = _agendaRangeFromQuery(req.query.from, req.query.to);
+  if (!range) return res.status(400).json({ error: 'from y to requeridos (YYYY-MM-DD), hasta 62 días.' });
+  res.json(getAgendaBlocksInRange(user.business_id, range.fromUtc, range.toUtc));
+});
+
+app.post('/api/agenda/blocks', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  if (!biz.agenda_enabled) return res.status(403).json({ error: 'La agenda está apagada.' });
+  const { date, from, to, reason } = req.body || {};
+  const okT = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !okT(from) || !(okT(to) || to === '24:00'))
+    return res.status(400).json({ error: 'Elegí el día y las horas desde y hasta (HH:MM).' });
+  const startsAt = new Date(`${date}T${from}:00-03:00`);
+  const endsAt = to === '24:00' ? new Date(new Date(`${date}T00:00:00-03:00`).getTime() + 86_400_000) : new Date(`${date}T${to}:00-03:00`);
+  if (isNaN(startsAt.getTime()) || isNaN(endsAt.getTime()) || endsAt <= startsAt)
+    return res.status(400).json({ error: 'La hora hasta tiene que ser posterior a la hora desde.' });
+  if (endsAt.getTime() < Date.now()) return res.status(400).json({ error: 'Ese horario ya pasó.' });
+  const inside = getAppointmentsForBusiness(user.business_id, new Date(startsAt.getTime() - 8 * 3600_000).toISOString(), endsAt.toISOString())
+    .filter(a => a.status === 'confirmed' && a.starts_at < endsAt.toISOString() && a.ends_at > startsAt.toISOString());
+  const block = createAgendaBlock(user.business_id, {
+    startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(),
+    reason: reason ? String(reason).trim().slice(0, 120) : null,
+  });
+  // Appointments already inside the range are not touched: the owner decides what to do with them.
+  res.json({ ...block, appointments_inside: inside.length });
+});
+
+app.delete('/api/agenda/blocks/:id', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  if (!deleteAgendaBlock(Number(req.params.id), user.business_id)) return res.status(404).json({ error: 'Bloqueo no encontrado.' });
+  res.json({ ok: true });
+});
+
+// ── Pending requests (level 1): what the assistant could not confirm on its own. ──
+app.get('/api/agenda/requests', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  res.json(getPendingBookingsByBusiness(user.business_id).map(b => {
+    let meta = null; try { meta = b.agenda_meta ? JSON.parse(b.agenda_meta) : null; } catch (_) {}
+    return { id: b.id, client_name: b.client_name, customer_phone: b.customer_phone, reason: b.reason, slots: b.slots,
+      created_at: b.created_at, conversation_id: b.conversation_id, starts_at: meta?.startsAt || null, kind: meta?.kind || null };
+  }));
+});
+
+app.post('/api/agenda/requests/:id/:action(confirm|reject)', requireAuth, async (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  const booking = getBookingById(Number(req.params.id));
+  if (!booking || booking.business_id !== user.business_id) return res.status(404).json({ error: 'Pedido no encontrado.' });
+  if (booking.status !== 'pending') return res.status(409).json({ error: 'Ese pedido ya fue resuelto.' });
+  const r = await resolveBooking({
+    business: biz, booking, action: req.params.action === 'confirm' ? 'confirm' : 'reject',
+    slot: booking.slots[0], waCredentials: _agendaWaCreds(biz),
+  });
+  if (!r.ok) return res.status(409).json({ error: r.error });
+  res.json({ ok: true, appointment_id: r.appointmentId || null, client_notified: r.clientNotified });
 });
 
 app.patch('/api/business/agenda-cancel-min', requireAuth, (req, res) => {
@@ -1910,6 +2026,14 @@ app.get('/api/agenda/appointments', requireAuth, (req, res) => {
   res.json(getAppointmentsForBusiness(user.business_id, fromUtc, toUtc.toISOString()));
 });
 
+// One appointment (the owner notice links to /agenda.html?turno=ID).
+app.get('/api/agenda/appointments/:id', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  const apt = getAppointmentById(Number(req.params.id));
+  if (!user?.business_id || !apt || apt.business_id !== user.business_id) return res.status(404).json({ error: 'Turno no encontrado.' });
+  res.json(apt);
+});
+
 app.get('/api/agenda/slots', requireAuth, (req, res) => {
   const user = getUserById(reqUserId(req));
   if (!user?.business_id) return res.status(400).json({ error: 'No business' });
@@ -1970,10 +2094,11 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
       customerPhone:  normPhone,
       clientName:     clientName ? String(clientName).trim() : null,
       notes:          notes ? String(notes).trim() : null,
-      startsAt, endsAt,
+      startsAt, endsAt, confirmedBy: 'owner',
     });
   } catch (err) {
     if (err.message === 'SLOT_TAKEN') return res.status(409).json({ error: 'Ese horario ya tiene un turno confirmado.' });
+    if (err.message === 'SLOT_BLOCKED') return res.status(409).json({ error: 'Ese horario está bloqueado. Sacá el bloqueo para cargar un turno ahí.' });
     logError('agenda-create-manual', { message: err.message, stack: err.stack || '' });
     return res.status(500).json({ error: 'Error al crear el turno.' });
   }
@@ -2099,6 +2224,7 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
     });
   } catch (err) {
     if (err.message === 'SLOT_TAKEN')     return res.status(409).json({ error: 'Ese horario ya tiene un turno confirmado.' });
+    if (err.message === 'SLOT_BLOCKED')   return res.status(409).json({ error: 'Ese horario está bloqueado. Sacá el bloqueo para mover el turno ahí.' });
     if (err.message === 'APPOINTMENT_NOT_FOUND') return res.status(404).json({ error: 'Turno no encontrado.' });
     logError('agenda-reschedule-owner', { message: err.message, stack: err.stack || '' });
     return res.status(500).json({ error: 'Error al mover el turno.' });
@@ -4094,7 +4220,13 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // Build agenda context (slotsMap, appointments, client name) before generating reply
   let agendaCtx = null;
   let agendaState = null;
-  if (agendaOk) {
+  const agendaV2 = agendaOk && agendaFlow.modeFor(business) === 'v2';
+  if (agendaV2) {
+    // Level 2: free times are recalculated for every message; nothing is cached in the state.
+    const _built = agendaFlow.buildContext({ business, customerPhone, state: currentBookingState, waProfileName, userText: text || '' });
+    agendaCtx = _built.ctx;
+    agendaState = _built.state;
+  } else if (agendaOk) {
     agendaState = (currentBookingState?.mode === 'agenda') ? currentBookingState : { mode: 'agenda' };
     // Seed client name from WA profile when not yet stored
     if (!agendaState.clientName && waProfileName) {
@@ -4383,8 +4515,27 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
   reply = reply.trim();
 
-  // ── Agenda tag processing ─────────────────────────────────────────────────
-  if (agendaOk) {
+  // ── Agenda level 2: the code validates and confirms (src/agenda-flow.js) ──
+  if (agendaV2) {
+    try {
+      const _r = await agendaFlow.handleReply({
+        business, conversation, customerPhone, userText: text || '', reply, ctx: agendaCtx, state: agendaState,
+        history, waCredentials,
+        businessTexts: [runtimeCtx.hoursText, business.business_context, business.pricing_info, business.owner_rules,
+          business.after_hours_instructions, business.website_summary, ...businessDocs.map(d => d.text)].filter(Boolean),
+      });
+      reply = _r.reply;
+      if (JSON.stringify(_r.state) !== JSON.stringify(currentBookingState)) setBookingState(conversation.id, _r.state);
+    } catch (_agErr) {
+      // Never confirm by accident: on any failure the customer is told the team will follow up.
+      logError('agenda-flow-error', { message: `biz=${business.id} conv=${conversation.id} ${_agErr.message}`, stack: _agErr.stack || '' });
+      reply = reply.replace(agendaFlow.STRIP_RE, '').trim();
+      if (/\[TURNO_/.test(rawReply)) { reply = 'No pude registrar el turno ahora. Le aviso al equipo para que te escriba.'; setNeedsHuman(conversation.id, 1); }
+    }
+  }
+
+  // ── Agenda tag processing (previous flow: businesses that had the agenda before level 2) ──
+  if (agendaOk && !agendaV2) {
     let nextAgendaState = { ...agendaState };
     let _serverReply    = null;
 

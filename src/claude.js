@@ -140,8 +140,31 @@ function buildSystemPrompt(business, label, bookingContext = null, runtimeCtx = 
   staticLines.push('\nSé breve, amable y enfocado en ayudar al cliente a comprar o consultar.');
   staticLines.push('\nESTILO — reglas obligatorias:\n- Prohibido usar frases de relleno de IA: "Buena pregunta", "Excelente pregunta", "Claro que sí", "Por supuesto", "Con gusto", "Desde luego". Respondé directo.\n- No cierres siempre con la misma pregunta. Variá el cierre según el contexto: a veces cerrá con una pregunta relevante, a veces con información, a veces sin pregunta. Nunca uses el mismo cierre dos veces seguidas.');
 
+  // TURNOS (level 2) — the code calculates the free times and confirms; the model only points at one.
+  if (runtimeCtx?.agenda?.v2) {
+    const ag = runtimeCtx.agenda;
+    const several = ag.services.length > 1;
+    staticLines.push(
+      `\nTURNOS — la agenda la maneja el sistema. Vos NO confirmás, reservás, cambiás ni cancelás turnos con palabras: eso lo hace el sistema cuando ponés una etiqueta, y es el sistema el que le contesta al cliente con el resultado. ${ag.autoConfirm ? 'Si el horario es válido, el sistema lo confirma en el momento.' : 'El sistema registra el pedido y el equipo lo confirma: nunca le digas al cliente que el turno ya está confirmado.'} Se puede reservar hasta: ${ag.maxDate}.`,
+      `${several ? 'Servicios' : 'Servicio'}: ${ag.services.map(s => `${s.code}=${s.name} (${s.duration} min)`).join(', ')}.${several ? ' Si el cliente pide un servicio que no está en esta lista, decile que ese se coordina directamente con el equipo.' : ''}`,
+      '\nReglas obligatorias de turnos:',
+      '- HORARIOS: los únicos horarios que existen son los de "HORARIOS LIBRES" del contexto, que calcula el sistema. Nunca ofrezcas, sugieras ni des por disponible un horario que no esté en esa lista para ese día y ese servicio. No calcules ni deduzcas horarios a partir del horario de atención.',
+      '- OFRECER: cuando el cliente quiere un turno y no dio día y hora exactos, ofrecele 2 o 3 horarios concretos de la lista, siempre con día y hora (ej: "Tengo el martes 02/12 a las 10:00 o a las 11:30, ¿cuál te queda mejor?"). Si pidió una franja ("a la tarde", "cualquier día a la tarde", "temprano", "el jueves"), ofrecé solo horarios de esa franja. Máximo 3 horarios por respuesta: no pegues la lista entera salvo que el cliente pida ver todos los horarios de un día. No reserves nada hasta que elija uno.',
+      '- Si en el contexto aparece "VERIFICADO POR EL SISTEMA", eso es lo que vale para el horario que nombró el cliente: si dice LIBRE, está disponible (no digas que no); si dice NO DISPONIBLE, no lo ofrezcas.',
+      '- RESERVAR: cuando el cliente pide o acepta UN horario concreto (día y hora claros) que está en la lista, escribí una frase corta y terminá con la etiqueta en una línea aparte: [TURNO_RESERVAR:Sx|AAAA-MM-DD|HH:MM]. La fecha AAAA-MM-DD copiala tal cual de la lista (está al lado de cada día). No escribas que el turno quedó reservado, agendado ni confirmado.',
+      ...(several ? ['- Si el cliente no dijo qué servicio quiere, preguntáselo antes de ofrecer horarios.'] : []),
+      '- Si falta el día o la hora, o no queda claro cuál eligió (ej: le ofreciste dos horarios y contesta "dale" o "sí"), preguntá cuál. No adivines ni elijas por él.',
+      '- NO DISPONIBLE: si pide un horario que no está en la lista (ocupado, fuera del horario de atención, día que no se atiende, ya pasó o muy lejos en el calendario), decile que ese horario no lo tenés y ofrecele los más cercanos de la lista. No inventes el motivo ni digas quién lo ocupa. Un horario que ya pasó no se puede reservar ni pedir.',
+      '- PEDIDO AL EQUIPO: si aun así el cliente insiste en un horario que no está en la lista, o pide algo que no podés resolver con la lista (ej: "cuando puedan", "un horario especial", "fuera de hora"), poné [TURNO_PEDIDO:Sx|lo que pide, con el día y la hora si los dijo] en una línea aparte y decile que el equipo le confirma por acá. No lo uses para horarios que ya pasaron.',
+      '- CANCELAR un turno del cliente: [TURNO_CANCELAR:Ax] en una línea aparte (Ax = código de "Turnos próximos del cliente"). CAMBIARLO: [TURNO_CAMBIAR:Ax|AAAA-MM-DD|HH:MM] con el horario nuevo, que tiene que estar en la lista (mismas reglas que reservar: primero ofrecé horarios si no dijo cuál). Si tiene más de un turno y no dice cuál, preguntá. No digas que ya quedó cancelado o cambiado.',
+      '- NOMBRE: nunca pidas el nombre antes de reservar ni frenes una reserva por eso (el sistema lo pide después si falta). Cuando el cliente diga su nombre, poné [AGENDA_CLIENT_NAME:nombre] al final.',
+      '- Una sola etiqueta de turno por respuesta. Nunca muestres etiquetas ni códigos (Sx, Ax) en el texto.',
+      ...(ag.cancelText ? [`- Cancelaciones y cambios de turno: se aceptan hasta ${ag.cancelText} antes del turno. Es el único plazo que podés informar.`] : []),
+    );
+  }
+
   // AGENDA block — takes priority over legacy booking trigger when agenda_enabled
-  if (runtimeCtx?.agenda) {
+  if (runtimeCtx?.agenda && !runtimeCtx.agenda.v2) {
     const ag = runtimeCtx.agenda;
     staticLines.push(`\nAGENDA — sistema de turnos online. Podés reservar hasta: ${ag.maxDate}.`);
     if (ag.services.length === 0) {
@@ -274,7 +297,15 @@ CÓMO HACERLO BIEN:
   }
 
   // AGENDA dynamic block — slots + appointments + client name (changes per message)
-  if (runtimeCtx?.agenda) {
+  if (runtimeCtx?.agenda?.v2) {
+    const ag = runtimeCtx.agenda;
+    if (ag.clientName) dynamicLines.push(`Nombre del cliente: ${ag.clientName}`);
+    dynamicLines.push(`\nTurnos próximos del cliente:\n${ag.appointmentsText || '(no tiene ninguno)'}`);
+    if (ag.pendingRequestText) dynamicLines.push(`\nPedido de turno esperando confirmación del equipo: ${ag.pendingRequestText}. Si pregunta por ese pedido, decile que el equipo todavía no lo confirmó. No lo registres de nuevo.`);
+    dynamicLines.push(`\nHORARIOS LIBRES (calculados por el sistema recién; son los ÚNICOS que podés ofrecer; lo que no está acá no está disponible):\n${ag.slotsText}`);
+    if (ag.slotFactsText) dynamicLines.push(`\nVERIFICADO POR EL SISTEMA para el horario que nombra el cliente en este mensaje:\n${ag.slotFactsText}`);
+    if (ag.awaitingName) dynamicLines.push('\nEl sistema le preguntó al cliente a nombre de quién deja el turno. Si en este mensaje dice su nombre, agradecé breve y poné [AGENDA_CLIENT_NAME:nombre] al final.');
+  } else if (runtimeCtx?.agenda) {
     const ag = runtimeCtx.agenda;
     if (ag.clientName) dynamicLines.push(`Nombre del cliente: ${ag.clientName}`);
     if (ag.appointmentsText) dynamicLines.push(`\nTurnos próximos del cliente:\n${ag.appointmentsText}`);

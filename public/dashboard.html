@@ -611,6 +611,28 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
               <span class="toggle-label" id="booking-label">Apagado</span>
             </label>
           </div>
+          <!-- Turnos: el asistente confirma solo (usa la Agenda). Se guarda al tocar, sin "Guardar". -->
+          <div class="field" id="agenda-auto-field" style="display:none">
+            <label class="field-label">Confirmar turnos automáticamente</label>
+            <span class="field-hint">Prendido: el asistente ofrece horarios libres de tu Agenda y confirma el turno en el momento. Solo dentro de tu horario de atención, sin superponer turnos y nunca en un horario que ya pasó. Te avisa cada turno con un link para cancelarlo o moverlo. Apagado: toma el pedido y lo confirmás vos.</span>
+            <label class="toggle-row">
+              <input type="checkbox" id="agenda_auto_confirm" />
+              <span class="toggle-switch"></span>
+              <span class="toggle-label" id="agenda-auto-label">Apagado</span>
+            </label>
+            <span class="field-hint" id="agenda-auto-note" style="display:none;margin-top:8px"></span>
+            <div id="agenda-auto-extra" style="display:none;margin-top:16px">
+              <label class="field-label" for="agenda_capacity">Turnos a la vez</label>
+              <span class="field-hint">Cuántos clientes podés atender en el mismo horario. Con 1, cada horario se da una sola vez.</span>
+              <select id="agenda_capacity" style="max-width:160px">
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option>
+              </select>
+              <label class="field-label" style="margin-top:16px;display:block">Duración de cada turno</label>
+              <span class="field-hint">Cuánto dura cada servicio. Con eso se calculan los horarios libres.</span>
+              <div id="agenda-durations"></div>
+            </div>
+          </div>
           <div class="field">
             <label class="field-label" for="sin_respuesta">¿Qué hace si alguien no te responde?</label>
             <select id="sin_respuesta">
@@ -1441,6 +1463,8 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       const bookingEl = document.getElementById('booking_enabled');
       bookingEl.checked = !!b.booking_enabled;
       document.getElementById('booking-label').textContent = b.booking_enabled ? 'Activado' : 'Apagado';
+
+      renderAgendaAuto(b);
 
       const weeklySummaryEl = document.getElementById('weekly_summary_enabled');
       const weeklySummaryOn = b.weekly_summary_enabled !== 0;
@@ -2371,6 +2395,94 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
         document.getElementById('booking-label').textContent = !enabled ? 'Activado' : 'Apagado';
         console.error('[booking-toggle] network error:', err);
       }
+    });
+
+    // ── Turnos: confirmar automáticamente, turnos a la vez, duración ──────────
+    const AGENDA_DURATIONS = [15, 20, 30, 45, 60, 90, 120];
+    function agendaAutoMsg(text, ok) {
+      if (typeof toast === 'function') toast(text, ok ? 'ok' : 'err');
+    }
+    async function renderAgendaAuto(b) {
+      const field = document.getElementById('agenda-auto-field');
+      if (!field) return;
+      if (!b.agenda_plan_ok) { field.style.display = 'none'; return; }
+      field.style.display = '';
+      const toggle = document.getElementById('agenda_auto_confirm');
+      const note = document.getElementById('agenda-auto-note');
+      const extra = document.getElementById('agenda-auto-extra');
+      const on = Number(b.agenda_auto_confirm) === 1;
+      toggle.checked = on;
+      toggle.disabled = !b.agenda_enabled;
+      document.getElementById('agenda-auto-label').textContent = on ? 'Activado' : 'Apagado';
+      if (!b.agenda_enabled) {
+        note.innerHTML = 'Para usarlo, primero activá la Agenda. <a href="/agenda.html">Ir a la Agenda</a>';
+        note.style.display = 'block'; extra.style.display = 'none';
+        return;
+      }
+      if (b.agenda_mode === 'legacy') {
+        note.textContent = 'Tu asistente sigue dando turnos como hasta ahora. Al prender esta opción pasa al modo nuevo: ofrece dos o tres horarios concretos en vez de la lista completa.';
+        note.style.display = 'block';
+      } else note.style.display = 'none';
+      extra.style.display = '';
+      const cap = document.getElementById('agenda_capacity');
+      const capVal = String(b.agenda_capacity || 1);
+      if (![...cap.options].some(o => o.value === capVal)) cap.add(new Option(capVal, capVal));
+      cap.value = capVal; cap.dataset.saved = capVal;
+      const box = document.getElementById('agenda-durations');
+      try {
+        const r = await fetch('/api/agenda/services');
+        const svcs = r.ok ? await r.json() : [];
+        box.innerHTML = svcs.length ? '' : '<span class="field-hint">Todavía no cargaste servicios en la Agenda.</span>';
+        for (const sv of svcs) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:8px';
+          const name = document.createElement('span');
+          name.textContent = sv.name; name.style.cssText = 'flex:1;min-width:0;font-size:14px';
+          const sel = document.createElement('select');
+          sel.style.maxWidth = '140px';
+          sel.setAttribute('aria-label', `Duración de ${sv.name}`);
+          const opts = AGENDA_DURATIONS.includes(sv.duration_min) ? AGENDA_DURATIONS : [...AGENDA_DURATIONS, sv.duration_min].sort((a, c) => a - c);
+          for (const m of opts) sel.add(new Option(`${m} min`, String(m)));
+          sel.value = String(sv.duration_min);
+          sel.addEventListener('change', async () => {
+            const prev = sv.duration_min;
+            try {
+              const res = await fetch(`/api/agenda/services/${sv.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ duration_min: Number(sel.value) }) });
+              if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'No se pudo guardar.');
+              sv.duration_min = Number(sel.value);
+              agendaAutoMsg('Duración guardada. Vale para los turnos nuevos.', true);
+            } catch (err) { sel.value = String(prev); agendaAutoMsg(err.message, false); }
+          });
+          row.append(name, sel); box.appendChild(row);
+        }
+      } catch (_) { box.innerHTML = ''; }
+    }
+    async function saveAgendaSettings(body) {
+      const res = await fetch('/api/business/agenda-settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'No se pudo guardar.');
+      return res.json();
+    }
+    document.getElementById('agenda_auto_confirm').addEventListener('change', async function () {
+      const enabled = this.checked;
+      const label = document.getElementById('agenda-auto-label');
+      label.textContent = enabled ? 'Activado' : 'Apagado';
+      try {
+        await saveAgendaSettings({ auto_confirm: enabled });
+        document.getElementById('agenda-auto-note').style.display = 'none';
+        agendaAutoMsg(enabled ? 'Listo: el asistente confirma los turnos solo.' : 'Listo: los turnos quedan como pedido y los confirmás vos.', true);
+      } catch (err) {
+        this.checked = !enabled;
+        label.textContent = !enabled ? 'Activado' : 'Apagado';
+        agendaAutoMsg(err.message, false);
+      }
+    });
+    document.getElementById('agenda_capacity').addEventListener('change', async function () {
+      const prev = this.dataset.saved || '1';
+      try {
+        await saveAgendaSettings({ capacity: Number(this.value) });
+        this.dataset.saved = this.value;
+        agendaAutoMsg('Guardado.', true);
+      } catch (err) { this.value = prev; agendaAutoMsg(err.message, false); }
     });
 
     document.getElementById('weekly_summary_enabled').addEventListener('change', async function () {
