@@ -42,6 +42,8 @@ function unit() {
     ['garantía de otra línea', 'El Samsung S26 Ultra 512GB tiene 12 meses de garantía.', 'garantia'],
     ['el más barato equivocado', 'El más barato que tenemos es el iPhone XS 256GB seminuevo en dorado, a $7190 (batería 76%, estética 10/10).', 'extremo'],
     ['el celular más barato en dólares (compara iPhone y Samsung)', 'Si buscás el celular más barato, en pesos es el iPhone 11 64GB seminuevo a $6990, y en dólares el iPhone 18 Pro Max 256GB nuevo sellado a USD 1640.', 'extremo'],
+    ['color de otra unidad (precio y cuota son del Azul)', 'iPhone 13 128GB seminuevo Negro — $14190 (12 cuotas de $1310). Batería 100%, pantalla 8/10, estética 8/10.', 'color'],
+    ['atributos sueltos debajo de la unidad equivocada', 'iPhone 13 128GB seminuevo Negro — $13590 (12 cuotas de $1260).\nBatería 100%, pantalla 8/10, estética 8/10.', 'estetica,pantalla'],
     ['"desde el 11 en adelante" (hay XS)', 'Tenemos modelos desde el iPhone 11 en adelante, tanto nuevos como seminuevos.', 'rango'],
     ['forma corta: "desde el 11"', 'Sí tenemos varios iPhones seminuevos desde el 11 en adelante, y también nuevos sellados.', 'rango'],
     ['rubro que no vende', 'Tecnoventas es una tienda de celulares, tablets y accesorios Apple y Samsung.', 'rubro'],
@@ -137,6 +139,8 @@ async function mechanism() {
   const fine = 'No tenemos un tipo de cambio fijo publicado. El tiempo de demora te lo confirma el equipo.\niPhone 11 128GB Negro seminuevo — $10290';
   r = await guards.apply({ business: biz, reply: fine, userText: 'x', runtimeCtx: {}, regenerate: async () => { throw new Error('no debería regenerar'); }, groundCheck: () => [], claimsJudge: noisy });
   assert(r.reply === fine && r.regenerations === 0 && !r.deferred, 'el revisor marca de más (derivaciones, "no está publicado", un renglón del catálogo) → se descarta por código');
+  assert(cat.safeReply('El iPhone 16 Pro Max está en $36690.\n\nLo demás te lo confirma el equipo.\n\nSale $40.000 con recargo.\n\n¿Querés avanzar?', [{ segment: 'Sale $40.000 con recargo.' }]).text === 'El iPhone 16 Pro Max está en $36690.\n\nLo demás te lo confirma el equipo.\n\n¿Querés avanzar?', 'una sola línea de derivación, antes de la pregunta final');
+  assert(cat.safeReply('Enviamos a todo Uruguay. El tiempo depende de la agencia. ¿Tenés algún equipo en mente?\n[INTERES_COMPRA]', [{ segment: 'El tiempo depende de la agencia.' }]).text === 'Enviamos a todo Uruguay.\n\nLo demás te lo confirma el equipo.\n\n¿Tenés algún equipo en mente?\n[INTERES_COMPRA]', 'la derivación va antes de la pregunta aunque haya una marca interna al final');
   assert(cat.safeReply('Los seminuevos no traen cargador. ¿Te cuento los precios?', [{ segment: 'Los seminuevos no traen cargador.' }]).text === 'Eso te lo confirma el equipo.\n\n¿Te cuento los precios?', 'si solo queda una pregunta, la derivación va primero');
   assert(guards.enabledFor({ catalog_guard_enabled: 0, claims_check_enabled: 0 }) === false && guards.enabledFor({}) === false && guards.enabledFor(null) === false, 'negocio sin opciones → los controles ni se ejecutan');
 }

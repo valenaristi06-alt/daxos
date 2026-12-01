@@ -160,6 +160,7 @@ function checkReply(reply, idx) {
   const violations = [];
   const add = (type, value, detail, segment) => { if (!violations.some((v) => v.type === type && v.value === value && v.segment === segment)) violations.push({ type, value, detail, segment }); };
   let ctxModel = null, ctxCap = null; // producto del que se viene hablando en renglones anteriores
+  let ctxUnits = null;                // unidades exactas del renglón anterior (para "Batería 100%…" suelto debajo)
 
   for (const original of splitSegments(reply)) {
     if (/^\[[A-Z_]+(?::[^\]]*)?\]$/.test(original)) continue; // marcas internas
@@ -231,10 +232,31 @@ function checkReply(reply, idx) {
       }
     }
 
+    // (d2) Precio + cuota del mismo renglón identifican la unidad: si se nombra un color, tiene
+    //      que ser el de esa unidad ("iPhone 13 128GB Negro — $14190 (12 cuotas de $1310)" es el Azul).
+    let jointUnits = null;
+    if (valid.length === 1 && catalogMoney.length >= 1) {
+      const keys = [...new Set(catalogMoney.map((a) => a.key))];
+      let u = valid[0].rows.filter((r) => keys.every((k) => r._amounts.includes(k)));
+      if (u.length && effCaps.length === 1) { const c = u.filter((r) => !r.capacity || squash(r.capacity).replace(/\s/g, '') === effCaps[0]); if (c.length) u = c; }
+      if (u.length) {
+        jointUnits = u;
+        if (colors.length === 1 && !negated && !u.some((r) => !r.color || squash(r.color).includes(colors[0]))) {
+          add('color', `${valid[0].canon} ${colors[0]}`, `${u[0].model} ${u[0].capacity || ''} a ${u[0].price} es color ${[...new Set(u.map((r) => r.color))].join(' / ')}, no ${colors[0]}`, original);
+          jointUnits = null;
+        } else if (colors.length === 1) {
+          const c = u.filter((r) => r.color && squash(r.color).includes(colors[0]));
+          if (c.length) jointUnits = c;
+        }
+      }
+    }
+
     // (e) Atributos de la unidad: batería, pantalla, estética, garantía.
     const m0 = valid.length === 1 ? valid[0] : (valid.length === 0 && ctxModel ? ctxModel : null);
     if (m0) {
-      let cand = m0.rows;
+      // Renglón suelto de atributos debajo de una unidad ya identificada: se compara con ESA unidad.
+      const loose = valid.length === 0 && catalogMoney.length === 0 && caps.length === 0 && colors.length === 0;
+      let cand = jointUnits || (loose && ctxUnits ? ctxUnits : m0.rows);
       const narrow = (f) => { const n = cand.filter(f); if (n.length) cand = n; };
       if (effCaps.length === 1) narrow((r) => r.capacity && squash(r.capacity).replace(/\s/g, '') === effCaps[0]);
       if (colors.length === 1) narrow((r) => r.color && squash(r.color).includes(colors[0]));
@@ -288,6 +310,7 @@ function checkReply(reply, idx) {
     }
 
     // Contexto para los renglones que siguen ("Blanco: USD 1640" debajo del título).
+    if (valid.length || catalogMoney.length) ctxUnits = jointUnits; // se renueva con cada renglón de producto
     if (valid.length) {
       ctxModel = valid[valid.length - 1];
       ctxCap = valid.length === 1 && caps.length === 1 && money.length === 0 ? caps[0] : null;
@@ -322,16 +345,24 @@ function removeSegments(reply, segments) {
 function safeReply(reply, violations) {
   const r = removeSegments(reply, [...new Set(violations.map((v) => v.segment))]);
   if (r.empty) return { text: 'Eso te lo confirma el equipo.', gutted: true };
-  // Si solo quedó una pregunta al cliente, primero va la derivación.
-  if (/^¿[^¿?\n]*\?$/.test(r.text.trim())) return { text: `Eso te lo confirma el equipo.\n\n${r.text.trim()}`, gutted: false };
-  // Si lo que queda termina en una pregunta de cierre, la derivación va antes.
-  // (también cuando la pregunta va al final del último renglón: "…prefieras. ¿Tenés alguno en mente?")
-  const q = /(?:^|\n|(?<=[.!])\s)(¿[^¿?\n]*\?)\s*$/.exec(r.text);
-  if (q && q.index > 0) {
-    const head = r.text.slice(0, r.text.length - q[0].length).trimEnd();
-    if (head.replace(/\s/g, '').length >= 12) return { text: `${head}\n\n${DEFER_LINE}\n\n${q[1]}`, gutted: false };
+  // Una sola línea de derivación, aunque se recorte más de una vez.
+  let lines = r.text.split('\n').filter((l) => l.trim() !== DEFER_LINE);
+  const isMarker = (l) => /^\[[A-Z_]+(?::[^\]]*)?\]$/.test(l.trim());
+  // Último renglón visible: si cierra con una pregunta al cliente, la derivación va antes.
+  let last = lines.length - 1;
+  while (last >= 0 && (!lines[last].trim() || isMarker(lines[last]))) last--;
+  if (last < 0) return { text: 'Eso te lo confirma el equipo.', gutted: true };
+  const q = /(^|[.!]\s+)(¿[^¿?]*\?)\s*$/.exec(lines[last]);
+  if (q) {
+    const before = lines[last].slice(0, q.index + (q[1] ? q[1].trimEnd().length : 0)).trimEnd();
+    const head = [...lines.slice(0, last), before].join('\n').trim();
+    const tail = lines.slice(last + 1);
+    // Si solo quedó la pregunta, primero va la derivación.
+    const defer = head.replace(/\s/g, '').length >= 12 ? DEFER_LINE : 'Eso te lo confirma el equipo.';
+    const body = head.replace(/\s/g, '').length >= 12 ? `${head}\n\n${defer}` : defer;
+    return { text: [`${body}\n\n${q[2]}`, ...tail].join('\n').replace(/\n{3,}/g, '\n\n').trim(), gutted: false };
   }
-  return { text: `${r.text}\n\n${DEFER_LINE}`, gutted: false };
+  return { text: `${lines.join('\n').trim()}\n\n${DEFER_LINE}`.replace(/\n{3,}/g, '\n\n'), gutted: false };
 }
 
 // Un renglón que nombra un modelo del catálogo con al menos un monto del catálogo y pasa el
