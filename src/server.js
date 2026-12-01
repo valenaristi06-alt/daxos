@@ -253,6 +253,8 @@ const { extractPricesFromMany, enforcePriceCap } = require('./pricecap');
 const { buildSources: buildGroundingSources, groundReply, findUngrounded, summarizeViolations, groundingMode, isTeamDeferral } = require('./grounding');
 // Controles extra de respuesta (por negocio, apagados por defecto): catálogo y afirmaciones.
 const replyGuards = require('./reply-guards');
+// Freno de salida: nunca mandarle al cliente un texto dirigido al dueño o al equipo.
+const outboundGuard = require('./outbound-guard');
 const catalogLib = require('./catalog');
 const { handleDemoFlow, processFollowups } = require('./demo-flow');
 const { sendWeeklySummaries } = require('./weekly');
@@ -2955,6 +2957,12 @@ app.post('/api/business/preview-chat', requireAuth, async (req, res) => {
     // Strip any remaining internal markers (agenda tags, etc.) before returning to panel
     reply = sanitizeForClient(reply, logError);
     reply = reply.trim();
+    try {
+      const _og = outboundGuard.checkSplit(reply);
+      if (_og.blocked.length > 0) { reply = _og.text || outboundGuard.FALLBACK; needs_human = true; }
+    } catch (ogErr) {
+      logError('outbound-guard-error', { message: `biz=${business.id} conv=preview ${ogErr.message}`, stack: ogErr.stack || '' });
+    }
     // Split-mode: parse parts and clean ||| so the client never sees the delimiter
     const _pvSplitEnabled = business.style_profile?.mensajes_separados === true;
     const _pvParts = _pvSplitEnabled ? parseSplitParts(reply) : null;
@@ -4648,6 +4656,43 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   imgTextBefore = sanitizeForClient(imgTextBefore, logError);
   imgTextAfter  = sanitizeForClient(imgTextAfter, logError);
 
+  // ── Freno de salida (obligatorio, todos los caminos: texto, partes divididas, imagen + texto).
+  // Si el modelo escribió en el chat un mensaje para el equipo ("Te aviso que un cliente
+  // quiere…"), esa parte NO se le manda al cliente: se le manda al dueño por el canal de avisos
+  // y la conversación queda para atención humana.
+  let _teamMsgBlocked = false;
+  // Si el freno mismo falla, el bot NO se queda mudo: la respuesta sale como estaba y el
+  // error queda registrado.
+  try {
+    const _og = outboundGuard.checkSplit(reply);
+    const _ogBefore = outboundGuard.check(imgTextBefore || '');
+    const _ogAfter = outboundGuard.check(imgTextAfter || '');
+    const _blocked = [..._og.blocked, ..._ogBefore.blocked, ..._ogAfter.blocked];
+    if (_blocked.length > 0) {
+      _teamMsgBlocked = true;
+      reply = _og.text || outboundGuard.FALLBACK;
+      if (imgTextBefore) imgTextBefore = _ogBefore.text || null;
+      if (imgTextAfter) imgTextAfter = _ogAfter.text || null;
+      // Sin datos personales en el registro: solo qué regla saltó y cuánto texto se frenó.
+      logError('outbound-guard', { message: `blocked biz=${business.id} conv=${conversation.id} sentences=${_blocked.length} rules=[${[...new Set(_blocked.map(b => b.rule))].join(',')}] chars=${_blocked.reduce((n, b) => n + b.text.length, 0)} fallback=${!_og.text}`, stack: '' });
+      if (!conversation.needs_human) setNeedsHuman(conversation.id, 1);
+      const _teamText = [...new Set(_blocked.map(b => b.text))].join(' ').slice(0, 600);
+      recordOwnerAlert(business.id, conversation.id, 'data_pending');
+      notifyOwnerOfPause({
+        business, owner: getUserByBusinessId(business.id), channel: 'whatsapp', contactId: customerPhone,
+        messageText: _teamText, conversationId: conversation.id, waCredentials,
+        subject: '✉️ Mensaje para el equipo — el cliente espera respuesta',
+        email: {
+          subject: `Un cliente espera respuesta del equipo — ${business.name}`,
+          intro: 'Tu asistente tomó un pedido para el equipo en',
+          note: 'El asistente le dijo al cliente que el equipo le escribe. Contestale vos.',
+        },
+      }).catch(err => console.error('[notify-team-message]', err.message));
+    }
+  } catch (ogErr) {
+    logError('outbound-guard-error', { message: `biz=${business.id} conv=${conversation.id} ${ogErr.message}`, stack: ogErr.stack || '' });
+  }
+
   // ── Per-customer price cap: correct the reply if it quotes more distinct new
   // prices than allowed, then alert the owner. ──────────────────────────────
   let _priceCapNotified = false; // the price-cap notice already tells the owner about its deferral
@@ -4852,7 +4897,8 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // anti-invention check replaced the reply, because the model flagged it ([DATO_PENDIENTE])
   // or because the reply says so. The conversation is marked for attention and the owner
   // gets the client's question, at most once per conversation every 2 hours.
-  const _pendingData = !_priceCapNotified && (_grounding?.action === 'replaced' || dataPendingMarker || isTeamDeferral(reply));
+  // (si el freno de salida ya avisó al dueño en este mensaje, no se manda un segundo aviso)
+  const _pendingData = !_priceCapNotified && !_teamMsgBlocked && (_grounding?.action === 'replaced' || dataPendingMarker || isTeamDeferral(reply));
   const _pendingRecent = _pendingData && ownerAlertRecentlySent(conversation.id, 'data_pending', PENDING_DATA_ALERT_SEC);
   const _pendingSubject = '❓ Dato sin cargar — el cliente espera respuesta';
   if (_pendingData && !conversation.needs_human) setNeedsHuman(conversation.id, 1);
