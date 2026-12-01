@@ -92,6 +92,9 @@ async function main() {
     ANTHROPIC_BASE_URL: `http://localhost:${AI_PORT}`, ANTHROPIC_API_KEY: 'x', META_GRAPH_BASE_URL: `http://localhost:${META_PORT}`,
     RESEND_API_KEY: 'x', RESEND_BASE_URL: `http://localhost:${MAIL_PORT}`, ADMIN_EMAIL: 'admin@test.invalid',
     WEBHOOK_SIG_MODE: 'off', BAILEYS_ENABLED: '', GROUNDING_MODE: 'enforce', ELEVENLABS_API_KEY: '' };
+  // Este test prueba la demo con el motor base (controles extra apagados): así se compara
+  // letra por letra con un negocio normal. Los controles extra tienen su test: test-reply-guards.
+  env.DEMO_GUARDS = 'off';
 
   // ── Script de alta: idempotente ──
   console.log('Suite (0): script de alta del negocio demo');
@@ -107,6 +110,7 @@ async function main() {
   assert(biz.name === 'Tecnoventas' && biz.business_context === data.BUSINESS_CONTEXT && biz.pricing_info === data.PRICING_INFO && biz.owner_rules === data.OWNER_RULES, 'datos en los campos del panel (nombre, qué hacés, precios, reglas)');
   assert(biz.website_url == null && biz.business_hours == null && biz.sales_examples == null && biz.document_text == null, 'nada más cargado (sin web, horario, ejemplos ni documento)');
   assert(biz.response_mode === 'texto' && biz.voice_id == null, 'audio desactivado (solo texto, sin voz)');
+  assert(biz.catalog_guard_enabled === 0 && biz.claims_check_enabled === 0, 'controles extra apagados en esta prueba (DEMO_GUARDS=off)');
   const days = (Date.parse(biz.demo_expires_at) - Date.now()) / 86400000;
   assert(days > 20.9 && days <= 21, 'vence a los 21 días');
   for (const miss of ['Salto', 'cargador', 'tipo de cambio', 'PS5', 'Xiaomi', 'iPhone 17', 'iPhone X ']) assert(!(biz.business_context + biz.pricing_info).includes(miss), `no se cargó nada sobre "${miss.trim()}"`);
@@ -191,10 +195,10 @@ async function main() {
   const stC = await req('GET', `${base}/state`); const C = cookieOf(stC);
   m = await req('POST', `${base}/message`, { message: 'lo quiero comprar' }, C);
   assert(m.body.replies.length === 1 && !/INTERES_COMPRA/.test(m.body.replies[0]), 'la marca interna no se le muestra al visitante');
-  assert(m.body.notices.length === 1 && /^🛒 Tecnoventas: demo-[a-f0-9]{10}-1 quiere comprar\. Abrir: /.test(m.body.notices[0]), 'aviso de intención de compra: el mismo texto que manda el motor', J(m.body.notices));
+  assert(m.body.notices.length === 1 && /^🛒 Tecnoventas: visitante de la demo quiere comprar\. Abrir: /.test(m.body.notices[0]) && !/demo-[a-f0-9]{10}/.test(m.body.notices[0]), 'aviso de intención de compra: el texto del motor, con el cliente como "visitante de la demo"', J(m.body.notices));
   m = await req('POST', `${base}/message`, { message: '¿cuál es la dirección?' }, C);
   assert(!/DATO_PENDIENTE/.test(J(m.body.replies)) && /te la confirma alguien del equipo/.test(m.body.replies[0]), 'dato no cargado → deriva al equipo');
-  assert(m.body.notices.length === 1 && /Cliente: demo-/.test(m.body.notices[0]) && /Abrir la conversación: /.test(m.body.notices[0]), 'aviso de dato pendiente con su texto real', J(m.body.notices));
+  assert(m.body.notices.length === 1 && /Cliente: visitante de la demo\n/.test(m.body.notices[0]) && /Abrir la conversación: /.test(m.body.notices[0]), 'aviso de dato pendiente con su texto real', J(m.body.notices));
   await sleep(400);
   assert(metaCalls.length === metaBefore, 'cero llamadas a WhatsApp (Meta) desde la demo', J(metaCalls.slice(metaBefore).map(c => c.url)));
   // El único mail permitido es el aviso de registro del negocio NORMAL de la suite 1 (no es de la demo).
@@ -292,7 +296,8 @@ async function main() {
       console.log(`  📸 ${path.join(SHOTS_DIR, 'demo-390-chat.png')}`);
       await pg.fill('#input', 'lo quiero comprar'); await pg.click('#send');
       await pg.waitForSelector('.notice', { timeout: 10000 });
-      assert(/^Aviso que te llegaría a vos/.test((await pg.textContent('.notice')).trim()) && /quiere comprar/.test(await pg.textContent('.notice')), 'bloque "Aviso que te llegaría a vos" con el texto real');
+      assert(/^Aviso que te llegaría a vos/.test((await pg.textContent('.notice')).trim()) && /visitante de la demo quiere comprar/.test(await pg.textContent('.notice')), 'bloque "Aviso que te llegaría a vos" con el texto real');
+      assert(await pg.locator('.notice a').count() === 0 && await pg.evaluate(() => getComputedStyle(document.querySelector('.notice div')).pointerEvents === 'none'), 'el link del aviso no se puede tocar');
       await pg.screenshot({ path: path.join(SHOTS_DIR, 'demo-390-aviso.png') });
       console.log(`  📸 ${path.join(SHOTS_DIR, 'demo-390-aviso.png')}`);
       await pg.fill('#input', 'x'.repeat(501));

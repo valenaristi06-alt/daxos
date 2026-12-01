@@ -153,7 +153,10 @@ function mount(app, { processIncomingMessage, requireAdmin, rateLimitWith }) {
 
         const replies = captured.messages.filter((m) => m.to === customerId).map((m) => m.text).filter(Boolean);
         // Todo lo que el motor mandó a otro destino es un aviso al dueño (texto real, tal cual).
-        const notices = captured.messages.filter((m) => m.to !== customerId).map((m) => m.text).filter(Boolean);
+        // En pantalla el cliente figura como "visitante de la demo" (en un negocio real ahí va su
+        // número); el resto del texto es el que arma el motor.
+        const notices = captured.messages.filter((m) => m.to !== customerId).map((m) => m.text).filter(Boolean)
+          .map((t) => t.split(customerId).join('visitante de la demo'));
 
         const out = { replies, notices, left: remainingFor(row, v).left };
         if (replies.length === 0) {
