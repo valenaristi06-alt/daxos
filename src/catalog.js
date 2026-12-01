@@ -298,11 +298,17 @@ function removeSegments(reply, segments) {
   let out = String(reply);
   for (const s of segments) {
     const i = out.indexOf(s);
-    if (i >= 0) out = out.slice(0, i) + out.slice(i + s.length);
+    if (i < 0) continue;
+    // Se saca la oración entera que contiene el problema (nunca media frase colgando).
+    let start = i, end = i + s.length;
+    while (start > 0 && !/[.!?\n]/.test(out[start - 1])) start--;
+    while (end < out.length && !/[.!?\n]/.test(out[end - 1]) ) { if (out[end] === '\n') break; end++; }
+    while (start < i && /\s/.test(out[start])) start++;
+    out = out.slice(0, start) + out.slice(end);
   }
   out = out.split('\n').map((l) => l.replace(/[ \t]+/g, ' ').trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\s*[—–:-]\s*$/gm, '').trim();
   const visible = out.replace(/\[[A-Z_]+(?::[^\]]*)?\]/g, '').replace(/[¿?¡!\s]/g, '');
-  return { text: out, empty: visible.length < 25 };
+  return { text: out, empty: visible.length < 12 };
 }
 function safeReply(reply, violations) {
   const r = removeSegments(reply, [...new Set(violations.map((v) => v.segment))]);

@@ -140,7 +140,7 @@ async function integration() {
       const reply = (/<respuesta>\n([\s\S]*?)\n<\/respuesta>/.exec(lastUser(body)) || [])[1] || '';
       const hit = /Vienen con su caja original\./.exec(reply);
       return s.end(J({ id: 'j', type: 'message', role: 'assistant', model: body.model, stop_reason: 'tool_use', usage: { input_tokens: 1, output_tokens: 1 },
-        content: [{ type: 'tool_use', id: 't', name: 'reportar', input: { oraciones: hit ? [{ texto: hit[0], motivo: 'la caja no está cargada' }] : [] } }] }));
+        content: [{ type: 'tool_use', id: 't', name: 'reportar', input: { oraciones: hit ? [{ oracion: hit[0], cita: '', respaldada: false, motivo: 'la caja no está cargada' }, { oracion: 'Los AirPods Pro 2 salen $1490.', cita: 'AirPods Pro 2 nuevo sellado, color Blanco: $1490', respaldada: true }] : [] } }] }));
     }
     const q2 = lastUser(body).toLowerCase(); const corrected = /CORRECCIÓN OBLIGATORIA/.test(sysText(body));
     let text = 'Hola. ¿Qué equipo buscás?';

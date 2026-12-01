@@ -636,33 +636,43 @@ const CLAIMS_MODEL = 'claude-haiku-4-5-20251001';
 const CLAIMS_TIMEOUT_MS = 12000;
 const CLAIMS_SYSTEM = `Sos un revisor estricto de respuestas de un asistente de ventas. Recibís la INFORMACIÓN CARGADA de un negocio, el último MENSAJE DEL CLIENTE y la RESPUESTA que el asistente quiere enviar.
 
-Tu única tarea: encontrar las oraciones de la RESPUESTA que afirman o niegan un dato del negocio que NO está en la INFORMACIÓN CARGADA.
+Trabajo: recorré la RESPUESTA oración por oración. Por cada oración que diga ALGO SOBRE EL NEGOCIO, sus productos o cómo trabaja (un hecho, una negación, una explicación, una regla general o una valoración), buscá en la INFORMACIÓN CARGADA el texto que lo respalda y copialo en "cita". Si no hay texto que lo respalde, dejá "cita" vacía y poné respaldada=false.
 
-Marcá una oración cuando:
-- afirma algo del negocio que la información no dice (qué trae o incluye un producto, accesorios, caja, cargador, estado, descuentos, promociones, plazos, costos, stock, rubros o marcas que vende, políticas, cómo se organiza el negocio);
-- niega algo de forma categórica sin que la información lo diga ("no vendemos X", "no hacemos descuentos", "no incluye accesorios", "no tenemos local");
-- explica el motivo o da una regla general del negocio que la información no da ("los costos los maneja la agencia", "los seminuevos no siempre traen accesorios", "ese valor ya incluye el recargo");
-- nombra un rubro, producto o modelo como disponible sin que figure.
+Una oración NO está respaldada cuando:
+- afirma algo que la información no dice: qué trae o incluye un producto (caja, cargador, cable, accesorios), su estado ("está en muy buen estado", "como nuevo"), descuentos, promociones, stock, plazos, costos;
+- deduce algo que "se supone" pero no está escrito ("al ser sellado viene en su caja", "los seminuevos no siempre traen accesorios");
+- niega algo de forma categórica sin que la información lo diga ("no vendemos consolas", "no hay descuento adicional", "no hacemos envíos al exterior", "no tenemos local");
+- explica cómo o por qué trabaja el negocio sin que esté escrito ("los costos de envío los maneja la agencia", "el cálculo lo hace el equipo", "ese valor ya incluye el recargo", "depende del destino");
+- da como disponible un rubro, producto o modelo que no figura.
 
-NO marques:
-- datos que sí están en la información, aunque estén resumidos o dichos con otras palabras;
-- decir que un dato no está cargado o publicado, o que lo confirma el equipo;
-- decir que un modelo o producto no figura en la lista publicada, cuando de verdad no figura;
-- decir qué marcas o rubros trabaja el negocio, si la información lo dice ("solo Apple y Samsung");
-- preguntas al cliente, saludos, ofrecimientos de ayuda y frases de cortesía;
-- lo que el cliente dijo de sí mismo;
-- conocimiento general que no es un dato del negocio.
+Una oración SÍ está respaldada (o no hay que listarla) cuando:
+- repite, resume o dice con otras palabras un dato que está en la información (ahí tiene que haber una cita);
+- dice que un dato no está cargado o publicado, o que lo confirma el equipo;
+- dice que un modelo o producto no figura en la lista publicada, y de verdad no figura;
+- dice qué marcas o rubros trabaja el negocio y la información lo dice ("solo equipos originales Apple y Samsung" respalda "no trabajamos con Xiaomi");
+- es una pregunta al cliente, un saludo, un ofrecimiento de ayuda o una frase de cortesía;
+- repite lo que dijo el cliente;
+- es conocimiento general que no es un dato de este negocio (por ejemplo, qué modelo salió después de otro).
 
-Si tenés dudas sobre una oración, NO la marques. Copiá cada oración marcada EXACTAMENTE como aparece en la respuesta (una oración, no un párrafo).`;
+No listes preguntas, saludos ni frases de cortesía. En "oracion" copiá el texto EXACTO de la respuesta (una sola oración; si la oración es larga, solo la parte que no está respaldada, copiada exacta).`;
 const CLAIMS_TOOL = {
   name: 'reportar',
-  description: 'Reporta las oraciones de la respuesta que afirman o niegan algo no cargado. Lista vacía si no hay ninguna.',
+  description: 'Lista cada oración de la respuesta que dice algo sobre el negocio, con la cita de la información que la respalda (vacía si no hay).',
   input_schema: {
     type: 'object',
     properties: {
       oraciones: {
         type: 'array',
-        items: { type: 'object', properties: { texto: { type: 'string', description: 'la oración, copiada exacta de la respuesta' }, motivo: { type: 'string', description: 'qué dato no está cargado, en pocas palabras' } }, required: ['texto', 'motivo'] },
+        items: {
+          type: 'object',
+          properties: {
+            oracion: { type: 'string', description: 'texto exacto copiado de la respuesta' },
+            cita: { type: 'string', description: 'texto de la información cargada que lo respalda; cadena vacía si no hay' },
+            respaldada: { type: 'boolean', description: 'true solo si la cita respalda de verdad lo que dice la oración' },
+            motivo: { type: 'string', description: 'si no está respaldada: qué dato falta, en pocas palabras' },
+          },
+          required: ['oracion', 'cita', 'respaldada'],
+        },
       },
     },
     required: ['oraciones'],
@@ -674,7 +684,7 @@ async function checkUnloadedClaims({ business, info, userText, reply }, conversa
   if (!visible) return [];
   const call = getClient().messages.create({
     model: CLAIMS_MODEL,
-    max_tokens: 700,
+    max_tokens: 1500,
     system: CLAIMS_SYSTEM,
     tools: [CLAIMS_TOOL],
     tool_choice: { type: 'tool', name: 'reportar' },
@@ -687,7 +697,8 @@ async function checkUnloadedClaims({ business, info, userText, reply }, conversa
   const items = tool && tool.input && Array.isArray(tool.input.oraciones) ? tool.input.oraciones : [];
   const out = [];
   for (const it of items) {
-    const texto = String((it && it.texto) || '').trim();
+    if (!it || it.respaldada !== false) continue;
+    const texto = String(it.oracion || '').trim();
     if (!texto) continue;
     // Solo cuenta si la oración está de verdad en la respuesta (así se puede quitar).
     let segment = null;
