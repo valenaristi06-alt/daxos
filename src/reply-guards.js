@@ -62,6 +62,15 @@ function rescueUngrounded(retry, violations) {
 // Frases que nunca son una afirmación no cargada: derivar o decir que el dato no está.
 const NOT_LOADED_RE = /confirma (el|alguien del) equipo|te lo (confirma|aclara|pasa)|lo confirm[ao]|no (tengo|tenemos|esta|estan|figura|figuran|hay)\b[^.]*\b(cargad|publicad|especificad|ese dato|catalogo|lista)/;
 
+// "10 mil pesos", "15mil" → "$10.000 $15.000": el monto que dijo el cliente, en cifras.
+function spelledAmounts(text) {
+  const out = [];
+  const re = /(\d{1,3})\s?mil\b/gi;
+  let m;
+  while ((m = re.exec(String(text || '')))) out.push(`$${m[1]}.000`);
+  return out.join(' ');
+}
+
 function buildClaimsNote(claims) {
   const list = claims.map((c) => `- "${c.segment}"${c.detail ? ` (${c.detail})` : ''}`).join('\n');
   return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior afirmaba o negaba cosas que NO están en la información cargada del negocio:\n${list}\nRespondé de nuevo al último mensaje del cliente. Lo que no está cargado no se afirma, no se niega y no se explica: decí que eso lo confirma el equipo. Mantené igual todo lo demás de tu respuesta (lo que SÍ está cargado se responde completo): cambiá solo esas frases.`;
@@ -88,8 +97,13 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
     try {
       const r = await regenerate(note);
       if (typeof r !== 'string' || !r.trim()) return null;
-      if (groundCheck && groundCheck(r).length > 0) return null; // la regeneración inventó un monto: no sirve
-      return r;
+      const bad = groundCheck ? groundCheck(r) : [];
+      if (bad.length === 0) return r;
+      // La regeneración trajo un monto que no está cargado: se le saca esa oración y se usa
+      // el resto (mejor que descartarla entera y quedarse sin respuesta).
+      const rescued = rescueUngrounded(r, bad);
+      if (rescued) { out.deferred = true; return rescued; }
+      return null;
     } catch (_) { return null; }
   };
   const trim = (r, violations) => { out.deferred = true; return catalog.safeReply(r, violations).text; };
@@ -122,12 +136,12 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
     const keep = (c) => {
       const t = catalog.squashText(c.segment);
       if (NOT_LOADED_RE.test(t)) return false;
-      if (cat && catalog.isVerifiedCatalogLine(c.segment, cat.idx)) return false;
+      if (cat && catalog.isVerifiedCatalogLine(c.segment, cat.idx, c.fullReply)) return false;
       return true;
     };
     const judge = async (r) => {
       const j0 = Date.now();
-      try { return (await claimsJudge({ business, info, userText, reply: r })).filter(keep); }
+      try { return (await claimsJudge({ business, info, userText, reply: r })).map((c) => ({ ...c, fullReply: r })).filter(keep); }
       catch (_) { return []; } // si el revisor falla, no frena la respuesta
       finally { out.judgeMs += Date.now() - j0; }
     };
@@ -148,4 +162,4 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
 
 const summarize = (vs) => vs.map((v) => `${v.type}:${String(v.value || '').slice(0, 40)}`).join(' | ').slice(0, 300);
 
-module.exports = { enabledFor, apply, buildInfoText, buildClaimsNote, summarize, checkSelfCorrections, rescueUngrounded };
+module.exports = { enabledFor, apply, buildInfoText, buildClaimsNote, summarize, checkSelfCorrections, rescueUngrounded, spelledAmounts };

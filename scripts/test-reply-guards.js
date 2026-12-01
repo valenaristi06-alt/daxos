@@ -142,6 +142,17 @@ async function mechanism() {
   assert(cat.safeReply('El iPhone 16 Pro Max está en $36690.\n\nLo demás te lo confirma el equipo.\n\nSale $40.000 con recargo.\n\n¿Querés avanzar?', [{ segment: 'Sale $40.000 con recargo.' }]).text === 'El iPhone 16 Pro Max está en $36690.\n\nLo demás te lo confirma el equipo.\n\n¿Querés avanzar?', 'una sola línea de derivación, antes de la pregunta final');
   assert(cat.safeReply('Enviamos a todo Uruguay. El tiempo depende de la agencia. ¿Tenés algún equipo en mente?\n[INTERES_COMPRA]', [{ segment: 'El tiempo depende de la agencia.' }]).text === 'Enviamos a todo Uruguay.\n\nLo demás te lo confirma el equipo.\n\n¿Tenés algún equipo en mente?\n[INTERES_COMPRA]', 'la derivación va antes de la pregunta aunque haya una marca interna al final');
   assert(cat.safeReply('Los seminuevos no traen cargador. ¿Te cuento los precios?', [{ segment: 'Los seminuevos no traen cargador.' }]).text === 'Eso te lo confirma el equipo.\n\n¿Te cuento los precios?', 'si solo queda una pregunta, la derivación va primero');
+  // La regeneración trae un monto no cargado: se rescata lo demás en vez de descartarla.
+  r = await guards.apply({ business: biz, reply: 'Tenemos un iPhone 15 Pro Max a $36.690.', userText: 'x', runtimeCtx: {},
+    regenerate: async () => 'El iPhone 15 Pro Max no figura. Hay iPhone 11 64GB seminuevo color Negro a $6990. Queda bajo tus $9.999.',
+    groundCheck: (t) => (/9\.999/.test(t) ? [{ type: 'precio', value: '$9.999' }] : []), claimsJudge: async () => [] });
+  assert(/iPhone 11 64GB seminuevo color Negro a \$6990/.test(r.reply) && !/9\.999/.test(r.reply) && r.deferred, 'regeneración con un monto no cargado → se usa sin esa oración', r.reply);
+  // Una cuota correcta que el revisor marca: el catálogo manda.
+  const cuota = 'El iPhone 16 Pro Max 256GB seminuevo color Negro está a $36.690.\nPodés pagarlo en 12 cuotas de $3.390 con Mercado Pago.';
+  r = await guards.apply({ business: biz, reply: cuota, userText: 'x', runtimeCtx: {}, regenerate: async () => { throw new Error('no'); }, groundCheck: () => [],
+    claimsJudge: async () => [{ type: 'afirmacion', value: 'x', detail: '', segment: 'Podés pagarlo en 12 cuotas de $3.390 con Mercado Pago.' }] });
+  assert(r.reply === cuota && r.regenerations === 0, 'cuota correcta sin nombrar el modelo en la oración → no se toca');
+  assert(guards.spelledAmounts('tenes algun iphone x menos de 10 mil pesos') === '$10.000' && guards.spelledAmounts('hola') === '', '"10 mil pesos" del cliente = "$10.000"');
   assert(guards.enabledFor({ catalog_guard_enabled: 0, claims_check_enabled: 0 }) === false && guards.enabledFor({}) === false && guards.enabledFor(null) === false, 'negocio sin opciones → los controles ni se ejecutan');
 }
 

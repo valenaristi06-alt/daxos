@@ -4161,7 +4161,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       reply: rawReply,
       sources: buildGroundingSources({
         business, runtimeCtx, bookingState: currentBookingState, history,
-        userTexts: [text, claudeText], customerPhone, extraTexts: [waProfileName],
+        userTexts: [text, claudeText], customerPhone,
+        // Con los controles extra: "10 mil pesos" del cliente también vale escrito "$10.000".
+        extraTexts: replyGuards.enabledFor(business) ? [waProfileName, replyGuards.spelledAmounts(text)] : [waProfileName],
       }),
       regenerate: async (note) => {
         const r = await _generate({ ...runtimeCtx, groundingNote: note });
@@ -4191,7 +4193,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     if (replyGuards.enabledFor(business) && groundingMode() === 'enforce' && _grounding.action !== 'replaced') {
       const _gSources = buildGroundingSources({
         business, runtimeCtx, bookingState: currentBookingState, history,
-        userTexts: [text, claudeText], customerPhone, extraTexts: [waProfileName, runtimeCtx.catalogSummary],
+        userTexts: [text, claudeText], customerPhone, extraTexts: [waProfileName, runtimeCtx.catalogSummary, replyGuards.spelledAmounts(text)],
       });
       const _guards = await replyGuards.apply({
         business, reply: rawReply, userText: claudeText ?? text, runtimeCtx,

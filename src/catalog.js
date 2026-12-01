@@ -350,7 +350,9 @@ function safeReply(reply, violations) {
   const isMarker = (l) => /^\[[A-Z_]+(?::[^\]]*)?\]$/.test(l.trim());
   // Último renglón visible: si cierra con una pregunta al cliente, la derivación va antes.
   let last = lines.length - 1;
-  while (last >= 0 && (!lines[last].trim() || isMarker(lines[last]))) last--;
+  // (un resto de un par de signos al final, que quedó de una oración quitada, no cuenta como renglón)
+  const isScrap = (l) => l.replace(/[^\p{L}\p{N}]/gu, '').length < 3;
+  while (last >= 0 && (!lines[last].trim() || isMarker(lines[last]) || isScrap(lines[last]))) { if (lines[last].trim() && !isMarker(lines[last])) lines[last] = ''; last--; }
   if (last < 0) return { text: 'Eso te lo confirma el equipo.', gutted: true };
   const q = /(^|[.!]\s+)(¿[^¿?]*\?)\s*$/.exec(lines[last]);
   if (q) {
@@ -367,11 +369,19 @@ function safeReply(reply, violations) {
 
 // Un renglón que nombra un modelo del catálogo con al menos un monto del catálogo y pasa el
 // verificador: es un dato cargado.
-function isVerifiedCatalogLine(segment, idx) {
+// Con la respuesta completa (fullReply) también vale una oración sin modelo ("Podés pagarlo en
+// 12 cuotas de $3390"): el modelo viene de los renglones anteriores y el verificador no la objeta.
+function isVerifiedCatalogLine(segment, idx, fullReply = null) {
   const seg = squash(segment);
+  const money = findMoney(segment);
+  const hasAmount = money.length > 0 && money.every((a) => idx.amountOwners.has(a.key));
+  if (!hasAmount) return false;
   const hasModel = findMentions(seg).some((m) => rowsForMention(idx, m.canon).length > 0);
-  const hasAmount = findMoney(segment).some((a) => idx.amountOwners.has(a.key));
-  return hasModel && hasAmount && checkReply(segment, idx).length === 0;
+  if (hasModel) return checkReply(segment, idx).length === 0;
+  if (!fullReply || !String(fullReply).includes(segment)) return false;
+  const upTo = String(fullReply).slice(0, String(fullReply).indexOf(segment) + segment.length);
+  const hadModelBefore = findMentions(squash(upTo)).some((m) => rowsForMention(idx, m.canon).length > 0);
+  return hadModelBefore && !checkReply(fullReply, idx).some((v) => segment.includes(v.segment) || v.segment.includes(segment));
 }
 
 // ── Resumen calculado ────────────────────────────────────────────────────────
