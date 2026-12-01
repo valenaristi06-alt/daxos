@@ -47,6 +47,11 @@ function main() {
   });
   if (!existing) db.setUserBusiness(user.id, biz.id);
   db.setPlanCortesia(biz.id, 1);
+  // Controles extra de respuesta, SOLO en este negocio: catálogo estructurado (verificador
+  // de productos + resumen calculado) y control de afirmaciones no cargadas.
+  // DEMO_GUARDS=off|catalogo|todo (por defecto: todo) — para medir cada parte por separado.
+  const guards = process.env.DEMO_GUARDS || 'todo';
+  db.setReplyGuards(biz.id, { catalogRows: data.CATALOG_ROWS, catalogGuard: guards !== 'off', claimsCheck: guards === 'todo' });
 
   const slug = (existing && existing.demo_slug) || crypto.randomBytes(18).toString('base64url');
   const expiresAt = (existing && existing.demo_expires_at && !renew)
@@ -57,6 +62,7 @@ function main() {
   console.log(`Negocio demo listo: id=${biz.id} "${data.NAME}"`);
   console.log(`Link: /demo/${slug}`);
   console.log(`Vence: ${expiresAt}`);
+  console.log(`Controles extra: ${guards}`);
   console.log(`Conversaciones (admin): /admin/demo/${slug}`);
   if (db.closeDb) db.closeDb();
 }

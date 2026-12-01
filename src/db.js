@@ -1078,6 +1078,23 @@ db.exec(`
     }
   }
 
+  // Controles extra de respuesta, por negocio y apagados por defecto (los negocios
+  // existentes no cambian): catálogo estructurado + verificador de productos y resumen
+  // calculado (catalog_guard_enabled), y control de afirmaciones no cargadas
+  // (claims_check_enabled).
+  if (!applied('041_reply_guards')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('catalog_json'))          db.exec('ALTER TABLE businesses ADD COLUMN catalog_json TEXT');
+      if (!cols.includes('catalog_guard_enabled')) db.exec('ALTER TABLE businesses ADD COLUMN catalog_guard_enabled INTEGER NOT NULL DEFAULT 0');
+      if (!cols.includes('claims_check_enabled'))  db.exec('ALTER TABLE businesses ADD COLUMN claims_check_enabled INTEGER NOT NULL DEFAULT 0');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('041_reply_guards');
+      console.log('[migration 041] reply guard columns added');
+    } catch (e) {
+      console.error('[migration 041] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -2397,6 +2414,12 @@ function getDemoTranscripts(businessId) {
   return convs.filter(c => c.started_at).map(c => ({ ...c, messages: msgs.all(c.id) }));
 }
 
+// Controles extra de respuesta (por negocio). catalogRows = array de filas o null.
+function setReplyGuards(businessId, { catalogRows = null, catalogGuard = false, claimsCheck = false } = {}) {
+  db.prepare('UPDATE businesses SET catalog_json = ?, catalog_guard_enabled = ?, claims_check_enabled = ? WHERE id = ?')
+    .run(catalogRows ? JSON.stringify(catalogRows) : null, catalogGuard ? 1 : 0, claimsCheck ? 1 : 0, businessId);
+}
+
 function getPlanCounts() {
   return db.prepare('SELECT plan, COUNT(*) as count FROM businesses WHERE is_demo = 0 GROUP BY plan').all();
 }
@@ -3001,7 +3024,7 @@ module.exports = {
   getGlobalStats,
   getBusinessAdminMetrics,
   getPlanCounts,
-  getDemoBusinessBySlug, setDemoConfig, countDemoUserMessages, getDemoMessages, getDemoTranscripts,
+  setReplyGuards, getDemoBusinessBySlug, setDemoConfig, countDemoUserMessages, getDemoMessages, getDemoTranscripts,
   saveWabaCredentials,
   clearWabaCredentials,
   setWaPaymentConfirmed,

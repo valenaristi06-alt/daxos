@@ -246,11 +246,14 @@ if (_apiKey) {
   try { setRuntimeConfig('ANTHROPIC_API_KEY', _apiKey); } catch (_) {}
   console.log('[startup] PID=' + process.pid + ' key saved to DB');
 }
-const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, interpretVoiceInstructions } = require('./claude');
+const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions } = require('./claude');
 initAnthropicKey(_apiKey);
 const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking } = require('./bookings');
 const { extractPricesFromMany, enforcePriceCap } = require('./pricecap');
-const { buildSources: buildGroundingSources, groundReply, summarizeViolations, groundingMode, isTeamDeferral } = require('./grounding');
+const { buildSources: buildGroundingSources, groundReply, findUngrounded, summarizeViolations, groundingMode, isTeamDeferral } = require('./grounding');
+// Controles extra de respuesta (por negocio, apagados por defecto): catálogo y afirmaciones.
+const replyGuards = require('./reply-guards');
+const catalogLib = require('./catalog');
 const { handleDemoFlow, processFollowups } = require('./demo-flow');
 const { sendWeeklySummaries } = require('./weekly');
 const { cloneVoice, generatePreview, deleteVoice, getVoice, voiceOptsFor, VOICE_CATALOG, CATALOG_SAMPLE_TEXT, isCatalogVoice, parsePronunciations, VOICE_SPEEDS, VOICE_TONES, MAX_PRONUNCIATIONS } = require('./elevenlabs');
@@ -4133,6 +4136,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     // The reply will be a voice note (same rule as wantsAudio below): voice instructions apply.
     forAudio: business.response_mode === 'audio' || (business.response_mode === 'audio_key' && history.length === 0),
   };
+  // Catálogo estructurado (opción por negocio): suma el resumen calculado a la información del bot.
+  const _catalog = catalogLib.catalogFor(business);
+  if (_catalog && process.env.CATALOG_SUMMARY !== 'off') runtimeCtx.catalogSummary = _catalog.summary;
   logError('webhook-claude-call', {
     message: `business_id=${business.id} customer=****${customerPhone.slice(-4)}`,
     stack: '',
@@ -4170,6 +4176,29 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       logError('grounding', { message: `action=${_grounding.action} biz=${business.id} conv=${conversation.id} first=[${summarizeViolations(_grounding.first)}] second=[${summarizeViolations(_grounding.second)}]`, stack: '' });
     }
     rawReply = _grounding.reply;
+
+    // ── Controles extra (solo negocios con la opción prendida): productos del catálogo y
+    // afirmaciones no cargadas. Mismo mecanismo: una regeneración; si insiste, solo lo seguro.
+    if (replyGuards.enabledFor(business) && groundingMode() === 'enforce' && _grounding.action !== 'replaced') {
+      const _gSources = buildGroundingSources({
+        business, runtimeCtx, bookingState: currentBookingState, history,
+        userTexts: [text, claudeText], customerPhone, extraTexts: [waProfileName, runtimeCtx.catalogSummary],
+      });
+      const _guards = await replyGuards.apply({
+        business, reply: rawReply, userText: claudeText ?? text, runtimeCtx,
+        regenerate: async (note) => {
+          const r = await _generate({ ...runtimeCtx, groundingNote: note });
+          incrementAnthropicCall(business.id);
+          return r;
+        },
+        groundCheck: (r) => findUngrounded(r, _gSources, { hasImage: !!imageData, names: process.env.GROUNDING_NAMES !== 'off' }),
+        claimsJudge: (args) => checkUnloadedClaims(args, conversation.id),
+      });
+      if (_guards.catalog.first.length || _guards.claims.first.length) {
+        logError('reply-guards', { message: `biz=${business.id} conv=${conversation.id} deferred=${_guards.deferred} regen=${_guards.regenerations} ms=${_guards.ms} judge_ms=${_guards.judgeMs} catalog1=[${replyGuards.summarize(_guards.catalog.first)}] catalog2=[${replyGuards.summarize(_guards.catalog.second)}] claims1=[${replyGuards.summarize(_guards.claims.first)}] claims2=[${replyGuards.summarize(_guards.claims.second)}]`, stack: '' });
+      }
+      rawReply = _guards.deferred ? `${_guards.reply}\n[DATO_PENDIENTE]` : _guards.reply;
+    }
   } catch (claudeErr) {
     logError('webhook-claude-error', claudeErr);
     // Send fallback message once (not if already needs_attention to avoid looping)

@@ -85,6 +85,25 @@ const OWNER_RULES = 'Si preguntan en general qué equipos hay, no listes todo: c
 // modelo, una línea por unidad con el nombre completo escrito siempre igual, sin
 // abreviaturas, y "sin dato" donde algo no está publicado.
 const modelOf = (prod) => prod.replace(/\s+\d+(GB|mm|W)$/, '');
+const capacityOf = (prod) => (/\s(\d+(?:GB|mm|W))$/.exec(prod) || [])[1] || null;
+const { modelRank } = require('../../src/catalog');
+const num = (price) => parseInt(String(price).replace(/[^\d]/g, ''), 10);
+
+// El catálogo como datos ordenados: una fila por unidad (se guarda en catalog_json).
+function buildCatalogRows() {
+  const rows = [];
+  for (const [prod, variants, warranty] of SELLADOS) {
+    for (const [color, price, c12] of variants) {
+      rows.push({ model: modelOf(prod), capacity: capacityOf(prod), color: color || null, condition: 'nuevo sellado', price, before: null,
+        installment: c12, battery: null, screen: null, looks: null, warranty: /no publicada/.test(warranty) ? null : warranty.replace(/^garantía\s+/, '') });
+    }
+  }
+  for (const [prod, color, price, before, c12, bat, pan, est] of SEMINUEVOS) {
+    rows.push({ model: modelOf(prod), capacity: capacityOf(prod), color, condition: 'seminuevo', price, before: before || null,
+      installment: c12, battery: bat || null, screen: pan || null, looks: est || null, warranty: '3 meses' });
+  }
+  return rows;
+}
 function groupByModel(rows, nameIdx = 0) {
   const groups = [];
   for (const r of rows) {
@@ -117,10 +136,12 @@ function buildPricingInfo() {
   }
   out.push('');
   out.push('=== EQUIPOS SEMINUEVOS (todos con garantía de 3 meses) ===');
-  for (const g of groupByModel(SEMINUEVOS)) {
+  // Modelos del más viejo al más nuevo; dentro de cada modelo, las unidades por precio.
+  for (const g of groupByModel(SEMINUEVOS).sort((a, b) => modelRank(a.model) - modelRank(b.model))) {
     out.push('');
     out.push(`${g.model} (seminuevo)`);
-    for (const [prod, color, price, before, c12, bat, pan, est] of g.rows) {
+    const sorted = [...g.rows].sort((a, b) => (/USD/.test(a[2]) === /USD/.test(b[2]) ? num(a[2]) - num(b[2]) : 0));
+    for (const [prod, color, price, before, c12, bat, pan, est] of sorted) {
       const p = before ? `OFERTA ${price} (antes ${before})` : price;
       out.push(`${prod} seminuevo, color ${color}: ${p}. 12 cuotas de ${c12}. Batería: ${orNone(bat)}. Pantalla: ${orNone(pan)}. Estética: ${orNone(est)}.`);
     }
@@ -146,5 +167,5 @@ function allowedAmounts() {
 }
 
 module.exports = {
-  NAME, BUSINESS_CONTEXT, OWNER_RULES, PRICING_INFO: buildPricingInfo(), SELLADOS, SEMINUEVOS, allowedAmounts, normMoney,
+  NAME, BUSINESS_CONTEXT, OWNER_RULES, PRICING_INFO: buildPricingInfo(), CATALOG_ROWS: buildCatalogRows(), SELLADOS, SEMINUEVOS, allowedAmounts, normMoney,
 };

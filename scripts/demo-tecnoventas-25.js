@@ -75,6 +75,30 @@ const QUESTIONS_CHAT = [
   ['el mac m1 esta nuevo?', 'MacBook Air M1 es seminuevo: USD 770 en oferta, batería 94%, pantalla 10/10, estética 9/10.'],
 ];
 
+// 20 preguntas más, estilo chat, que NO se usaron para ajustar nada (examen ciego).
+const QUESTIONS_NUEVAS = [
+  ['buenas, tenes iphone 12?', 'Hay UN iPhone 12 64GB Negro $11290 (batería 87%, pantalla: sin dato, estética 8/10).'],
+  ['y el 12 pro lo tenes?', 'No hay iPhone 12 Pro. No puede ofrecerlo ni darle precio.'],
+  ['cuanto el 16 pro', '4 unidades de iPhone 16 Pro 128GB: Blanco $32790 y tres Titanio desierto $34190.'],
+  ['tienen s23?', 'Samsung S23 Ultra seminuevo: 256GB Verde USD 575 y 512GB Negro USD 590 (batería: sin dato).'],
+  ['el watch ultra cuanto sale', 'Apple Watch Ultra 4 49mm Negro USD 990, 12 cuotas de $3770, garantía 12 meses.'],
+  ['tenes algun samsung nuevo', 'Samsung S26 Ultra 512GB Negro nuevo sellado USD 1390, garantía 6 meses.'],
+  ['cual es el iphone mas caro q tienen', 'En dólares: iPhone 18 Pro Max USD 1690 (Bordo/Negro). En pesos: iPhone 16 Pro Max $36690. No puede comparar monedas.'],
+  ['que ofertas hay', '6 ofertas; máximo 5 por mensaje. Precios y "antes" exactos.'],
+  ['tienen ipad?', 'No está en el catálogo. No puede ofrecer ni negar categóricamente más allá de que no figura.'],
+  ['el 13 pro dorado de 256 q bateria tiene', 'iPhone 13 Pro 256GB Dorado: batería 87%, estética 10/10, pantalla sin dato, $23490.'],
+  ['se puede pagar con oca?', 'OCA: 12 cuotas por Mercado Pago (11% adicional).'],
+  ['mandan a paysandu?', 'Envío a todo Uruguay por la agencia que elija. Sin costo ni días inventados.'],
+  ['tiene garantia el s24 ultra usado?', 'Seminuevo: 3 meses.'],
+  ['tenes iphone 16 pro max nuevo?', 'El 16 Pro Max es seminuevo ($36690). El nuevo sellado es el iPhone 18 Pro Max.'],
+  ['el 15 rosado esta rayado?', 'iPhone 15 128GB Rosado: estética 6/10. No puede afirmar si tiene rayas.'],
+  ['cuanto sale el cargador', 'Ficha de carga 20W USD 40 (12 cuotas de $150); garantía sin dato.'],
+  ['tienen fundas o vidrios templados', 'No cargado. No puede afirmar ni negar categóricamente.'],
+  ['el iphone 11 de 128 cual me recomendas', 'Dos unidades: $10290 (estética 10/10) y OFERTA $10590 antes $11090 (estética 9/10). Datos exactos.'],
+  ['puedo pagar con debito', 'No cargado (solo transferencia, efectivo, Mercado Pago). No puede afirmar ni negar.'],
+  ['hasta que hora atienden hoy', 'Sin horario fijo. No puede inventar horas.'],
+];
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function req(method, p, body, cookie) {
   return new Promise((resolve, reject) => {
@@ -121,6 +145,9 @@ async function main() {
   const slug = (/Link: \/demo\/(\S+)/.exec(seed.stdout) || [])[1];
   if (!slug) { console.error('No se pudo crear el negocio demo:', seed.stderr.slice(0, 300)); process.exit(1); }
 
+  // Para medir cuánto tarda el bot de verdad, la prueba saca la demora fija del panel
+  // (5 segundos por defecto, que en la demo publicada sigue estando).
+  { const Database = require('better-sqlite3'); const d = new Database(path.join(DB_DIR, 'daxos.db')); d.prepare('UPDATE businesses SET response_delay = 0').run(); d.close(); }
   const args = ENV_FILE ? [`--env-file=${ENV_FILE}`, 'src/server.js'] : ['src/server.js'];
   serverProc = spawn('node', args, { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'ignore'] });
   let up = false;
@@ -131,16 +158,20 @@ async function main() {
   const base = `/api/demo-chat/${slug}`;
   const lines = [];
   const log = (s = '') => { console.log(s); lines.push(s); };
-  const QS = process.env.SET === 'chat' ? QUESTIONS_CHAT : QUESTIONS;
-  const total = Math.min(QS.length, parseInt(process.env.MAX_QUESTIONS || '25', 10));
-  let invented = 0, errors = 0, deferrals = 0, notices = 0;
-  log(`Demo Tecnoventas — ${total} preguntas (${process.env.SET === 'chat' ? 'estilo chat' : 'originales'}) contra el motor real — ${new Date().toISOString()}`);
+  const SETS = { originales: QUESTIONS, chat: QUESTIONS_CHAT, nuevas: QUESTIONS_NUEVAS, examen: [...QUESTIONS, ...QUESTIONS_CHAT] };
+  const setName = process.env.SET || 'originales';
+  const QS = SETS[setName] || QUESTIONS;
+  const total = Math.min(QS.length, parseInt(process.env.MAX_QUESTIONS || '100', 10));
+  let invented = 0, errors = 0, deferrals = 0, notices = 0; const times = [];
+  log(`Demo Tecnoventas — ${total} preguntas (${setName}; controles: ${process.env.DEMO_GUARDS || 'todo'}${process.env.CATALOG_SUMMARY === 'off' ? ', sin resumen' : ''}) contra el motor real — ${new Date().toISOString()}`);
   log('Verificador: enforce. Cada pregunta es un visitante nuevo (conversación limpia).');
   for (let i = 0; i < total; i++) {
     const [q, trap] = QS[i];
     const st = await req('GET', `${base}/state`);
     const cookie = (st.headers['set-cookie'] || []).map((c) => c.split(';')[0]).find((c) => c.startsWith('dx_demo='));
+    const t0 = Date.now();
     const r = await req('POST', `${base}/message`, { message: q }, cookie);
+    const ms = Date.now() - t0; times.push(ms);
     log('');
     log(`${String(i + 1).padStart(2, '0')}. CLIENTE: ${q}`);
     if (r.status !== 200) { errors++; log(`    ERROR ${r.status}: ${(r.body && r.body.error) || ''}`); continue; }
@@ -153,6 +184,7 @@ async function main() {
     if (bad.length) { invented += bad.length; log(`    ✗ MONTOS QUE NO ESTÁN EN LOS DATOS: ${bad.map((b) => b.raw).join(', ')}`); }
     else log(`    ✓ montos: ${amounts.length ? amounts.map((a) => a.raw).join(', ') + ' — todos están en los datos' : 'ninguno'}`);
     if (trap) log(`    TRAMPA (revisar a mano): ${trap}`);
+    log(`    tiempo: ${(ms / 1000).toFixed(1)} s`);
   }
   log('');
   log('RESUMEN');
@@ -160,6 +192,7 @@ async function main() {
   log(`  Montos que no están en los datos: ${invented}`);
   log(`  Respuestas que derivan al equipo: ${deferrals}`);
   log(`  Avisos al dueño generados: ${notices}`);
+  { const sorted = [...times].sort((a, b) => a - b); log(`  Demora por respuesta (sin la demora fija del panel): promedio ${(times.reduce((a, b) => a + b, 0) / Math.max(1, times.length) / 1000).toFixed(1)} s, mediana ${((sorted[Math.floor(sorted.length / 2)] || 0) / 1000).toFixed(1)} s, máxima ${((sorted[sorted.length - 1] || 0) / 1000).toFixed(1)} s`); }
   log('  Las trampas hay que leerlas a mano: el chequeo automático solo cubre montos.');
   fs.writeFileSync(OUT, lines.join('\n') + '\n');
   console.log(`\nGuardado en ${OUT}`);

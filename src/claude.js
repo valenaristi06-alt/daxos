@@ -55,6 +55,12 @@ function buildSystemPrompt(business, label, bookingContext = null, runtimeCtx = 
     staticLines.push(`\nPRECIOS Y SERVICIOS — información oficial cargada por el dueño del negocio. Usá estos datos para responder consultas sobre precios, planes o servicios de forma directa y confiada, salvo que las REGLAS DEL NEGOCIO del dueño indiquen otra cosa (por ejemplo, limitar cuántos precios dar). Si la pregunta del cliente está cubierta aquí, respondé con estos datos y NO uses [NEEDS_HUMAN]. Si pregunta por un producto, servicio o precio que NO figura acá, no lo estimes ni lo calcules a partir de otros: decí que el equipo lo confirma:\n${business.pricing_info}`);
   }
 
+  // Solo para negocios con catálogo estructurado (opción por negocio): resumen exacto,
+  // calculado por código a partir de las filas del catálogo. Ver src/catalog.js.
+  if (runtimeCtx?.catalogSummary) {
+    staticLines.push(`\n${runtimeCtx.catalogSummary}`);
+  }
+
   if (runtimeCtx?.hoursText) {
     staticLines.push(`\nHORARIOS DE ATENCIÓN — cargados por el dueño. Son los únicos horarios que podés informar: ${runtimeCtx.hoursText}`);
   }
@@ -623,4 +629,76 @@ async function interpretVoiceInstructions(text, opts = {}) {
   }
 }
 
-module.exports = { initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };
+// ── Revisor de afirmaciones no cargadas (opción por negocio: claims_check_enabled) ──
+// Una llamada corta a un modelo chico. Devuelve [{ type:'afirmacion', value, detail, segment }]
+// con las oraciones de la respuesta que afirman o niegan algo que no está en la información.
+const CLAIMS_MODEL = 'claude-haiku-4-5-20251001';
+const CLAIMS_TIMEOUT_MS = 12000;
+const CLAIMS_SYSTEM = `Sos un revisor estricto de respuestas de un asistente de ventas. Recibís la INFORMACIÓN CARGADA de un negocio, el último MENSAJE DEL CLIENTE y la RESPUESTA que el asistente quiere enviar.
+
+Tu única tarea: encontrar las oraciones de la RESPUESTA que afirman o niegan un dato del negocio que NO está en la INFORMACIÓN CARGADA.
+
+Marcá una oración cuando:
+- afirma algo del negocio que la información no dice (qué trae o incluye un producto, accesorios, caja, cargador, estado, descuentos, promociones, plazos, costos, stock, rubros o marcas que vende, políticas, cómo se organiza el negocio);
+- niega algo de forma categórica sin que la información lo diga ("no vendemos X", "no hacemos descuentos", "no incluye accesorios", "no tenemos local");
+- explica el motivo o da una regla general del negocio que la información no da ("los costos los maneja la agencia", "los seminuevos no siempre traen accesorios", "ese valor ya incluye el recargo");
+- nombra un rubro, producto o modelo como disponible sin que figure.
+
+NO marques:
+- datos que sí están en la información, aunque estén resumidos o dichos con otras palabras;
+- decir que un dato no está cargado o publicado, o que lo confirma el equipo;
+- decir que un modelo o producto no figura en la lista publicada, cuando de verdad no figura;
+- decir qué marcas o rubros trabaja el negocio, si la información lo dice ("solo Apple y Samsung");
+- preguntas al cliente, saludos, ofrecimientos de ayuda y frases de cortesía;
+- lo que el cliente dijo de sí mismo;
+- conocimiento general que no es un dato del negocio.
+
+Si tenés dudas sobre una oración, NO la marques. Copiá cada oración marcada EXACTAMENTE como aparece en la respuesta (una oración, no un párrafo).`;
+const CLAIMS_TOOL = {
+  name: 'reportar',
+  description: 'Reporta las oraciones de la respuesta que afirman o niegan algo no cargado. Lista vacía si no hay ninguna.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      oraciones: {
+        type: 'array',
+        items: { type: 'object', properties: { texto: { type: 'string', description: 'la oración, copiada exacta de la respuesta' }, motivo: { type: 'string', description: 'qué dato no está cargado, en pocas palabras' } }, required: ['texto', 'motivo'] },
+      },
+    },
+    required: ['oraciones'],
+  },
+};
+
+async function checkUnloadedClaims({ business, info, userText, reply }, conversationId = null) {
+  const visible = String(reply || '').replace(/\[[A-Z_]+(?::[^\]]*)?\]\n?/g, '').trim();
+  if (!visible) return [];
+  const call = getClient().messages.create({
+    model: CLAIMS_MODEL,
+    max_tokens: 700,
+    system: CLAIMS_SYSTEM,
+    tools: [CLAIMS_TOOL],
+    tool_choice: { type: 'tool', name: 'reportar' },
+    messages: [{ role: 'user', content: `INFORMACIÓN CARGADA:\n<informacion>\n${info}\n</informacion>\n\nMENSAJE DEL CLIENTE:\n<cliente>\n${String(userText || '').slice(0, 1000)}\n</cliente>\n\nRESPUESTA DEL ASISTENTE:\n<respuesta>\n${visible}\n</respuesta>` }],
+  });
+  let timer;
+  const response = await Promise.race([call, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('claims-check timeout')), CLAIMS_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+  try { logClaudeUsage(business.id, conversationId, response.model || CLAIMS_MODEL, response.usage || {}, 0, 0); } catch (_) {}
+  const tool = (response.content || []).find((c) => c.type === 'tool_use');
+  const items = tool && tool.input && Array.isArray(tool.input.oraciones) ? tool.input.oraciones : [];
+  const out = [];
+  for (const it of items) {
+    const texto = String((it && it.texto) || '').trim();
+    if (!texto) continue;
+    // Solo cuenta si la oración está de verdad en la respuesta (así se puede quitar).
+    let segment = null;
+    if (String(reply).includes(texto)) segment = texto;
+    else {
+      const core = texto.replace(/[.!?…]+$/, '');
+      if (core.length >= 12 && String(reply).includes(core)) segment = core;
+    }
+    if (segment) out.push({ type: 'afirmacion', value: segment.slice(0, 60), detail: String(it.motivo || '').slice(0, 160), segment });
+  }
+  return out;
+}
+
+module.exports = { initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };
