@@ -15,6 +15,7 @@ const fs = require('fs');
 const http = require('http');
 const { spawn, execSync } = require('child_process');
 const { chromium } = require('playwright');
+const Database = require('better-sqlite3');
 
 const PORT = 3312;
 const DB_DIR = '/tmp/shots-turnos-auto';
@@ -67,7 +68,6 @@ process.on('exit', () => { if (server) try { server.kill(); } catch (_) {} });
     business_context: 'Peluquería unisex en Montevideo.',
     business_hours: JSON.stringify({ 1: [['09:00', '18:00']], 2: [['09:00', '18:00']], 3: [['09:00', '18:00']], 4: [['09:00', '18:00']], 5: [['09:00', '18:00']], 6: [['09:00', '13:00']] }),
   }, cookie);
-  const Database = require('better-sqlite3');
   const raw = new Database(path.join(DB_DIR, 'daxos.db'));
   raw.prepare("UPDATE businesses SET plan='crecimiento', plan_paid_at=datetime('now') WHERE name='Peluquería Rossi'").run();
   const bizId = raw.prepare("SELECT id FROM businesses WHERE name='Peluquería Rossi'").get().id;
@@ -194,10 +194,43 @@ process.on('exit', () => { if (server) try { server.kill(); } catch (_) {} });
   ok('Agenda: sin desborde horizontal', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
 
   // link "mover" del aviso
-  await page.goto(`${BASE}/agenda.html?turno=${botApt}&accion=mover`, { waitUntil: 'networkidle' }); await sleep(900);
-  ok('Link "Moverlo" del aviso: abre los horarios para mover', await page.locator('#apt-modal.open').count() === 1 && /Mover turno/.test(await page.locator('#modal-title').innerText()));
+  // ── Links del aviso: abrirlos nunca cambia nada; hace falta sesión y un toque ──
+  const aptState = () => { const d = new Database(path.join(DB_DIR, 'daxos.db'), { readonly: true }); const r = d.prepare('SELECT status, starts_at FROM agenda_appointments WHERE id = ?').get(botApt); d.close(); return r; };
+  const before = aptState();
+  // 1) como lo abre WhatsApp para la vista previa: GET sin sesión, sin JavaScript
+  for (const a of ['cancelar', 'mover']) {
+    const g = await req('GET', `/agenda.html?turno=${botApt}&accion=${a}`);
+    ok(`Link "${a}" sin sesión (vista previa): responde la página y no cambia el turno`, g.status === 200 && JSON.stringify(aptState()) === JSON.stringify(before));
+  }
+  // 2) en un navegador sin sesión: va al login y vuelve al turno; nada cambia
+  const anon = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const ap = await anon.newPage();
+  ap.on('dialog', (d) => d.accept().catch(() => {})); // aunque alguien aceptara un diálogo, no debe haber ninguno
+  await ap.goto(`${BASE}/agenda.html?turno=${botApt}&accion=cancelar`, { waitUntil: 'networkidle' }); await sleep(1500);
+  ok('Link "Cancelarlo" sin sesión: manda al login', /\/login\.html/.test(ap.url()), ap.url());
+  ok('Link "Cancelarlo" sin sesión: el turno sigue igual', JSON.stringify(aptState()) === JSON.stringify(before));
+  ok('Login guarda a dónde volver', decodeURIComponent(ap.url()).includes(`/agenda.html?turno=${botApt}&accion=cancelar`), ap.url());
+  await ap.fill('#email', EMAIL); await ap.fill('#password', PASS); await ap.click('button[type=submit]');
+  await ap.waitForURL(/agenda\.html/, { timeout: 8000 }).catch(() => {}); await sleep(1500);
+  ok('Después del login vuelve al turno del link', /agenda\.html/.test(ap.url()) && await ap.locator('#apt-sheet.open').count() === 1, ap.url());
+  ok('Después del login, sin tocar nada: el turno sigue igual', JSON.stringify(aptState()) === JSON.stringify(before));
+  await anon.close();
+  // 3) con sesión, sin tocar el botón: nada cambia; con el toque, sí
+  await page.goto(`${BASE}/agenda.html?turno=${botApt}&accion=cancelar`, { waitUntil: 'networkidle' }); await sleep(2000);
+  ok('Link "Cancelarlo" con sesión, sin tocar: el turno sigue confirmado', JSON.stringify(aptState()) === JSON.stringify(before));
+  ok('Link "Cancelarlo": muestra el turno y pide tocar el botón', /Tocá "Cancelar turno"/.test(await page.locator('#sheet-body').innerText()));
+  await page.screenshot({ path: path.join(SHOTS_DIR, '4-link-cancelar-pide-toque-390.png') });
+  await page.goto(`${BASE}/agenda.html?turno=${botApt}&accion=mover`, { waitUntil: 'networkidle' }); await sleep(1500);
+  ok('Link "Moverlo" con sesión, sin tocar: no abre nada solo y el turno sigue igual', await page.locator('#apt-modal.open').count() === 0 && JSON.stringify(aptState()) === JSON.stringify(before));
+  await page.click('#btn-detail-move'); await sleep(500);
+  ok('Tocar "Mover" abre los horarios', await page.locator('#apt-modal.open').count() === 1 && /Mover turno/.test(await page.locator('#modal-title').innerText()));
   await page.waitForSelector('#m-slots button', { timeout: 5000 }).catch(() => {});
-  ok('Link "Moverlo": se cargan los horarios del día', await page.locator('#m-slots button').count() > 0);
+  ok('Se cargan los horarios del día', await page.locator('#m-slots button').count() > 0);
+  ok('Abrir los horarios sin guardar no mueve el turno', JSON.stringify(aptState()) === JSON.stringify(before));
+  await page.goto(`${BASE}/agenda.html?turno=${botApt}&accion=cancelar`, { waitUntil: 'networkidle' }); await sleep(1200);
+  page.removeAllListeners('dialog'); page.on('dialog', (d) => d.accept().catch(() => {}));
+  await page.click('#btn-detail-cancel'); await sleep(1500);
+  ok('Tocar "Cancelar turno" y confirmar: recién ahí se cancela', aptState().status === 'cancelled');
   ok('Sin errores de JavaScript en las pantallas', pageErrors.length === 0, pageErrors.join(' | '));
 
   await browser.close();

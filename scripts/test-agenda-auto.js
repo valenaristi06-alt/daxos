@@ -70,9 +70,10 @@ function newConv(biz) {
   return { phone, conv: db.getOrCreateConversation(biz.id, phone), history: [], state: null };
 }
 // One turn: customer says `userText`, the model "answers" `modelReply`.
-async function turn(biz, c, userText, modelReply) {
+async function turn(biz, c, userText, modelReply, waProfileName = null) {
   const fresh = db.getBusinessById(biz.id);
-  const built = flow.buildContext({ business: fresh, customerPhone: c.phone, state: c.state });
+  const built = flow.buildContext({ business: fresh, customerPhone: c.phone, state: c.state, waProfileName, userText });
+  c.lastCtx = built.ctx;
   const r = await flow.handleReply({
     business: fresh, conversation: c.conv, customerPhone: c.phone, userText, reply: modelReply,
     ctx: built.ctx, state: built.state, history: c.history, waCredentials: null,
@@ -295,6 +296,56 @@ async function turn(biz, c, userText, modelReply) {
     const overlaps = raw.prepare(`SELECT COUNT(*) n FROM agenda_appointments a JOIN agenda_appointments b ON a.business_id=b.business_id AND a.id<b.id
       AND a.status='confirmed' AND b.status='confirmed' AND a.starts_at<b.ends_at AND b.starts_at<a.ends_at WHERE a.business_id = ?`).get(biz.id).n;
     ok('capacity 1: no two confirmed appointments overlap', overlaps === 0);
+  }
+
+  // ── F. Name from the WhatsApp profile ───────────────────────────────────────
+  console.log('\n--- F. Name: profile name, then the one the customer says ---');
+  {
+    const biz = makeBusiness({ autoConfirm: 1 });
+    const w = dayWord(D1);
+    const c = newConv(biz);
+    let r = await turn(biz, c, `quiero un corte el ${w} ${ddmm(D1)} a las 9`, `[TURNO_RESERVAR:S1|${D1}|09:00]`, 'Caro 🌸');
+    const apt = raw.prepare("SELECT * FROM agenda_appointments WHERE business_id = ? AND status='confirmed'").get(biz.id);
+    ok('profile name → the appointment carries it', apt && apt.client_name === 'Caro 🌸', apt && apt.client_name);
+    ok('profile name → the code does not ask for a name', !/A nombre de quién/.test(r.reply), r.reply);
+    ok('profile name → the model is told it comes from the profile', c.lastCtx.nameFromProfile === true);
+    r = await turn(biz, c, 'ah, anotalo a nombre de Carolina Gómez', 'Listo, Carolina.\n[AGENDA_CLIENT_NAME:Carolina Gómez]', 'Caro 🌸');
+    ok('customer says another name → the appointment is updated', raw.prepare('SELECT client_name FROM agenda_appointments WHERE id = ?').get(apt.id).client_name === 'Carolina Gómez');
+    r = await turn(biz, c, 'gracias', 'De nada.', 'Caro 🌸');
+    ok('after that, the profile name does not overwrite what the customer said', c.state.clientName === 'Carolina Gómez' && c.state.nameSource === 'customer');
+    db.createAppointment({ businessId: biz.id, customerPhone: c.phone, clientName: 'Nombre que puso el dueño', startsAt: iso(D1, '16:00'), endsAt: plus30(D1, '16:00') });
+    await turn(biz, c, 'me llamo Carolina G.', '[AGENDA_CLIENT_NAME:Carolina G.]');
+    ok('a name the owner typed by hand is not overwritten', raw.prepare("SELECT client_name FROM agenda_appointments WHERE business_id = ? AND starts_at = ?").get(biz.id, iso(D1, '16:00')).client_name === 'Nombre que puso el dueño');
+    const c2 = newConv(biz);
+    r = await turn(biz, c2, `corte el ${w} ${ddmm(D1)} a las 9:30`, `[TURNO_RESERVAR:S1|${D1}|09:30]`);
+    ok('no profile name → confirmed anyway, name asked once', /confirmado/.test(r.reply) && /A nombre de quién/.test(r.reply));
+    r = await turn(biz, c2, 'gracias!', 'De nada, te esperamos.');
+    ok('customer does not give it → the appointment stays, nobody insists', confirmedCount(biz.id) === 3 && !/nombre/i.test(r.reply), r.reply);
+  }
+
+  // ── G. Beyond the booking window ────────────────────────────────────────────
+  console.log('\n--- G. Dates beyond the booking window ---');
+  {
+    const biz = makeBusiness({ autoConfirm: 1 });
+    let far = agenda.addDays(today, 21);
+    while (![1, 2, 3, 4, 5].includes(agenda.getMvdDow(far))) far = agenda.addDays(far, 1);
+    const c = newConv(biz);
+    ok('the model is told the date is beyond the window', !!flow.buildContext({ business: db.getBusinessById(biz.id), customerPhone: c.phone, state: null, userText: `quiero turno el ${ddmm(far)} a las 10` }).ctx.outOfWindowText);
+    let r = await turn(biz, c, `quiero un turno de corte el ${ddmm(far)} a las 10`, 'No puedo reservar esa fecha.');
+    ok('far date → never "no se puede" alone: nearest times offered + offer to pass it on', /Lo más cercano/.test(r.reply) && /pedido al equipo/.test(r.reply) && confirmedCount(biz.id) === 0, r.reply);
+    ok('the times offered are free', auto.findUnofferedTimes(r.reply, { days: flow.computeAvailability(biz, [{ duration: 30 }], Date.now()).days, todayStr: today }).length === 0, r.reply);
+    r = await turn(biz, c, 'no, prefiero esa fecha igual', 'Entiendo.');
+    ok('customer insists (and the model does nothing) → pending request for the owner', pendingCount(biz.id) === 1 && confirmedCount(biz.id) === 0 && /equipo/.test(r.reply), r.reply);
+    const b = db.getPendingBookingsByBusiness(biz.id)[0];
+    const meta = JSON.parse(b.agenda_meta);
+    ok('the request carries that day and time', meta.kind === 'slot' && meta.startsAt === iso(far, '10:00'), b.agenda_meta);
+    const res = await resolveBooking({ business: biz, booking: b, action: 'confirm', slot: b.slots[0], waCredentials: null });
+    ok('owner confirms → it lands in the agenda on that date', res.ok && confirmedCount(biz.id) === 1);
+    const c2 = newConv(biz);
+    r = await turn(biz, c2, `reservame corte el ${ddmm(far)} a las 11`, `[TURNO_RESERVAR:S1|${far}|11:00]`);
+    ok('model tries to book a far date → not confirmed, offer + pass-on', confirmedCount(biz.id) === 1 && /pedido al equipo/.test(r.reply), r.reply);
+    r = await turn(biz, c2, 'sí, pasale el pedido', `[TURNO_PEDIDO:S1|${ddmm(far)} a las 11]`);
+    ok('then the model registers it → pending', pendingCount(biz.id) === 1, r.reply);
   }
 
   // ── E. Level 1 ───────────────────────────────────────────────────────────────

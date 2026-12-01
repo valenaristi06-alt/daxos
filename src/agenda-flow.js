@@ -102,6 +102,37 @@ function slotFactsText(facts) {
   return facts.map((f) => `${agenda.formatDayLabel(f.date)} (${f.date}) a las ${f.time} → ${f.results.map((r) => `${r.service.name}: ${r.ok ? 'LIBRE' : `NO DISPONIBLE (${REASON_TEXT[r.reason] || 'no disponible'})`}`).join('; ')}`).join('\n');
 }
 
+// Days the customer named that are beyond the booking window (not in the past).
+function farDates(text, todayStr) {
+  const last = agenda.addDays(todayStr, agenda.BOOKING_DAYS - 1);
+  return [...auto.parseDays(text || '', todayStr).dates].filter((d) => d > last).sort();
+}
+function outOfWindowText(userText, todayStr) {
+  const far = farDates(userText, todayStr);
+  if (!far.length) return null;
+  const maxDate = agenda.formatDayLabel(agenda.addDays(todayStr, agenda.BOOKING_DAYS - 1));
+  return `El cliente nombra ${far.map((d) => `${agenda.formatDayLabel(d)} (${d})`).join(', ')}: está fuera del calendario de reservas, que llega hasta ${maxDate}. No lo reserves. Ofrecele los 2 o 3 horarios más cercanos de la lista y decile que, si prefiere esa fecha, le pasás el pedido al equipo. Si insiste en esa fecha, usá [TURNO_PEDIDO:Sx|la fecha y la hora que pide].`;
+}
+
+// A pending request that names one concrete day and time inside the opening hours carries the slot,
+// so that if the owner confirms it, it lands in the agenda (capacity and blocks still apply then).
+function requestMeta(business, svc, text, todayStr) {
+  const base = { kind: 'free', serviceId: svc ? svc.id : null };
+  if (!svc) return base;
+  const dates = [...auto.parseDays(text, todayStr).dates];
+  const times = auto.parseTimes(text);
+  if (dates.length !== 1 || times.length !== 1) return base;
+  const ranges = agenda.getBizHoursForDow(business, agenda.getMvdDow(dates[0]));
+  const fits = times[0].options.filter((m) => ranges.some(([a, b]) => m >= auto.toMin(a) && m + svc.duration <= auto.toMin(b)));
+  if (fits.length !== 1) return base;
+  const startsAt = agenda.mvdToUtcIso(dates[0], auto.hhmm(fits[0]));
+  return { kind: 'slot', serviceId: svc.id, startsAt, endsAt: new Date(new Date(startsAt).getTime() + svc.duration * 60000).toISOString() };
+}
+
+// The code offered "si preferís ese horario, le paso el pedido al equipo" and the customer insists.
+const OFFERED_REQUEST_RE = /le paso el pedido al equipo/;
+const INSIST_RE = /\b(igual|ese dia|esa fecha|ese horario|esa hora|prefiero|pasale|pasalo|pasa el pedido|pedido|si o si|no puedo otro|no puedo en otr|solo puedo)\b/;
+
 // Which service the customer is talking about: the only one, or the one they named.
 function serviceInTexts(services, texts) {
   if (services.length === 1) return services[0];
@@ -116,7 +147,12 @@ function serviceInTexts(services, texts) {
  */
 function buildContext({ business, customerPhone, state, waProfileName = null, userText = '', nowMs = Date.now() }) {
   let nextState = (state && state.mode === 'agenda') ? { ...state } : { mode: 'agenda' };
-  if (!nextState.clientName && waProfileName) nextState.clientName = waProfileName;
+  // Name: what the customer said wins; otherwise the WhatsApp profile name (kept in sync with it).
+  const profile = waProfileName ? String(waProfileName).trim().slice(0, 80) : '';
+  if (profile && (!nextState.clientName || (nextState.nameSource === 'profile' && nextState.clientName !== profile))) {
+    nextState.clientName = profile;
+    nextState.nameSource = 'profile';
+  }
 
   const services = db.getAgendaServices(business.id)
     .map((s, i) => ({ code: `S${i + 1}`, id: s.id, name: s.name, duration: s.duration_min }));
@@ -141,6 +177,8 @@ function buildContext({ business, customerPhone, state, waProfileName = null, us
     appointmentsMap,
     slotsText: auto.availabilityText(groups, todayStr),
     clientName: nextState.clientName ?? null,
+    nameFromProfile: nextState.nameSource === 'profile',
+    outOfWindowText: outOfWindowText(userText, todayStr),
     cancelText: formatMinutes(business.agenda_cancel_min_before ?? 120),
     pendingRequestText,
     slotFactsText: slotFactsText(slotFacts(business, services, userText, nowMs, todayStr)) || null,
@@ -200,9 +238,11 @@ async function handleReply({ business, conversation, customerPhone, userText, re
 
   const nameMatch = reply.match(TAG_RE.name);
   if (nameMatch) {
+    const previous = next.clientName || null;
     next.clientName = nameMatch[1].trim().slice(0, 80);
+    next.nameSource = 'customer';
     next.awaitingName = false;
-    db.setUpcomingAppointmentsClientName(business.id, customerPhone, next.clientName);
+    db.setUpcomingAppointmentsClientName(business.id, customerPhone, next.clientName, previous);
   }
 
   let action = parseAction(reply);
@@ -307,7 +347,7 @@ async function handleReply({ business, conversation, customerPhone, userText, re
       const mine = upcoming.find(([, a]) => a.starts_at === agenda.mvdToUtcIso(action.date, action.time))[1];
       serverReply = nameMatch
         ? `Gracias, ${next.clientName}. Tu turno queda a tu nombre: ${mine.service_name ? mine.service_name + ', ' : ''}${summary(mine.starts_at)}.`
-        : `Ese turno ya lo tenés confirmado: ${mine.service_name ? mine.service_name + ', ' : ''}${summary(mine.starts_at)}.`;
+        : `Te esperamos: tu turno es ${mine.service_name ? mine.service_name + ', ' : ''}${summary(mine.starts_at)}.`;
       audit('tag=book result=already_has_it');
     } else {
       const check = agenda.checkSlot(business, action.date, action.time, svc.duration, { nowMs, excludeAptId: apt ? apt.id : null });
@@ -422,7 +462,29 @@ async function handleReply({ business, conversation, customerPhone, userText, re
         serverReply = 'Ese turno ya estaba cancelado.';
       }
     }
-  } else if (action && action.kind === 'request') {
+  }
+
+  if (!action && serverReply === null) {
+    const insists = OFFERED_REQUEST_RE.test(prevAssistantText)
+      && (INSIST_RE.test(auto.norm(userText)) || farDates(userText, todayStr).length > 0);
+    if (insists) {
+      // The model did not register it: the code does, with what the customer asked before.
+      const asked = [...earlierUserTexts.slice(-3), userText].filter((t) => auto.parseDays(t, todayStr).dates.size || auto.parseTimes(t).length).pop() || userText;
+      action = { kind: 'request', svcCode: null, text: asked, fromCode: true };
+    } else if (farDates(userText, todayStr).length
+      && (/turno|reserv|agend|cita|lugar|hora|anot/.test(auto.norm(userText)) || serviceInTexts(services.length > 1 ? services : [], [userText]) || /horario|turno/.test(auto.norm(prevAssistantText)))) {
+      const far = farDates(userText, todayStr)[0];
+      const svcF = serviceInTexts(services, [userText, ...earlierUserTexts.slice(-3)]);
+      const offer = svcF ? offerFor(svcF.duration) : anyOffer();
+      serverReply = offer
+        ? `Por ahora doy turnos hasta el ${ctx.maxDate}. Lo más cercano que tengo: ${offer}. ¿Te sirve alguno? Si preferís el ${agenda.formatDayLabel(far)}, decime y le paso el pedido al equipo para que te confirme.`
+        : `Por ahora doy turnos hasta el ${ctx.maxDate} y no me quedan horarios libres. Si querés, le paso tu pedido para el ${agenda.formatDayLabel(far)} al equipo para que te confirme.`;
+      audit(`tag=none result=out_of_window_offer date=${far}`);
+      events.push('offer:out_of_window');
+    }
+  }
+
+  if (action && action.kind === 'request') {
     const svc = svcOf(action.svcCode) || (services.length === 1 ? services[0] : null);
     // The model sometimes copies the tag format ("2026-12-05|17:00"): write it the way people read it.
     const wanted = ((action.text || '').replace(/(\d{4}-\d{2}-\d{2})\s*\|?\s*/g, (m, d) => `${agenda.formatDayLabel(d)} `).replace(/\s*\|\s*/g, ' ').trim().slice(0, 160))
@@ -441,10 +503,11 @@ async function handleReply({ business, conversation, customerPhone, userText, re
       serverReply = 'Tu pedido ya lo tiene el equipo. Te confirman por acá apenas puedan.';
       audit('tag=request result=already_pending');
     } else {
-      createPending({ svc, slots: [wanted], meta: { kind: 'free', serviceId: svc ? svc.id : null } });
+      const svcR = svc || serviceInTexts(services, [wanted, userText, ...earlierUserTexts.slice(-3)]);
+      createPending({ svc: svcR, slots: [wanted], meta: requestMeta(business, svcR, wanted, todayStr) });
       next.guardFails = 0;
       serverReply = 'Le pasé tu pedido al equipo. Te confirman por acá apenas puedan.';
-      audit('tag=request result=pending');
+      audit(`tag=request result=pending${action.fromCode ? ' by=code' : ''}`);
     }
   }
 
@@ -492,7 +555,9 @@ async function handleReply({ business, conversation, customerPhone, userText, re
     }
   }
 
-  return { reply: out, state: next, events };
+  // byCode: the text was written here (not the model's). Markers the model put in its own text
+  // (e.g. [DATO_PENDIENTE]) no longer apply to it.
+  return { reply: out, state: next, events, byCode: out !== visible };
 }
 
 /**

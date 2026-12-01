@@ -410,6 +410,8 @@
     .apt-block.cancelled .ab-name { text-decoration: line-through; color: var(--muted); }
     .apt-block.compact { padding: 3px 7px; }
     /* Turno que confirmó el asistente solo */
+    .btn-detail-focus { box-shadow: 0 0 0 2px var(--accent, #C45C1A); }
+    .apt-detail-hint { font-size: 13px; color: var(--muted-2); margin: 12px 0 0; }
     .apt-block .ab-auto {
       display: inline-block; margin-left: 6px; vertical-align: 1px;
       font-size: 10px; font-weight: 600; letter-spacing: .02em; padding: 1px 6px; border-radius: 999px;
@@ -1451,10 +1453,12 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
   // ── Auth + Business in parallel ───────────────────────────────────────────
   const [meRes, bizRes] = await Promise.all([fetch('/auth/me'), fetch('/api/business')]);
-  if (!meRes.ok) { window.location.href = '/login.html'; return; }
+  // Sin sesión: al login, y de vuelta a esta misma pantalla (con el turno del aviso, si vino de un link).
+  const _loginUrl = '/login.html' + (location.search ? '?next=' + encodeURIComponent(location.pathname + location.search) : '');
+  if (!meRes.ok) { window.location.href = _loginUrl; return; }
 
   const biz = bizRes.ok ? await bizRes.json() : null;
-  if (!biz) { window.location.href = '/login.html'; return; }
+  if (!biz) { window.location.href = _loginUrl; return; }
 
   // Update localStorage with real value
   try { localStorage.setItem('daxos_agenda_ok', biz.agenda_plan_ok ? '1' : '0'); } catch (_) {}
@@ -2751,7 +2755,9 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
   }
 
   // ── Link del aviso al dueño: /agenda.html?turno=ID&accion=cancelar|mover ────
-  // Abre ese turno con la acción lista. Cancelar pide una confirmación; mover abre los horarios.
+  // Abrir el link NUNCA cambia nada por sí solo (WhatsApp abre los links para armar la vista
+  // previa). Solo muestra el turno, con sesión del dueño; cancelar o mover pide un toque en el
+  // botón (y cancelar, además, la confirmación). Todo cambio es un PATCH desde un botón.
   try {
     const qs = new URLSearchParams(location.search);
     const turnoId = Number(qs.get('turno'));
@@ -2766,8 +2772,17 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         openSheet(apt);
         const accion = qs.get('accion');
         if (apt.status !== 'confirmed') showToast('Ese turno ya estaba cancelado.', 'error');
-        else if (accion === 'mover') document.getElementById('btn-detail-move')?.click();
-        else if (accion === 'cancelar') setTimeout(() => document.getElementById('btn-detail-cancel')?.click(), 350);
+        else if (accion === 'mover' || accion === 'cancelar') {
+          const btn = document.getElementById(accion === 'mover' ? 'btn-detail-move' : 'btn-detail-cancel');
+          if (btn) {
+            btn.classList.add('btn-detail-focus');
+            btn.focus({ preventScroll: true });
+            const hint = document.createElement('p');
+            hint.className = 'apt-detail-hint';
+            hint.textContent = accion === 'mover' ? 'Tocá "Mover" para elegir el horario nuevo.' : 'Tocá "Cancelar turno" para cancelarlo. Todavía no se cambió nada.';
+            btn.closest('.apt-detail-actions')?.before(hint);
+          }
+        }
       }
     }
   } catch (err) { console.error('[agenda] deep link failed:', err); }

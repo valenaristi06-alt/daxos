@@ -154,7 +154,7 @@ function buildSystemPrompt(business, label, bookingContext = null, runtimeCtx = 
       '- RESERVAR: cuando el cliente pide o acepta UN horario concreto (día y hora claros) que está en la lista, escribí una frase corta y terminá con la etiqueta en una línea aparte: [TURNO_RESERVAR:Sx|AAAA-MM-DD|HH:MM]. La fecha AAAA-MM-DD copiala tal cual de la lista (está al lado de cada día). No escribas que el turno quedó reservado, agendado ni confirmado.',
       ...(several ? ['- Si el cliente no dijo qué servicio quiere, preguntáselo antes de ofrecer horarios.'] : []),
       '- Si falta el día o la hora, o no queda claro cuál eligió (ej: le ofreciste dos horarios y contesta "dale" o "sí"), preguntá cuál. No adivines ni elijas por él.',
-      '- NO DISPONIBLE: si pide un horario que no está en la lista (ocupado, fuera del horario de atención, día que no se atiende, ya pasó o muy lejos en el calendario), decile que ese horario no lo tenés y ofrecele los más cercanos de la lista. No inventes el motivo ni digas quién lo ocupa. Un horario que ya pasó no se puede reservar ni pedir.',
+      '- NO DISPONIBLE: si pide un horario que no está en la lista (ocupado, fuera del horario de atención, día que no se atiende, ya pasó o más allá del calendario de reservas), decile que ese horario no lo tenés y ofrecele los más cercanos de la lista. Salvo que ya haya pasado, agregá que si lo prefiere igual le pasás el pedido al equipo: nunca cierres solo con "no se puede". No inventes el motivo ni digas quién lo ocupa. Un horario que ya pasó no se puede reservar ni pedir.',
       '- PEDIDO AL EQUIPO: si aun así el cliente insiste en un horario que no está en la lista, o pide algo que no podés resolver con la lista (ej: "cuando puedan", "un horario especial", "fuera de hora"), poné [TURNO_PEDIDO:Sx|lo que pide, con el día y la hora si los dijo] en una línea aparte y decile que el equipo le confirma por acá. No lo uses para horarios que ya pasaron.',
       '- CANCELAR un turno del cliente: [TURNO_CANCELAR:Ax] en una línea aparte (Ax = código de "Turnos próximos del cliente"). CAMBIARLO: [TURNO_CAMBIAR:Ax|AAAA-MM-DD|HH:MM] con el horario nuevo, que tiene que estar en la lista (mismas reglas que reservar: primero ofrecé horarios si no dijo cuál). Si tiene más de un turno y no dice cuál, preguntá. No digas que ya quedó cancelado o cambiado.',
       '- NOMBRE: nunca pidas el nombre antes de reservar ni frenes una reserva por eso (el sistema lo pide después si falta). Cuando el cliente diga su nombre, poné [AGENDA_CLIENT_NAME:nombre] al final.',
@@ -299,7 +299,10 @@ CÓMO HACERLO BIEN:
   // AGENDA dynamic block — slots + appointments + client name (changes per message)
   if (runtimeCtx?.agenda?.v2) {
     const ag = runtimeCtx.agenda;
-    if (ag.clientName) dynamicLines.push(`Nombre del cliente: ${ag.clientName}`);
+    if (ag.clientName) dynamicLines.push(ag.nameFromProfile
+      ? `Nombre del cliente (de su perfil de WhatsApp): ${ag.clientName}. Los turnos quedan a ese nombre; no se lo pidas. Si dice que se llama distinto, poné [AGENDA_CLIENT_NAME:nombre].`
+      : `Nombre del cliente: ${ag.clientName}`);
+    if (ag.outOfWindowText) dynamicLines.push(`\n${ag.outOfWindowText}`);
     dynamicLines.push(`\nTurnos próximos del cliente:\n${ag.appointmentsText || '(no tiene ninguno)'}`);
     if (ag.pendingRequestText) dynamicLines.push(`\nPedido de turno esperando confirmación del equipo: ${ag.pendingRequestText}. Si pregunta por ese pedido, decile que el equipo todavía no lo confirmó. No lo registres de nuevo.`);
     dynamicLines.push(`\nHORARIOS LIBRES (calculados por el sistema recién; son los ÚNICOS que podés ofrecer; lo que no está acá no está disponible):\n${ag.slotsText}`);

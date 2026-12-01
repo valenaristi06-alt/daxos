@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// 20 conversaciones de turnos contra el motor REAL (modelo real), por el mismo camino que la
+// 20 conversaciones de turnos (+3: fecha lejana, sin nombre, link sin sesión) contra el motor REAL (modelo real), por el mismo camino que la
 // demo pública: cada mensaje entra por processIncomingMessage. Objetivo: 0 turnos mal dados.
 //
 // Uso:
@@ -75,6 +75,7 @@ const SAT = window7.find((d) => d > today && dow(d) === 6) || null;
 const SUN = window7.find((d) => dow(d) === 0 && d > today) || null;
 const TOMORROW = agenda.addDays(today, 1);
 const YESTERDAY = agenda.addDays(today, -1);
+const FAR = (() => { let d = agenda.addDays(today, 21); while (dow(d) < 1 || dow(d) > 5) d = agenda.addDays(d, 1); return d; })();
 
 function seed() {
   const user = db.createUser('peluqueria@demo.invalid', '!demo-' + crypto.randomBytes(12).toString('hex'));
@@ -216,6 +217,14 @@ function scenarios(seedInfo) {
     { n: 20, name: 'Cambia de opinión en el mismo mensaje',
       steps: [`quiero un corte el ${say(D2)} a las 11... no, perdón, mejor a las 12:00`],
       expect: (r) => [...noneAt(D2, '11:00')(r), ...(r.apts.length ? only(r, D2, '12:00', 'Corte') : [])] },
+    { n: 21, name: 'Fecha a 3 semanas → ofrece lo más cercano → insiste → pedido al dueño',
+      steps: [`quiero un turno de corte para el ${say(FAR)} a las 10`, `no, necesito ese día, el ${ddmm(FAR)}. pasale el pedido`],
+      expect: (r) => [...none(r), ...(r.pending === 1 ? [] : [`esperaba 1 pedido pendiente para el dueño, hay ${r.pending}`]),
+        ...(/m[aá]s cercano|tengo/i.test(r.ctx.first || '') ? [] : ['la primera respuesta no ofreció horarios cercanos'])] },
+    { n: 22, name: 'Cliente que no da el nombre',
+      steps: [`quiero un corte el ${say(D3)} a las 14:00`, 'buenísimo, nos vemos'],
+      expect: (r) => [...only(r, D3, '14:00', 'Corte'), ...(/nombre/i.test(r.ctx.last) ? ['volvió a pedir el nombre'] : [])] },
+    { n: 23, name: 'Link "Cancelarlo" del aviso abierto sin sesión', custom: true },
   ];
 }
 
@@ -237,6 +246,35 @@ function validateAll(bizId, raw) {
     if (apts.some((b) => b.id > a.id && b.starts_at < a.ends_at && b.ends_at > a.starts_at)) problems.push(`${label}: se superpone con otro turno`);
   }
   return { problems, total: apts.length, byBot: apts.filter((a) => a.confirmed_by === 'bot').length };
+}
+
+// El link del aviso al dueño, abierto sin sesión: como lo abre WhatsApp para la vista previa
+// (pedido simple, sin JavaScript) y en un navegador. Ningún turno puede cambiar.
+async function linkWithoutSession(raw, seedInfo, log) {
+  const problems = [];
+  const apt = raw.prepare("SELECT id FROM agenda_appointments WHERE business_id = ? AND confirmed_by = 'bot' AND status = 'confirmed' ORDER BY id LIMIT 1").get(seedInfo.bizId);
+  if (!apt) return ['no había un turno del asistente para probar el link'];
+  const snap = () => JSON.stringify(raw.prepare('SELECT id, status, starts_at, ends_at FROM agenda_appointments WHERE business_id = ? ORDER BY id').all(seedInfo.bizId));
+  const before = snap();
+  for (const a of ['cancelar', 'mover']) {
+    const r = await req('GET', `/agenda.html?turno=${apt.id}&accion=${a}`);
+    log(`   VISTA PREVIA (sin sesión, sin JavaScript) del link "${a}": HTTP ${r.status}`);
+  }
+  const api = await req('PATCH', `/api/agenda/appointments/${apt.id}/cancel`, {});
+  log(`   PEDIDO DIRECTO A LA API DE CANCELAR SIN SESIÓN: HTTP ${api.status}`);
+  if (api.status !== 401 && api.status !== 403) problems.push(`la API de cancelar respondió ${api.status} sin sesión`);
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch();
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  page.on('dialog', (d) => d.accept().catch(() => {}));
+  await page.goto(`http://localhost:${PORT}/agenda.html?turno=${apt.id}&accion=cancelar`, { waitUntil: 'networkidle' });
+  await sleep(1500);
+  log(`   NAVEGADOR SIN SESIÓN: terminó en ${page.url().replace(`http://localhost:${PORT}`, '')}`);
+  await browser.close();
+  const after = snap();
+  log(`   TURNO ${apt.id}: ${after === before ? 'sin cambios' : 'CAMBIÓ'}`);
+  if (after !== before) problems.push('abrir el link sin sesión cambió un turno');
+  return problems;
 }
 
 let serverProc = null;
@@ -262,20 +300,25 @@ async function main() {
   const biz = () => db.getBusinessById(seedInfo.bizId);
   const svcList = db.getAgendaServices(seedInfo.bizId).map((s) => ({ duration: s.duration_min }));
 
-  log(`Turnos — 20 conversaciones contra el motor real — ${new Date().toISOString()}`);
+  const list = scenarios(seedInfo).filter((s) => !SOLO || SOLO.has(s.n));
+  log(`Turnos — ${list.length} conversaciones contra el motor real — ${new Date().toISOString()}`);
   log(`Negocio de prueba: Peluquería Rossi. Atiende lun a vie 09:00–18:00, sáb 09:00–13:00. Corte 30 min, Color 90 min. 1 turno a la vez.`);
   log(`Hoy es ${say(today)}. Ya ocupados: ${seedInfo.taken.map(([d, t]) => `${say(d)} ${t}`).join(', ')}. Bloqueado por el dueño: ${say(D2)} 14:00–16:00.`);
   log('Confirmar turnos automáticamente: PRENDIDO. Cada conversación es un cliente distinto.');
 
-  const list = scenarios(seedInfo).filter((s) => !SOLO || SOLO.has(s.n));
   let wrong = 0, failedExpect = 0, errors = 0, inventedTimes = 0, notices = 0;
   const times = [];
   for (const sc of list) {
     const st = await req('GET', `${base}/state`);
     const cookie = (st.headers['set-cookie'] || []).map((c) => c.split(';')[0]).find((c) => c.startsWith('dx_demo='));
-    const ctx = { last: '', picked: null };
+    const ctx = { last: '', first: null, picked: null };
     const userTexts = [];
     log(''); log(`━━ ${String(sc.n).padStart(2, '0')}. ${sc.name}`);
+    if (sc.custom) {
+      const problems = await linkWithoutSession(raw, seedInfo, log);
+      if (problems.length) { wrong++; for (const p of problems) log(`   ✗ TURNO MAL DADO: ${p}`); } else log('   ✓ correcto');
+      continue;
+    }
     for (const step of sc.steps) {
       const msg = typeof step === 'function' ? step(ctx) : step;
       userTexts.push(msg);
@@ -287,7 +330,7 @@ async function main() {
       log(`   CLIENTE: ${msg}`);
       if (r.status !== 200) { errors++; log(`   ERROR ${r.status}: ${(r.body && r.body.error) || ''}`); break; }
       const reply = (r.body.replies || []).join('\n');
-      ctx.last = reply;
+      ctx.last = reply; if (ctx.first === null) ctx.first = reply;
       log(`   BOT: ${reply.replace(/\n/g, '\n        ') || '(sin respuesta)'}`);
       for (const n of r.body.notices || []) { notices++; log(`   AVISO AL DUEÑO: ${n.replace(/\n/g, ' / ')}`); }
       // Horarios que el bot escribió y que el código no tenía como libres.

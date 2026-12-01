@@ -4516,6 +4516,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   reply = reply.trim();
 
   // ── Agenda level 2: the code validates and confirms (src/agenda-flow.js) ──
+  let _agendaByCode = false;
   if (agendaV2) {
     try {
       const _r = await agendaFlow.handleReply({
@@ -4525,6 +4526,10 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
           business.after_hours_instructions, business.website_summary, ...businessDocs.map(d => d.text)].filter(Boolean),
       });
       reply = _r.reply;
+      // The code wrote the answer (result of a booking, an offer, a pending request): an
+      // "unloaded data" marker from the model's discarded text must not alert the owner.
+      if (_r.byCode) dataPendingMarker = false;
+      _agendaByCode = !!_r.byCode;
       if (JSON.stringify(_r.state) !== JSON.stringify(currentBookingState)) setBookingState(conversation.id, _r.state);
     } catch (_agErr) {
       // Never confirm by accident: on any failure the customer is told the team will follow up.
@@ -5049,7 +5054,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // or because the reply says so. The conversation is marked for attention and the owner
   // gets the client's question, at most once per conversation every 2 hours.
   // (si el freno de salida ya avisó al dueño en este mensaje, no se manda un segundo aviso)
-  const _pendingData = !_priceCapNotified && !_teamMsgBlocked && (_grounding?.action === 'replaced' || dataPendingMarker || isTeamDeferral(reply));
+  const _pendingData = !_priceCapNotified && !_teamMsgBlocked && !_agendaByCode && (_grounding?.action === 'replaced' || dataPendingMarker || isTeamDeferral(reply));
   const _pendingRecent = _pendingData && ownerAlertRecentlySent(conversation.id, 'data_pending', PENDING_DATA_ALERT_SEC);
   const _pendingSubject = '❓ Dato sin cargar — el cliente espera respuesta';
   if (_pendingData && !conversation.needs_human) setNeedsHuman(conversation.id, 1);

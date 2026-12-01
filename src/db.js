@@ -2854,14 +2854,15 @@ const rescheduleAppointmentByOwner = db.transaction(({
   return getAppointmentById(r.lastInsertRowid);
 });
 
-// The customer gave their name after the appointment was confirmed: fill it in their upcoming
-// appointments that have none.
-function setUpcomingAppointmentsClientName(businessId, customerPhone, name) {
+// The customer said their name: put it on their upcoming appointments that have no name or that
+// carry the previous one (e.g. the WhatsApp profile name). A name the owner typed by hand that is
+// different is left alone.
+function setUpcomingAppointmentsClientName(businessId, customerPhone, name, previousName = null) {
   return db.prepare(`
     UPDATE agenda_appointments SET client_name = ?, updated_at = datetime('now')
-    WHERE business_id = ? AND customer_phone = ? AND status = 'confirmed'
-      AND (client_name IS NULL OR client_name = '') AND starts_at > ?
-  `).run(name, businessId, customerPhone, new Date().toISOString()).changes;
+    WHERE business_id = ? AND customer_phone = ? AND status = 'confirmed' AND starts_at > ?
+      AND (client_name IS NULL OR client_name = '' OR client_name = ?)
+  `).run(name, businessId, customerPhone, new Date().toISOString(), previousName ?? '').changes;
 }
 
 function updateAppointmentNotification(id, fields = {}) {
