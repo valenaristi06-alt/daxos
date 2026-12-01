@@ -27,7 +27,7 @@
   function showCompleted(blocks, saved) {
     if (!blocks || !blocks.length) { doneNote.style.display = 'none'; return; }
     doneNote.textContent = (saved ? 'Guardé: ' : 'Completé: ') + blocks.join(', ') +
-      (saved ? '. Ya está en tu configuración (marcado en amarillo abajo).' : '. Lo ves marcado en amarillo abajo, sin guardar todavía.');
+      (saved ? '. Ya está en tu configuración (marcado abajo).' : '. Lo ves marcado abajo, sin guardar todavía.');
     doneNote.style.display = 'block';
   }
   // Lo que se llena en el panel al instante (dashboard.html escucha este evento).
@@ -337,7 +337,7 @@
     } else if (stage === 'changes') {
       renderChanges();
     } else if (stage === 'done') {
-      bot('¡Listo! Lo guardé en tu configuración: lo ves abajo, marcado en amarillo. Podés seguir contándome cosas cuando quieras.');
+      bot('¡Listo! Lo guardé en tu configuración: lo ves marcado abajo. Podés seguir contándome cosas cuando quieras.');
       ingestInput();
     }
     scroll();

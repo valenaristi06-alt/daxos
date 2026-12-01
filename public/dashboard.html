@@ -138,13 +138,13 @@
     }
 
     /* Campos que llenó el configurador */
-    .ai-filled { background: rgba(250, 204, 21, 0.07); border-left: 3px solid #facc15; border-radius: 6px; padding: 10px 12px; margin-left: -12px; margin-right: -12px; }
-    .ai-tag { display: inline-block; font-size: 11px; font-weight: 600; color: #facc15; background: rgba(250, 204, 21, 0.12); border-radius: 999px; padding: 2px 9px; margin-bottom: 6px; }
-    .ai-suggest { margin-top: 8px; font-size: 13px; color: #ddd; background: rgba(250, 204, 21, 0.07); border: 1px dashed rgba(250, 204, 21, 0.5); border-radius: 6px; padding: 8px 10px; line-height: 1.5; white-space: pre-wrap; }
-    .ai-suggest-lbl { color: #facc15; font-weight: 600; }
-    .ai-suggest-btn { margin-left: 6px; font-size: 12px; padding: 4px 10px; border-radius: 4px; border: 1px solid #facc15; background: transparent; color: #facc15; cursor: pointer; }
-    .field-load-warn { font-size: 12px; color: #f59e0b; background: rgba(245, 158, 11, 0.08); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
-    .unsaved-note { font-size: 13px; color: #facc15; align-self: center; }
+    .ai-filled { background: rgba(196, 92, 26, 0.07); border-left: 3px solid #C45C1A; border-radius: 6px; padding: 10px 12px; margin-left: -12px; margin-right: -12px; }
+    .ai-tag { display: inline-block; font-size: 11px; font-weight: 600; color: #C45C1A; background: rgba(196, 92, 26, 0.12); border-radius: 999px; padding: 2px 9px; margin-bottom: 6px; }
+    .ai-suggest { margin-top: 8px; font-size: 13px; color: #ddd; background: rgba(196, 92, 26, 0.07); border: 1px dashed rgba(196, 92, 26, 0.5); border-radius: 6px; padding: 8px 10px; line-height: 1.5; white-space: pre-wrap; }
+    .ai-suggest-lbl { color: #C45C1A; font-weight: 600; }
+    .ai-suggest-btn { margin-left: 6px; font-size: 12px; padding: 4px 10px; border-radius: 4px; border: 1px solid #C45C1A; background: transparent; color: #C45C1A; cursor: pointer; }
+    .field-load-warn { font-size: 12px; color: #C45C1A; background: rgba(196, 92, 26, 0.08); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
+    .unsaved-note { font-size: 13px; color: #C45C1A; align-self: center; }
     .conflict-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
     .btn-conflict { font-size: 13px; padding: 6px 12px; border-radius: 4px; border: 1px solid #ef4444; background: #ef4444; color: #fff; cursor: pointer; }
     .btn-conflict--ghost { background: transparent; color: #fca5a5; }
@@ -526,7 +526,7 @@ E-commerce: Si preguntan por demoras de envío, mencioná que los plazos son est
 
 Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempre derivá a la consulta."></textarea>
             <p style="font-size:11px; color:#555; text-align:right; margin-top:4px;"><span id="owner-rules-count">0</span> / 6000</p>
-            <div id="owner-rules-warning" style="display:none; margin-top:8px; padding:8px 12px; background:rgba(245,158,11,.1); border:1px solid rgba(245,158,11,.35); border-radius:6px; font-size:12px; color:#f59e0b;">
+            <div id="owner-rules-warning" style="display:none; margin-top:8px; padding:8px 12px; background:rgba(196,92,26,.1); border:1px solid rgba(196,92,26,.35); border-radius:6px; font-size:12px; color:#C45C1A;">
               ⚠️ <span id="owner-rules-warning-text"></span>
             </div>
           </div>
@@ -549,7 +549,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
             <div style="margin:10px 0 14px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
                 <span id="doc-cap-label" style="font-size:12px; color:#aaa;">0 / 8 pág usadas</span>
-                <span id="doc-cap-warn" style="display:none; font-size:12px; color:#f59e0b;">Espacio casi lleno</span>
+                <span id="doc-cap-warn" style="display:none; font-size:12px; color:#C45C1A;">Espacio casi lleno</span>
               </div>
               <div style="height:5px; background:#1e1e1e; border-radius:3px; overflow:hidden;">
                 <div id="doc-cap-bar" style="height:100%; width:0%; background:#3b82f6; border-radius:3px; transition:width 0.3s;"></div>
@@ -1546,7 +1546,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
     // ── Una sola fuente de verdad: formulario ↔ base ↔ configurador ──
     // baseline = lo último que se cargó de la base (por clave plana). "Guardar todo" manda solo
     // lo que difiere de baseline (+ el valor base, para que el server detecte si otro cambio
-    // llegó en el medio). El configurador llena campos al instante (amarillo, con origen) y
+    // llegó en el medio). El configurador llena campos al instante (resaltados, con origen) y
     // nunca pisa lo que el dueño escribió: si choca, ofrece "Usar esta".
     function guardField(fieldId, fn, rawValue) {
       try { fn(); if (fieldId) clearFieldWarn(fieldId); }
@@ -2671,7 +2671,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
         const label = document.getElementById('doc-cap-label');
         const warn  = document.getElementById('doc-cap-warn');
         bar.style.width = pct + '%';
-        bar.style.background = pct >= 90 ? '#ef4444' : pct >= 70 ? '#f59e0b' : '#3b82f6';
+        bar.style.background = pct >= 90 ? '#ef4444' : pct >= 70 ? '#C45C1A' : '#3b82f6';
         label.textContent = `${usedPages} / ${DOC_CAP_PAGES} pág usadas`;
         warn.style.display = pct >= 80 ? 'block' : 'none';
 
