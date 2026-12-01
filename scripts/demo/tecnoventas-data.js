@@ -72,7 +72,7 @@ const NAME = 'Tecnoventas';
 const BUSINESS_CONTEXT = [
   'Tecnoventas. Tienda online de celulares iPhone y Samsung, nuevos sellados y seminuevos. También Apple Watch, MacBook y AirPods. Solo equipos originales Apple y Samsung; verificamos el IMEI y el número de serie se puede consultar.',
   'Entrega: retiro en Montevideo o Tarariras (Colonia). También entrega en persona coordinada o envío a todo Uruguay por la agencia que prefiera el cliente. Despacho por lo general el mismo día; fuera de horario, al día siguiente.',
-  'Horario: no hay horario fijo publicado. Se puede escribir cuando quieras; los fines de semana podemos demorar más. Los encuentros y la atención presencial se coordinan por mensaje.',
+  'Horario: no manejamos un horario fijo de atención: se puede escribir cuando quieras (los fines de semana podemos demorar más en responder). Los encuentros y la atención presencial se coordinan por mensaje.',
   'Parte de pago: aceptamos iPhone como parte de pago. Hay que mandar modelo, GB, % de batería y foto. La cotización es estimada; el valor final se da después de revisar el equipo.',
   'Ver el equipo antes de comprar: sí, con un encuentro coordinado por mensaje.',
   'Cómo comprar: 1) elegir equipo, 2) escribirnos, 3) elegir cómo pagar, 4) coordinar la entrega.',

@@ -59,6 +59,9 @@ function rescueUngrounded(retry, violations) {
   return safe.gutted ? null : safe.text;
 }
 
+// Frases que nunca son una afirmación no cargada: derivar o decir que el dato no está.
+const NOT_LOADED_RE = /confirma (el|alguien del) equipo|te lo (confirma|aclara|pasa)|lo confirm[ao]|no (tengo|tenemos|esta|estan|figura|figuran|hay)\b[^.]*\b(cargad|publicad|especificad|ese dato|catalogo|lista)/;
+
 function buildClaimsNote(claims) {
   const list = claims.map((c) => `- "${c.segment}"${c.detail ? ` (${c.detail})` : ''}`).join('\n');
   return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior afirmaba o negaba cosas que NO están en la información cargada del negocio:\n${list}\nRespondé de nuevo al último mensaje del cliente. Lo que no está cargado no se afirma, no se niega y no se explica: decí que eso lo confirma el equipo. Mantené igual todo lo demás de tu respuesta (lo que SÍ está cargado se responde completo): cambiá solo esas frases.`;
@@ -112,9 +115,19 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
   // 2) Afirmaciones no cargadas.
   if (business.claims_check_enabled && claimsJudge) {
     const info = buildInfoText(business, runtimeCtx);
+    // El revisor puede marcar de más. Dos filtros por código, sin modelo:
+    //  - nunca es una falla decir que algo no está cargado o que lo confirma el equipo;
+    //  - un renglón de producto que el verificador del catálogo da por bueno (modelo + precio
+    //    que coinciden) es un dato cargado, diga lo que diga el revisor.
+    const keep = (c) => {
+      const t = catalog.squashText(c.segment);
+      if (NOT_LOADED_RE.test(t)) return false;
+      if (cat && catalog.isVerifiedCatalogLine(c.segment, cat.idx)) return false;
+      return true;
+    };
     const judge = async (r) => {
       const j0 = Date.now();
-      try { return await claimsJudge({ business, info, userText, reply: r }); }
+      try { return (await claimsJudge({ business, info, userText, reply: r })).filter(keep); }
       catch (_) { return []; } // si el revisor falla, no frena la respuesta
       finally { out.judgeMs += Date.now() - j0; }
     };

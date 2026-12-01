@@ -41,6 +41,7 @@ function unit() {
     ['garantía no publicada', 'Los AirPods Pro 2 tienen garantía de 12 meses.', 'garantia'],
     ['garantía de otra línea', 'El Samsung S26 Ultra 512GB tiene 12 meses de garantía.', 'garantia'],
     ['el más barato equivocado', 'El más barato que tenemos es el iPhone XS 256GB seminuevo en dorado, a $7190 (batería 76%, estética 10/10).', 'extremo'],
+    ['el celular más barato en dólares (compara iPhone y Samsung)', 'Si buscás el celular más barato, en pesos es el iPhone 11 64GB seminuevo a $6990, y en dólares el iPhone 18 Pro Max 256GB nuevo sellado a USD 1640.', 'extremo'],
     ['"desde el 11 en adelante" (hay XS)', 'Tenemos modelos desde el iPhone 11 en adelante, tanto nuevos como seminuevos.', 'rango'],
     ['forma corta: "desde el 11"', 'Sí tenemos varios iPhones seminuevos desde el 11 en adelante, y también nuevos sellados.', 'rango'],
     ['rubro que no vende', 'Tecnoventas es una tienda de celulares, tablets y accesorios Apple y Samsung.', 'rubro'],
@@ -80,6 +81,7 @@ function unit() {
   assert(/iPhone 18 Pro Max \(3 unidades, nuevo sellado\)\./.test(sum), 'el iPhone 18 Pro Max figura como nuevo sellado');
   assert(/iPhone en pesos: el más barato es iPhone 11 64GB seminuevo color Negro a \$6990; el más caro es iPhone 16 Pro Max 256GB seminuevo color Negro a \$36690\./.test(sum), 'más barato y más caro de iPhone en pesos');
   assert(/Samsung en dólares: el más barato es Samsung S23 Ultra 256GB seminuevo color Verde a USD 575; el más caro es Samsung S26 Ultra 512GB nuevo sellado color Negro a USD 1390\./.test(sum), 'extremos de Samsung');
+  assert(/Celulares \(iPhone y Samsung juntos\) en dólares: el más barato es Samsung S23 Ultra 256GB seminuevo color Verde a USD 575/.test(sum), 'extremos de celulares (iPhone y Samsung juntos)');
   assert(/Apple Watch en dólares: el más barato es Apple Watch SE 40mm/.test(sum) && /MacBook en dólares: el más barato es MacBook Air M1 256GB/.test(sum), 'extremos de Watch y MacBook');
   assert(/OFERTAS \(6\):/.test(sum) && /MacBook Air M1 256GB seminuevo color Gris: USD 770 \(antes USD 780\)\./.test(sum), 'ofertas');
   const sumAmounts = cat.findMoney(sum).map((a) => a.key);
@@ -126,6 +128,16 @@ async function mechanism() {
   const calc = 'El iPhone 16 Pro Max 256GB está en $36.690. Con Mercado Pago serían $40.726 en total. También podés pagarlo en 12 cuotas de $3.390.';
   assert(guards.rescueUngrounded(calc, [{ type: 'precio', value: '$40.726' }]) === 'El iPhone 16 Pro Max 256GB está en $36.690. También podés pagarlo en 12 cuotas de $3.390.\n\nLo demás te lo confirma el equipo.', 'monto calculado: se quita esa oración y queda lo cargado (en vez de reemplazar todo)');
   assert(guards.rescueUngrounded('Sale $40.726.', [{ type: 'precio', value: '$40.726' }]) === null && guards.rescueUngrounded(calc, [{ type: 'precio', value: 'otra cosa' }]) === null, 'si no queda nada seguro o no se ubica el dato → reemplazo completo de siempre');
+  // Filtros por código sobre lo que marca el revisor
+  const noisy = async () => [
+    { type: 'afirmacion', value: 'x', detail: '', segment: 'No tenemos un tipo de cambio fijo publicado.' },
+    { type: 'afirmacion', value: 'x', detail: '', segment: 'El tiempo de demora te lo confirma el equipo.' },
+    { type: 'afirmacion', value: 'x', detail: '', segment: 'iPhone 11 128GB Negro seminuevo — $10290' },
+  ];
+  const fine = 'No tenemos un tipo de cambio fijo publicado. El tiempo de demora te lo confirma el equipo.\niPhone 11 128GB Negro seminuevo — $10290';
+  r = await guards.apply({ business: biz, reply: fine, userText: 'x', runtimeCtx: {}, regenerate: async () => { throw new Error('no debería regenerar'); }, groundCheck: () => [], claimsJudge: noisy });
+  assert(r.reply === fine && r.regenerations === 0 && !r.deferred, 'el revisor marca de más (derivaciones, "no está publicado", un renglón del catálogo) → se descarta por código');
+  assert(cat.safeReply('Los seminuevos no traen cargador. ¿Te cuento los precios?', [{ segment: 'Los seminuevos no traen cargador.' }]).text === 'Eso te lo confirma el equipo.\n\n¿Te cuento los precios?', 'si solo queda una pregunta, la derivación va primero');
   assert(guards.enabledFor({ catalog_guard_enabled: 0, claims_check_enabled: 0 }) === false && guards.enabledFor({}) === false && guards.enabledFor(null) === false, 'negocio sin opciones → los controles ni se ejecutan');
 }
 

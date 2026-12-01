@@ -685,6 +685,7 @@ async function checkUnloadedClaims({ business, info, userText, reply }, conversa
   const call = getClient().messages.create({
     model: CLAIMS_MODEL,
     max_tokens: 1500,
+    temperature: 0, // un revisor tiene que decidir siempre igual
     system: CLAIMS_SYSTEM,
     tools: [CLAIMS_TOOL],
     tool_choice: { type: 'tool', name: 'reportar' },

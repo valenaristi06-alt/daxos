@@ -136,6 +136,7 @@ function rowsForMention(idx, canon) {
   return out;
 }
 
+const PHONE_LINES = ['iPhone', 'Samsung'];
 const TRADE_IN_RE = /\bej\b|ejemplo|parte de pago|tu (equipo|iphone|celular|telefono)|el tuyo|modelo exacto/;
 const NEG_RE = /\bno\b|\bni\b|\bsin\b|\btampoco\b|\bningun|confirma|consult|no figura|por el momento/;
 const priceNum = (r) => parseInt(String(r.price).replace(/[^\d]/g, ''), 10);
@@ -263,17 +264,25 @@ function checkReply(reply, idx) {
     // (f) "El más barato / el más caro": tiene que ser el de su línea (en esa moneda).
     const sup = /mas (barat|economic|accesible)/.test(seg) ? 'min' : /mas car[oa]\b/.test(seg) ? 'max' : null;
     if (sup && !negated && catalogMoney.length && segModel.length) {
-      const m = bind(catalogMoney[0].index);
-      const line = m.rows[0]._line;
-      const cur = catalogMoney[0].key.split(':')[0];
-      const pool = idx.rows.filter((r) => r._line === line && curOf(r) === cur).map(priceNum);
-      if (pool.length) {
+      // Se revisa el primer monto de cada moneda ("en pesos es X a $…, y en dólares Y a USD …").
+      const seenCur = new Set();
+      for (const a of catalogMoney) {
+        const cur = a.key.split(':')[0];
+        if (seenCur.has(cur)) continue;
+        seenCur.add(cur);
+        const m = bind(a.index);
+        // "el celular más barato" compara entre todas las líneas de celulares, no solo la del modelo.
+        const phones = /\b(celular|celulares|telefono|telefonos|equipo|equipos)\b/.test(seg) && PHONE_LINES.includes(m.rows[0]._line);
+        const inScope = (r) => (phones ? PHONE_LINES.includes(r._line) : r._line === m.rows[0]._line);
+        const line = phones ? 'celulares' : m.rows[0]._line;
+        const pool = idx.rows.filter((r) => inScope(r) && curOf(r) === cur).map(priceNum);
+        if (!pool.length) continue;
         const target = sup === 'min' ? Math.min(...pool) : Math.max(...pool);
-        const said = parseInt(catalogMoney[0].key.split(':')[1], 10);
+        const said = parseInt(a.key.split(':')[1], 10);
         // Solo si lo dicho es un precio de lista (no una cuota).
         if (pool.includes(said) && said !== target) {
-          const best = idx.rows.find((r) => r._line === line && curOf(r) === cur && priceNum(r) === target);
-          add('extremo', catalogMoney[0].raw, `el ${sup === 'min' ? 'más barato' : 'más caro'} de ${line} es ${describeRow(best)} a ${best.price}`, original);
+          const best = idx.rows.find((r) => inScope(r) && curOf(r) === cur && priceNum(r) === target);
+          add('extremo', a.raw, `el ${sup === 'min' ? 'más barato' : 'más caro'} de ${line} en ${cur === 'UYU' ? 'pesos' : 'dólares'} es ${describeRow(best)} a ${best.price}`, original);
         }
       }
     }
@@ -313,6 +322,8 @@ function removeSegments(reply, segments) {
 function safeReply(reply, violations) {
   const r = removeSegments(reply, [...new Set(violations.map((v) => v.segment))]);
   if (r.empty) return { text: 'Eso te lo confirma el equipo.', gutted: true };
+  // Si solo quedó una pregunta al cliente, primero va la derivación.
+  if (/^¿[^¿?\n]*\?$/.test(r.text.trim())) return { text: `Eso te lo confirma el equipo.\n\n${r.text.trim()}`, gutted: false };
   // Si lo que queda termina en una pregunta de cierre, la derivación va antes.
   // (también cuando la pregunta va al final del último renglón: "…prefieras. ¿Tenés alguno en mente?")
   const q = /(?:^|\n|(?<=[.!])\s)(¿[^¿?\n]*\?)\s*$/.exec(r.text);
@@ -321,6 +332,15 @@ function safeReply(reply, violations) {
     if (head.replace(/\s/g, '').length >= 12) return { text: `${head}\n\n${DEFER_LINE}\n\n${q[1]}`, gutted: false };
   }
   return { text: `${r.text}\n\n${DEFER_LINE}`, gutted: false };
+}
+
+// Un renglón que nombra un modelo del catálogo con al menos un monto del catálogo y pasa el
+// verificador: es un dato cargado.
+function isVerifiedCatalogLine(segment, idx) {
+  const seg = squash(segment);
+  const hasModel = findMentions(seg).some((m) => rowsForMention(idx, m.canon).length > 0);
+  const hasAmount = findMoney(segment).some((a) => idx.amountOwners.has(a.key));
+  return hasModel && hasAmount && checkReply(segment, idx).length === 0;
 }
 
 // ── Resumen calculado ────────────────────────────────────────────────────────
@@ -359,6 +379,8 @@ function buildSummary(idx) {
     }
   };
   extremes(idx.rows, 'Todo el catálogo');
+  const phoneRows = idx.rows.filter((r) => PHONE_LINES.includes(r._line));
+  if (phoneRows.length && new Set(phoneRows.map((r) => r._line)).size > 1) extremes(phoneRows, 'Celulares (iPhone y Samsung juntos)');
   for (const line of LINES) {
     const rows = idx.rows.filter((r) => r._line === line);
     if (rows.length && line !== 'Otros') extremes(rows, line);
@@ -387,5 +409,5 @@ function catalogFor(business) {
 
 module.exports = {
   parseCatalog, checkReply, buildCatalogNote, safeReply, removeSegments, buildSummary, catalogFor,
-  canonModel, lineOf, modelRank, findMentions, findMoney, moneyKey, describeRow, DEFER_LINE,
+  canonModel, lineOf, modelRank, findMentions, findMoney, moneyKey, describeRow, DEFER_LINE, isVerifiedCatalogLine, squashText: squash,
 };
