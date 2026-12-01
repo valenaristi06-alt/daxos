@@ -6238,6 +6238,9 @@ function requireAdmin(req, res, next) {
   res.status(403).json({ error: 'Acceso denegado' });
 }
 
+// Demo pública con el motor real (/demo/:slug). Solo rutas nuevas; llama a processIncomingMessage.
+require('./demo-public').mount(app, { processIncomingMessage, requireAdmin, rateLimitWith });
+
 app.get('/admin', (req, res) => {
   if (!req.session?.isAdmin) return res.redirect('/admin/login');
   res.redirect('/admin/inicio');

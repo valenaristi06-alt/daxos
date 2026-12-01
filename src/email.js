@@ -2,6 +2,11 @@
 const _IS_PROD_MAIL = process.env.NODE_ENV === 'production' || !!process.env.RAILWAY_ENVIRONMENT;
 const RESEND_EMAILS_URL = ((!_IS_PROD_MAIL && process.env.RESEND_BASE_URL) || 'https://api.resend.com') + '/emails';
 
+// Demo pública: dentro de una demo en curso los mails se capturan y no sale ninguno.
+// Fuera de una demo, es el fetch de siempre.
+const demoTransport = require('./demo-transport');
+const fetch = (url, options) => demoTransport.captureEmail(options) || globalThis.fetch(url, options);
+
 async function sendPauseEmail({ to, businessName, contactId, messageText, conversationId, convUrl, subject: subjectOverride, intro = null, note = null }) {
   const key = process.env.RESEND_API_KEY;
   if (!key) {
