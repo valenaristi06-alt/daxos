@@ -1061,6 +1061,40 @@ db.exec(`
     }
   }
 
+  // Demo pública con el motor real: un negocio marcado como demo (sin WhatsApp, fuera de
+  // métricas de clientes) con un link difícil de adivinar y fecha de vencimiento.
+  // Todo NULL/0 por defecto: los negocios existentes no cambian.
+  if (!applied('040_public_demo')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('is_demo'))         db.exec('ALTER TABLE businesses ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+      if (!cols.includes('demo_slug'))       db.exec('ALTER TABLE businesses ADD COLUMN demo_slug TEXT');
+      if (!cols.includes('demo_expires_at')) db.exec('ALTER TABLE businesses ADD COLUMN demo_expires_at TEXT');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_businesses_demo_slug ON businesses(demo_slug) WHERE demo_slug IS NOT NULL');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('040_public_demo');
+      console.log('[migration 040] public demo columns added');
+    } catch (e) {
+      console.error('[migration 040] failed (non-fatal):', e.message);
+    }
+  }
+
+  // Controles extra de respuesta, por negocio y apagados por defecto (los negocios
+  // existentes no cambian): catálogo estructurado + verificador de productos y resumen
+  // calculado (catalog_guard_enabled), y control de afirmaciones no cargadas
+  // (claims_check_enabled).
+  if (!applied('041_reply_guards')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('catalog_json'))          db.exec('ALTER TABLE businesses ADD COLUMN catalog_json TEXT');
+      if (!cols.includes('catalog_guard_enabled')) db.exec('ALTER TABLE businesses ADD COLUMN catalog_guard_enabled INTEGER NOT NULL DEFAULT 0');
+      if (!cols.includes('claims_check_enabled'))  db.exec('ALTER TABLE businesses ADD COLUMN claims_check_enabled INTEGER NOT NULL DEFAULT 0');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('041_reply_guards');
+      console.log('[migration 041] reply guard columns added');
+    } catch (e) {
+      console.error('[migration 041] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -2307,13 +2341,15 @@ function getAllBusinesses() {
 }
 
 function getGlobalStats() {
-  const totalBusinesses    = db.prepare('SELECT COUNT(*) as n FROM businesses').get().n;
-  const cortesiaCount      = db.prepare(`SELECT COUNT(*) as n FROM businesses WHERE plan_cortesia = 1`).get().n;
-  const trialCount         = db.prepare(`SELECT COUNT(*) as n FROM businesses WHERE plan = 'arranque' AND plan_cortesia = 0`).get().n;
+  // Los negocios demo (is_demo) no son clientes: quedan fuera de todos los contadores.
+  const totalBusinesses    = db.prepare('SELECT COUNT(*) as n FROM businesses WHERE is_demo = 0').get().n;
+  const cortesiaCount      = db.prepare(`SELECT COUNT(*) as n FROM businesses WHERE plan_cortesia = 1 AND is_demo = 0`).get().n;
+  const trialCount         = db.prepare(`SELECT COUNT(*) as n FROM businesses WHERE plan = 'arranque' AND plan_cortesia = 0 AND is_demo = 0`).get().n;
   const payingCount        = db.prepare(`SELECT COUNT(DISTINCT business_id) as n FROM payments WHERE paid_at >= datetime('now', '-35 days')`).get().n;
-  const totalMessages      = db.prepare('SELECT COUNT(*) as n FROM messages').get().n;
-  const messagesThisMonth  = db.prepare(`SELECT COUNT(*) as n FROM messages WHERE created_at >= date('now','start of month')`).get().n;
-  const aiRepliesThisMonth = db.prepare(`SELECT COUNT(*) as n FROM messages WHERE role='assistant' AND created_at >= date('now','start of month')`).get().n;
+  const _notDemo = 'conversation_id NOT IN (SELECT c.id FROM conversations c JOIN businesses b ON b.id = c.business_id WHERE b.is_demo = 1)';
+  const totalMessages      = db.prepare(`SELECT COUNT(*) as n FROM messages WHERE ${_notDemo}`).get().n;
+  const messagesThisMonth  = db.prepare(`SELECT COUNT(*) as n FROM messages WHERE created_at >= date('now','start of month') AND ${_notDemo}`).get().n;
+  const aiRepliesThisMonth = db.prepare(`SELECT COUNT(*) as n FROM messages WHERE role='assistant' AND created_at >= date('now','start of month') AND ${_notDemo}`).get().n;
   const voiceRepliesThisMonth = db.prepare(`
     SELECT COUNT(*) as n FROM messages m
     JOIN conversations c ON c.id = m.conversation_id
@@ -2342,8 +2378,50 @@ function getBusinessAdminMetrics(businessId) {
   return { conversations, totalMessages, aiReplies, paused, messagesThisMonth };
 }
 
+// --- demo pública (motor real) ---
+
+function getDemoBusinessBySlug(slug) {
+  if (!slug) return null;
+  const row = db.prepare('SELECT * FROM businesses WHERE demo_slug = ? AND is_demo = 1').get(String(slug));
+  return row ? deserializeBusiness(row) : null;
+}
+
+function setDemoConfig(businessId, { slug, expiresAt }) {
+  db.prepare('UPDATE businesses SET is_demo = 1, demo_slug = ?, demo_expires_at = ? WHERE id = ?').run(slug, expiresAt, businessId);
+}
+
+// Mensajes del visitante desde `sinceUtc` ('YYYY-MM-DD HH:MM:SS'). customerPrefix = solo las
+// conversaciones de un visitante ('demo-<id>-'); null = toda la demo.
+function countDemoUserMessages(businessId, sinceUtc, customerPrefix = null) {
+  const base = `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.role = 'user' AND m.created_at >= ?`;
+  if (customerPrefix == null) return db.prepare(base).get(businessId, sinceUtc).n;
+  return db.prepare(base + ' AND substr(c.customer_id, 1, ?) = ?').get(businessId, sinceUtc, customerPrefix.length, customerPrefix).n;
+}
+
+function getDemoMessages(businessId, customerId) {
+  return db.prepare(`SELECT m.role, m.content, m.created_at FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND c.customer_id = ? AND m.role IN ('user', 'assistant') ORDER BY m.id`).all(businessId, customerId);
+}
+
+// Para leer qué preguntó el lead: todas las conversaciones de la demo, de la más nueva a la más vieja.
+function getDemoTranscripts(businessId) {
+  const convs = db.prepare(`SELECT c.id, c.customer_id, c.needs_human, c.needs_attention,
+      (SELECT MIN(created_at) FROM messages WHERE conversation_id = c.id) AS started_at,
+      (SELECT MAX(created_at) FROM messages WHERE conversation_id = c.id) AS last_at
+    FROM conversations c WHERE c.business_id = ? ORDER BY last_at DESC`).all(businessId);
+  const msgs = db.prepare(`SELECT role, content, created_at FROM messages WHERE conversation_id = ? AND role IN ('user', 'assistant') ORDER BY id`);
+  return convs.filter(c => c.started_at).map(c => ({ ...c, messages: msgs.all(c.id) }));
+}
+
+// Controles extra de respuesta (por negocio). catalogRows = array de filas o null.
+function setReplyGuards(businessId, { catalogRows = null, catalogGuard = false, claimsCheck = false } = {}) {
+  db.prepare('UPDATE businesses SET catalog_json = ?, catalog_guard_enabled = ?, claims_check_enabled = ? WHERE id = ?')
+    .run(catalogRows ? JSON.stringify(catalogRows) : null, catalogGuard ? 1 : 0, claimsCheck ? 1 : 0, businessId);
+}
+
 function getPlanCounts() {
-  return db.prepare('SELECT plan, COUNT(*) as count FROM businesses GROUP BY plan').all();
+  return db.prepare('SELECT plan, COUNT(*) as count FROM businesses WHERE is_demo = 0 GROUP BY plan').all();
 }
 
 // --- pending_bookings ---
@@ -2946,6 +3024,7 @@ module.exports = {
   getGlobalStats,
   getBusinessAdminMetrics,
   getPlanCounts,
+  setReplyGuards, getDemoBusinessBySlug, setDemoConfig, countDemoUserMessages, getDemoMessages, getDemoTranscripts,
   saveWabaCredentials,
   clearWabaCredentials,
   setWaPaymentConfirmed,

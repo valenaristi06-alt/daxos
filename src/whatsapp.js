@@ -2,6 +2,8 @@
 
 const { logError, getBusinessByPhoneNumberId } = require('./db');
 const { isBotMuted } = require('./pause');
+// Canal demo (demo pública): captura en memoria, nunca sale a la red. Ver src/demo-transport.js.
+const demoTransport = require('./demo-transport');
 
 // Chokepoint de pausa: último paso antes de Meta/Kapso/Baileys. Si el negocio está
 // pausado (bot_paused) o silenciado por admin (silent_until), NO se envía nada al
@@ -69,6 +71,7 @@ function getApiConfig({ provider, accessToken }) {
 }
 
 async function sendWhatsAppMessage(to, text, creds, opts) {
+  if (demoTransport.isDemoCreds(creds)) return demoTransport.deliver(to, text);
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -104,6 +107,7 @@ const VOICE_UPLOAD_MIME  = 'audio/ogg';
 const VOICE_BAILEYS_MIME = 'audio/ogg; codecs=opus';
 
 async function uploadMedia(buffer, filename, mimeType, creds) {
+  if (demoTransport.isDemoCreds(creds)) return null; // la demo es solo texto
   if (creds.provider === 'baileys') {
     // Baileys sends directly from buffer — no separate upload step.
     // Returns a sentinel that sendWhatsApp{Audio,Document,Image} detect.
@@ -130,6 +134,7 @@ async function uploadMedia(buffer, filename, mimeType, creds) {
 }
 
 async function sendWhatsAppAudio(to, mediaId, creds, opts) {
+  if (demoTransport.isDemoCreds(creds)) return { provider: 'demo', to };
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -165,6 +170,7 @@ async function sendWhatsAppAudio(to, mediaId, creds, opts) {
 }
 
 async function sendWhatsAppDocument(to, mediaId, filename, creds, opts) {
+  if (demoTransport.isDemoCreds(creds)) return { provider: 'demo', to };
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -195,6 +201,7 @@ async function sendWhatsAppDocument(to, mediaId, filename, creds, opts) {
 }
 
 async function sendWhatsAppImage(to, mediaId, caption, creds, opts) {
+  if (demoTransport.isDemoCreds(creds)) return { provider: 'demo', to };
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -223,6 +230,7 @@ async function sendWhatsAppImage(to, mediaId, caption, creds, opts) {
 }
 
 async function markAsRead(messageId, creds) {
+  if (demoTransport.isDemoCreds(creds)) return;
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
     const remoteJid = creds.remoteJid;
@@ -243,6 +251,7 @@ async function markAsRead(messageId, creds) {
 }
 
 async function sendTypingIndicator(to, creds) {
+  if (demoTransport.isDemoCreds(creds)) return;
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
     const remoteJid = creds.remoteJid;

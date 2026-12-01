@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="format-detection" content="telephone=no, email=no, address=no">
+  <title>Demo de Daxos</title>
+  <link rel="icon" href="/logodaxosnaranjanofondo.png">
+  <style>
+    :root {
+      --bg: #0a0a0a; --surface: #111111; --surface-2: #1b1b1b; --border: #1e1e1e; --border-2: #2a2a2a;
+      --text: #f0ede8; --muted: #888888; --accent: #C45C1A; --accent-dim: rgba(196, 92, 26, 0.15);
+      --sans: system-ui, -apple-system, 'Segoe UI', sans-serif; --mono: 'Courier New', ui-monospace, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.45; }
+    body { display: flex; flex-direction: column; height: 100dvh; max-width: 560px; margin: 0 auto; }
+
+    .banner { background: var(--accent); color: #fff; text-align: center; padding: 8px 14px; font-size: 13px; line-height: 1.35; flex-shrink: 0; }
+    .head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .head img { width: 22px; height: 22px; }
+    .head .brand { font-family: var(--mono); font-size: 13px; letter-spacing: 0.12em; color: var(--accent); }
+    .head button { margin-left: auto; background: none; border: 1px solid var(--border-2); color: var(--muted); border-radius: 6px; font-size: 12px; padding: 6px 10px; min-height: 32px; cursor: pointer; }
+
+    .msgs { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; }
+    .empty { margin: auto; text-align: center; color: var(--muted); font-size: 14px; max-width: 280px; }
+    .bub { max-width: 84%; padding: 9px 12px; border-radius: 14px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .bub.bot { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--border-2); border-bottom-left-radius: 4px; }
+    .bub.me { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+    .typing { align-self: flex-start; color: var(--muted); font-size: 13px; padding: 4px 2px; }
+    .typing span { display: inline-block; width: 6px; height: 6px; margin-right: 3px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+    .typing span:nth-child(2) { animation-delay: 0.2s; } .typing span:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+
+    /* Fuera de la conversación: avisos al dueño y notas del sistema. No son mensajes del bot. */
+    .notice { align-self: stretch; margin: 6px 0; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--accent-dim); font-size: 13px; }
+    .notice b { display: block; font-size: 11px; font-family: var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+    /* El aviso es una muestra: el link que trae no se puede tocar ni seleccionar. */
+    .notice div { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    .sys { align-self: center; text-align: center; color: var(--muted); font-size: 13px; padding: 6px 10px; max-width: 90%; }
+
+    .foot { flex-shrink: 0; border-top: 1px solid var(--border); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); }
+    .sugg { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+    .sugg::-webkit-scrollbar { display: none; }
+    .sugg-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .sugg button { flex-shrink: 0; background: transparent; border: 1px solid var(--border-2); color: var(--muted); border-radius: 999px; font-size: 13px; padding: 7px 12px; min-height: 34px; cursor: pointer; }
+    .row { display: flex; gap: 8px; align-items: flex-end; }
+    textarea { flex: 1; resize: none; background: var(--surface); border: 1px solid var(--border-2); border-radius: 10px; color: var(--text); font: inherit; font-size: 16px; padding: 10px 12px; max-height: 120px; min-height: 44px; }
+    textarea:focus { outline: none; border-color: var(--accent); }
+    .send { background: var(--accent); color: #fff; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; padding: 0 16px; min-height: 44px; cursor: pointer; }
+    .send:disabled, textarea:disabled { opacity: 0.5; cursor: default; }
+    .count { font-size: 11px; color: var(--muted); text-align: right; margin-top: 4px; min-height: 14px; }
+    .count.over { color: #f87171; }
+  </style>
+</head>
+<body>
+  <div class="banner" id="banner">Demo de Daxos. Simulación: no está conectada a tu Instagram.</div>
+  <div class="head">
+    <img src="/logodaxosnaranjanofondo.png" alt="">
+    <span class="brand">DAXOS</span>
+    <button type="button" id="btn-new" hidden>Empezar de nuevo</button>
+  </div>
+  <div class="msgs" id="msgs" aria-live="polite">
+    <div class="empty" id="empty">Escribí como le escribiría un cliente. Responde el asistente de Daxos con los datos cargados del negocio.</div>
+  </div>
+  <div class="foot">
+    <div class="sugg-label" id="sugg-label" hidden>Ideas para probar (tocá una y se copia abajo):</div>
+    <div class="sugg" id="sugg"></div>
+    <div class="row">
+      <textarea id="input" rows="1" placeholder="Escribí un mensaje" autocomplete="off"></textarea>
+      <button type="button" class="send" id="send">Enviar</button>
+    </div>
+    <div class="count" id="count"></div>
+  </div>
+
+  <script>
+  (function () {
+    'use strict';
+    var slug = location.pathname.split('/').filter(Boolean).pop();
+    var api = '/api/demo-chat/' + encodeURIComponent(slug);
+    var msgs = document.getElementById('msgs'), input = document.getElementById('input'), send = document.getElementById('send');
+    var count = document.getElementById('count'), empty = document.getElementById('empty'), btnNew = document.getElementById('btn-new');
+    var maxChars = 500, busy = false, closed = false;
+
+    function el(cls, text) { var d = document.createElement('div'); d.className = cls; if (text != null) d.textContent = text; return d; }
+    function scroll() { msgs.scrollTop = msgs.scrollHeight; }
+    function add(node) { if (empty) { empty.remove(); empty = null; } msgs.appendChild(node); scroll(); return node; }
+    function bubble(role, text) { btnNew.hidden = false; return add(el('bub ' + (role === 'user' ? 'me' : 'bot'), text)); }
+    function sys(text) { return add(el('sys', text)); }
+    function notice(text) {
+      var n = el('notice'); var b = document.createElement('b'); b.textContent = 'Aviso que te llegaría a vos';
+      var d = document.createElement('div'); d.textContent = text; n.appendChild(b); n.appendChild(d); return add(n);
+    }
+    function setClosed(text) { closed = true; input.disabled = true; send.disabled = true; if (text) sys(text); }
+    function refreshCount() {
+      var n = input.value.length;
+      count.textContent = n > maxChars - 100 ? n + ' / ' + maxChars : '';
+      count.className = 'count' + (n > maxChars ? ' over' : '');
+      send.disabled = busy || closed || !input.value.trim() || n > maxChars;
+      input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    }
+
+    function call(path, opts) {
+      return fetch(api + path, Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, opts || {}))
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { status: r.status, body: b }; }); });
+    }
+
+    function load() {
+      call('/state').then(function (r) {
+        if (r.status !== 200) { setClosed('Demo no encontrada.'); return; }
+        var s = r.body; maxChars = s.max_chars || 500;
+        document.getElementById('banner').textContent = 'Demo de Daxos para ' + s.business + '. Simulación: no está conectada a tu Instagram.';
+        document.title = 'Demo de Daxos para ' + s.business;
+        (s.messages || []).forEach(function (m) { bubble(m.role, m.text); });
+        var box = document.getElementById('sugg');
+        (s.suggestions || []).slice(0, 4).forEach(function (q) {
+          var b = document.createElement('button'); b.type = 'button'; b.textContent = q;
+          // Solo rellena el campo de texto: no manda nada.
+          b.onclick = function () { if (closed) return; input.value = q; refreshCount(); input.focus(); };
+          box.appendChild(b);
+        });
+        document.getElementById('sugg-label').hidden = !(s.suggestions || []).length;
+        if (s.expired) setClosed(s.notice);
+        else if (s.left <= 0) setClosed('Llegaste al máximo de mensajes de esta demo por hoy. Mañana podés seguir probando.');
+        refreshCount();
+      }).catch(function () { setClosed('No se pudo cargar la demo. Recargá la página.'); });
+    }
+
+    function submit() {
+      var text = input.value.trim();
+      if (!text || busy || closed || text.length > maxChars) return;
+      busy = true; input.value = ''; refreshCount();
+      bubble('user', text);
+      var typing = el('typing'); typing.innerHTML = '<span></span><span></span><span></span>'; add(typing);
+      call('/message', { method: 'POST', body: JSON.stringify({ message: text }) }).then(function (r) {
+        typing.remove();
+        var b = r.body || {};
+        if (r.status === 200) {
+          (b.replies || []).forEach(function (t) { bubble('assistant', t); });
+          (b.notices || []).forEach(function (t) { notice(t); });
+          if (!(b.replies || []).length) {
+            sys(b.handed_off
+              ? 'El asistente dejó esta conversación para que la siga una persona del negocio, así que ya no responde acá. Tocá "Empezar de nuevo" para probar otra conversación.'
+              : 'El asistente no respondió a este mensaje.');
+          }
+          if (b.left <= 0) setClosed('Llegaste al máximo de mensajes de esta demo por hoy. Mañana podés seguir probando.');
+        } else if (r.status === 410 || b.limit) {
+          setClosed(b.error);
+        } else {
+          sys(b.error || 'No pude responder ahora. Probá de nuevo en un momento.');
+        }
+      }).catch(function () {
+        typing.remove(); sys('No pude responder ahora. Revisá tu conexión y probá de nuevo.');
+      }).then(function () { busy = false; refreshCount(); if (!closed) input.focus(); });
+    }
+
+    send.onclick = submit;
+    input.addEventListener('input', refreshCount);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
+    btnNew.onclick = function () {
+      if (busy) return;
+      call('/new', { method: 'POST' }).then(function () { location.reload(); });
+    };
+    load();
+  })();
+  </script>
+</body>
+</html>
