@@ -44,6 +44,7 @@
     .sugg { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
     .sugg::-webkit-scrollbar { display: none; }
     .sugg-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .only-text { font-size: 11px; line-height: 1.4; color: var(--muted); margin: 0 0 8px; }
     .sugg button { flex-shrink: 0; background: transparent; border: 1px solid var(--border-2); color: var(--muted); border-radius: 999px; font-size: 13px; padding: 7px 12px; min-height: 34px; cursor: pointer; }
     .row { display: flex; gap: 8px; align-items: flex-end; }
     textarea { flex: 1; resize: none; background: var(--surface); border: 1px solid var(--border-2); border-radius: 10px; color: var(--text); font: inherit; font-size: 16px; padding: 10px 12px; max-height: 120px; min-height: 44px; }
@@ -67,6 +68,7 @@
   <div class="foot">
     <div class="sugg-label" id="sugg-label" hidden>Ideas para probar (tocá una y se copia abajo):</div>
     <div class="sugg" id="sugg"></div>
+    <p class="only-text">En esta demo se escribe solo texto. Daxos también entiende los audios, fotos y archivos que te mandan tus clientes.</p>
     <div class="row">
       <textarea id="input" rows="1" placeholder="Escribí un mensaje" autocomplete="off"></textarea>
       <button type="button" class="send" id="send">Enviar</button>
