@@ -2,6 +2,9 @@
 
 const {
   getPendingBookingsByBusiness,
+  createAppointment,
+  rescheduleAppointmentByOwner,
+  getAppointmentById,
   confirmBooking,
   rejectBooking,
   expireBooking,
@@ -94,6 +97,69 @@ function parseOwnerReply(text, booking) {
   return { action: 'confirm', slotIndex: idx, slot: booking.slots[idx] };
 }
 
+// A pending request that came from the agenda carries its slot (agenda_meta). When the owner
+// confirms it, the appointment lands in the agenda — through the same functions as any other
+// appointment, so capacity and blocked times still apply.
+// Returns { ok: true, appointmentId } or { ok: false, error } (nothing was changed).
+function _placeInAgenda(booking) {
+  let meta = null;
+  try { meta = booking.agenda_meta ? JSON.parse(booking.agenda_meta) : null; } catch (_) {}
+  if (!meta || !meta.startsAt || !meta.endsAt) return { ok: true, appointmentId: null };
+  if (new Date(meta.startsAt).getTime() < Date.now()) return { ok: false, error: 'Ese horario ya pasó. Rechazá el pedido o coordiná otro horario con el cliente.' };
+  try {
+    if (meta.kind === 'move' && meta.oldId) {
+      const old = getAppointmentById(meta.oldId);
+      if (!old || old.status !== 'confirmed') return { ok: false, error: 'El turno que el cliente quería cambiar ya no está activo.' };
+      const apt = rescheduleAppointmentByOwner({ oldId: meta.oldId, businessId: booking.business_id, serviceId: old.service_id, startsAt: meta.startsAt, endsAt: meta.endsAt });
+      return { ok: true, appointmentId: apt.id };
+    }
+    const apt = createAppointment({
+      businessId: booking.business_id, conversationId: booking.conversation_id, serviceId: meta.serviceId ?? null,
+      customerPhone: booking.customer_phone, clientName: booking.client_name, startsAt: meta.startsAt, endsAt: meta.endsAt,
+      confirmedBy: 'owner',
+    });
+    return { ok: true, appointmentId: apt.id };
+  } catch (err) {
+    if (err.message === 'SLOT_TAKEN') return { ok: false, error: 'Ese horario ya está completo en la Agenda. Rechazá el pedido o cargá el turno a mano en otro horario.' };
+    if (err.message === 'SLOT_BLOCKED') return { ok: false, error: 'Ese horario está bloqueado en la Agenda. Sacá el bloqueo o rechazá el pedido.' };
+    return { ok: false, error: 'No se pudo cargar el turno en la Agenda.' };
+  }
+}
+
+// Confirms or rejects a pending request and tells the customer. Used by the owner's WhatsApp
+// reply (code) and by the Agenda screen. On confirm, a request with a slot becomes an appointment.
+// Returns { ok, error?, appointmentId?, clientNotified }.
+async function resolveBooking({ business, booking, action, slot, waCredentials }) {
+  if (action === 'confirm') {
+    const placed = _placeInAgenda(booking);
+    if (!placed.ok) return { ok: false, error: placed.error, clientNotified: false };
+    confirmBooking(booking.id, slot);
+    let clientNotified = false;
+    if (waCredentials) {
+      await sendWhatsAppMessage(
+        booking.customer_phone,
+        `✅ Turno confirmado, ${booking.client_name}.\n\n📅 ${slot}\n📋 ${booking.reason}\n\nNos vemos entonces.`,
+        waCredentials
+      ).then(() => { clientNotified = true; })
+       .catch(err => console.error(`[booking-confirm] send-to-client ${booking.customer_phone} failed: ${err.message}`));
+    }
+    console.log(`[booking-confirm] booking=${booking.id} slot="${slot}" apt=${placed.appointmentId || '-'} business=${business.id}`);
+    return { ok: true, appointmentId: placed.appointmentId, clientNotified };
+  }
+  rejectBooking(booking.id);
+  let clientNotified = false;
+  if (waCredentials) {
+    await sendWhatsAppMessage(
+      booking.customer_phone,
+      `Hola ${booking.client_name}, lamentablemente el dueño no puede atenderte en ninguno de los horarios propuestos. Escribile directamente para coordinar otro momento.`,
+      waCredentials
+    ).then(() => { clientNotified = true; })
+     .catch(err => console.error(`[booking-reject] send-to-client ${booking.customer_phone} failed: ${err.message}`));
+  }
+  console.log(`[booking-reject] booking=${booking.id} business=${business.id}`);
+  return { ok: true, clientNotified };
+}
+
 // Called from the webhook when an incoming message is from the owner's phone.
 // Returns true if the message was consumed as a booking reply (caller should `continue`).
 // Returns false if it doesn't look like a booking reply — caller falls through to normal flow.
@@ -139,34 +205,27 @@ async function handleOwnerBookingReply({ business, ownerPhone, text, waCredentia
   }
 
   if (parsed.action === 'confirm') {
-    confirmBooking(booking.id, parsed.slot);
-    await sendWhatsAppMessage(
-      booking.customer_phone,
-      `✅ Turno confirmado, ${booking.client_name}.\n\n📅 ${parsed.slot}\n📋 ${booking.reason}\n\nNos vemos entonces.`,
-      waCredentials
-    ).catch(err => console.error(`[booking-confirm] send-to-client ${booking.customer_phone} failed: ${err.message}`));
+    const r = await resolveBooking({ business, booking, action: 'confirm', slot: parsed.slot, waCredentials });
+    if (!r.ok) {
+      await sendWhatsAppMessage(ownerPhone, `No pude confirmar el turno *${booking.slot_code}*: ${r.error}`, waCredentials)
+        .catch(err => console.error(`[booking-confirm] not-placed-to-owner failed: ${err.message}`));
+      return true;
+    }
     await sendWhatsAppMessage(
       ownerPhone,
       `✅ Confirmado. Se le avisó a ${booking.client_name} para *${parsed.slot}*.`,
       waCredentials
     ).catch(err => console.error(`[booking-confirm] confirm-to-owner failed: ${err.message}`));
-    console.log(`[booking-confirm] booking=${booking.id} slot="${parsed.slot}" client=${booking.customer_phone}`);
     return true;
   }
 
   if (parsed.action === 'reject') {
-    rejectBooking(booking.id);
-    await sendWhatsAppMessage(
-      booking.customer_phone,
-      `Hola ${booking.client_name}, lamentablemente el dueño no puede atenderte en ninguno de los horarios propuestos. Escribile directamente para coordinar otro momento.`,
-      waCredentials
-    ).catch(err => console.error(`[booking-reject] send-to-client ${booking.customer_phone} failed: ${err.message}`));
+    await resolveBooking({ business, booking, action: 'reject', waCredentials });
     await sendWhatsAppMessage(
       ownerPhone,
       `❌ Turno ${booking.slot_code} rechazado. Se le notificó a ${booking.client_name}.`,
       waCredentials
     ).catch(err => console.error(`[booking-reject] confirm-to-owner failed: ${err.message}`));
-    console.log(`[booking-reject] booking=${booking.id} client=${booking.customer_phone}`);
     return true;
   }
 
@@ -241,6 +300,7 @@ async function checkBookingTimeouts({ getCredentialsForBusiness }) {
 module.exports = {
   notifyOwnerOfBooking,
   handleOwnerBookingReply,
+  resolveBooking,
   checkBookingTimeouts,
   parseOwnerReply, // exported for unit testing
 };

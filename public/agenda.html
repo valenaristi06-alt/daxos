@@ -409,6 +409,29 @@
     #view-agenda.show-cancelled .apt-block.cancelled { display: block; }
     .apt-block.cancelled .ab-name { text-decoration: line-through; color: var(--muted); }
     .apt-block.compact { padding: 3px 7px; }
+    /* Turno que confirmó el asistente solo */
+    .btn-detail-focus { box-shadow: 0 0 0 2px var(--accent, #C45C1A); }
+    .apt-detail-hint { font-size: 13px; color: var(--muted-2); margin: 12px 0 0; }
+    .apt-block .ab-auto {
+      display: inline-block; margin-left: 6px; vertical-align: 1px;
+      font-size: 10px; font-weight: 600; letter-spacing: .02em; padding: 1px 6px; border-radius: 999px;
+      background: var(--accent, #C45C1A); color: #fff; line-height: 1.5;
+    }
+    /* Pedidos por confirmar y horarios bloqueados */
+    .agenda-requests { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--accent, #C45C1A); border-radius: 10px; background: var(--surface, transparent); }
+    .agenda-requests h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+    .agenda-req-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
+    .agenda-req-row:first-of-type { border-top: 0; }
+    .agenda-req-info { flex: 1 1 200px; min-width: 0; }
+    .agenda-req-info small { display: block; color: var(--muted-2); }
+    .agenda-req-actions { display: flex; gap: 6px; }
+    .btn-mini { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border-2); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; min-height: 32px; }
+    .btn-mini.primary { background: var(--accent, #C45C1A); border-color: var(--accent, #C45C1A); color: #fff; }
+    .day-blocks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 12px; }
+    .day-block-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border: 1px dashed var(--border-2); border-radius: 8px; color: var(--text-secondary, var(--muted-2)); }
+    .day-block-chip button { border: 0; background: transparent; color: var(--muted-2); cursor: pointer; font-size: 12px; text-decoration: underline; padding: 2px 4px; }
+    .modal .field-row { display: flex; gap: 10px; }
+    .modal .field-row .field { flex: 1; }
     .apt-block.compact .ab-svc { display: none; }
     .apt-block .ab-time { font-size: 10px; color: var(--muted-2); font-family: var(--mono); }
     .apt-block .ab-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
@@ -1188,6 +1211,9 @@
       <!-- Subtitle -->
       <p id="agenda-subtitle" class="agenda-subtitle-bar">Cargando...</p>
 
+      <!-- Pedidos de turno que el asistente no confirmó solo: los confirma el dueño -->
+      <div id="agenda-requests" class="agenda-requests" style="display:none"></div>
+
       <!-- Week strip (mobile day view only) -->
       <div class="week-strip-wrap" id="week-strip-wrap" style="display:none">
         <div class="week-strip" id="week-strip" role="group" aria-label="Días de la semana"></div>
@@ -1231,6 +1257,8 @@
 
           <!-- Day view -->
           <div id="view-day-content">
+            <!-- Horarios bloqueados del día: ahí el asistente no da turnos -->
+            <div id="day-blocks" class="day-blocks"></div>
             <div class="timeline-wrap" id="timeline-wrap">
               <div class="timeline" id="timeline"></div>
             </div>
@@ -1369,6 +1397,33 @@
   </div>
 </div>
 
+<!-- Modal: bloquear horario -->
+<div class="modal-backdrop" id="block-backdrop"></div>
+<div class="modal" id="block-modal" role="dialog" aria-modal="true" aria-labelledby="block-title">
+  <div class="modal-header">
+    <span class="modal-title" id="block-title">Bloquear horario</span>
+    <button class="detail-close-btn" id="block-close" aria-label="Cerrar" type="button">&#215;</button>
+  </div>
+  <p style="font-size:13px;color:var(--muted-2);margin:-8px 0 14px">En ese horario el asistente no ofrece ni confirma turnos. Los turnos que ya estaban no se tocan.</p>
+  <div class="field">
+    <label for="b-date">Día</label>
+    <input type="date" id="b-date" />
+  </div>
+  <div class="field-row">
+    <div class="field"><label for="b-from">Desde</label><input type="time" id="b-from" step="900" /></div>
+    <div class="field"><label for="b-to">Hasta</label><input type="time" id="b-to" step="900" /></div>
+  </div>
+  <div class="field">
+    <label for="b-reason">Motivo (solo lo ves vos)</label>
+    <input type="text" id="b-reason" maxlength="120" placeholder="Ej: médico, feriado" />
+  </div>
+  <div id="block-error" class="modal-error"></div>
+  <div class="modal-actions">
+    <button type="button" class="btn-modal-cancel" id="block-cancel">Cancelar</button>
+    <button type="button" class="btn-modal-save" id="block-save">Bloquear</button>
+  </div>
+</div>
+
 <script>
 'use strict';
 document.getElementById('btn-retry').addEventListener('click', () => window.location.reload());
@@ -1398,10 +1453,12 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
   // ── Auth + Business in parallel ───────────────────────────────────────────
   const [meRes, bizRes] = await Promise.all([fetch('/auth/me'), fetch('/api/business')]);
-  if (!meRes.ok) { window.location.href = '/login.html'; return; }
+  // Sin sesión: al login, y de vuelta a esta misma pantalla (con el turno del aviso, si vino de un link).
+  const _loginUrl = '/login.html' + (location.search ? '?next=' + encodeURIComponent(location.pathname + location.search) : '');
+  if (!meRes.ok) { window.location.href = _loginUrl; return; }
 
   const biz = bizRes.ok ? await bizRes.json() : null;
-  if (!biz) { window.location.href = '/login.html'; return; }
+  if (!biz) { window.location.href = _loginUrl; return; }
 
   // Update localStorage with real value
   try { localStorage.setItem('daxos_agenda_ok', biz.agenda_plan_ok ? '1' : '0'); } catch (_) {}
@@ -1700,11 +1757,13 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       const heightPx = Math.max(20, (endFrac - startFrac) * PX_H - 2);
       const compact  = heightPx < 40;
       const div = document.createElement('div');
-      div.className = 'apt-block' + (apt.status === 'cancelled' ? ' cancelled' : '') + (compact ? ' compact' : '');
+      div.className = 'apt-block' + (apt.status === 'cancelled' ? ' cancelled' : '') + (compact ? ' compact' : '')
+        + (apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? ' by-bot' : '');
       div.style.cssText = `top:${topPx}px;height:${heightPx}px`;
+      const autoTag = apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? '<span class="ab-auto">Asistente</span>' : '';
       div.innerHTML = compact
-        ? `<div class="ab-name">${startTime} ${apt.client_name || formatPhone(apt.customer_phone)}</div>`
-        : `<div class="ab-time">${startTime}</div>
+        ? `<div class="ab-name">${startTime} ${apt.client_name || formatPhone(apt.customer_phone)}${autoTag}</div>`
+        : `<div class="ab-time">${startTime}${autoTag}</div>
            <div class="ab-name">${apt.client_name || formatPhone(apt.customer_phone)}</div>
            ${apt.service_name ? `<div class="ab-svc">${apt.service_name}</div>` : ''}`;
       div.addEventListener('click', () => openSheet(apt));
@@ -2022,6 +2081,91 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
     // Render mini cal (desktop only, but run always — it's a no-op if element is hidden)
     await renderMiniCal(miniCalYear, miniCalMonth);
+    renderDayBlocks(dateStr).catch(() => {});
+    renderRequests().catch(() => {});
+  }
+
+  // ── Horarios bloqueados ───────────────────────────────────────────────────
+  async function renderDayBlocks(dateStr) {
+    const el = document.getElementById('day-blocks');
+    if (!el) return;
+    let blocks = [];
+    try { const r = await fetch(`/api/agenda/blocks?from=${dateStr}&to=${dateStr}`); if (r.ok) blocks = await r.json(); } catch (_) {}
+    if (dateStr !== currentDate) return;
+    const hhmm = (iso) => (mvdDateOfUtc(iso) === dateStr ? utcToMvdHHMM(iso) : (iso < `${dateStr}T12:00:00.000Z` ? '00:00' : '24:00'));
+    el.innerHTML = blocks.map(b => `<span class="day-block-chip">Bloqueado ${hhmm(b.starts_at)}–${hhmm(b.ends_at)}${b.reason ? ' · ' + escNotice(b.reason) : ''}<button type="button" data-block="${b.id}">Quitar</button></span>`).join('')
+      + (dateStr >= today ? '<button type="button" class="btn-mini" id="btn-block-add">Bloquear horario</button>' : '');
+    el.querySelectorAll('[data-block]').forEach(btn => btn.addEventListener('click', async () => {
+      const r = await fetch(`/api/agenda/blocks/${btn.dataset.block}`, { method: 'DELETE' });
+      if (r.ok) { showToast('Bloqueo quitado. Ese horario vuelve a estar disponible.', 'success'); renderDayBlocks(currentDate); }
+      else showToast('No se pudo quitar el bloqueo.', 'error');
+    }));
+    document.getElementById('btn-block-add')?.addEventListener('click', openBlockModal);
+  }
+  function openBlockModal() {
+    document.getElementById('b-date').value = currentDate;
+    document.getElementById('b-date').min = today;
+    document.getElementById('b-from').value = '';
+    document.getElementById('b-to').value = '';
+    document.getElementById('b-reason').value = '';
+    document.getElementById('block-error').style.display = 'none';
+    document.getElementById('block-backdrop').classList.add('open');
+    document.getElementById('block-modal').classList.add('open');
+  }
+  function closeBlockModal() {
+    document.getElementById('block-backdrop').classList.remove('open');
+    document.getElementById('block-modal').classList.remove('open');
+  }
+  ['block-close', 'block-cancel', 'block-backdrop'].forEach(id => document.getElementById(id).addEventListener('click', closeBlockModal));
+  document.getElementById('block-save').addEventListener('click', async () => {
+    const errEl = document.getElementById('block-error');
+    const body = { date: document.getElementById('b-date').value, from: document.getElementById('b-from').value,
+      to: document.getElementById('b-to').value, reason: document.getElementById('b-reason').value };
+    const btn = document.getElementById('block-save');
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/agenda/blocks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { errEl.textContent = d.error || 'No se pudo bloquear.'; errEl.style.display = 'block'; return; }
+      closeBlockModal();
+      showToast(d.appointments_inside
+        ? `Horario bloqueado. Ojo: ya había ${d.appointments_inside} turno${d.appointments_inside === 1 ? '' : 's'} ahí y sigue${d.appointments_inside === 1 ? '' : 'n'} en pie.`
+        : 'Horario bloqueado.', 'success');
+      if (body.date !== currentDate) await navigateTo(body.date); else renderDayBlocks(currentDate);
+    } catch (_) {
+      errEl.textContent = 'Sin conexión. Probá de nuevo.'; errEl.style.display = 'block';
+    } finally { btn.disabled = false; }
+  });
+
+  // ── Pedidos por confirmar (lo que el asistente no confirmó solo) ───────────
+  async function renderRequests() {
+    const el = document.getElementById('agenda-requests');
+    if (!el) return;
+    let reqs = [];
+    try { const r = await fetch('/api/agenda/requests'); if (r.ok) reqs = await r.json(); } catch (_) {}
+    if (!reqs.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = '';
+    el.innerHTML = `<h3>Pedidos de turno por confirmar (${reqs.length})</h3>` + reqs.map(q => `
+      <div class="agenda-req-row">
+        <div class="agenda-req-info"><strong>${escNotice(q.client_name)}</strong> · ${escNotice(q.reason)}
+          <small>${escNotice(q.slots.join(' / '))} · ${formatPhone(q.customer_phone)}${q.starts_at ? '' : ' · sin horario fijo: coordinalo y cargalo a mano'}</small></div>
+        <div class="agenda-req-actions">
+          ${q.starts_at ? `<button type="button" class="btn-mini primary" data-req="${q.id}" data-act="confirm">Confirmar</button>` : `<button type="button" class="btn-mini primary" data-req="${q.id}" data-act="confirm">Ya lo coordiné</button>`}
+          <button type="button" class="btn-mini" data-req="${q.id}" data-act="reject">Rechazar</button>
+        </div>
+      </div>`).join('');
+    el.querySelectorAll('[data-req]').forEach(btn => btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const r = await fetch(`/api/agenda/requests/${btn.dataset.req}/${btn.dataset.act}`, { method: 'POST' }).catch(() => null);
+      const d = r ? await r.json().catch(() => ({})) : {};
+      if (!r || !r.ok) { showToast(d.error || 'No se pudo guardar.', 'error'); btn.disabled = false; return; }
+      showToast(btn.dataset.act === 'confirm'
+        ? (d.client_notified ? 'Confirmado. Le avisamos al cliente.' : 'Confirmado. No pudimos avisarle al cliente por WhatsApp: avisale vos.')
+        : (d.client_notified ? 'Rechazado. Le avisamos al cliente.' : 'Rechazado. No pudimos avisarle al cliente por WhatsApp: avisale vos.'),
+        d.client_notified ? 'success' : 'error');
+      await navigateTo(currentDate);
+      await updateSubtitle();
+    }));
   }
 
   // ── Initial render ────────────────────────────────────────────────────────
@@ -2112,6 +2256,8 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
   // ── Aviso al cliente que no salió (ventana de 24 h de WhatsApp, etc.) ─────
   // Nunca en silencio: el dueño ve el motivo y el texto exacto para mandarlo él.
+  // The page calls showToast(msg, 'success' | 'error'); toast.js only defines toast(msg, 'ok' | 'err').
+  function showToast(msg, type) { toast(msg, type === 'error' ? 'err' : 'ok'); }
   function escNotice(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function showClientNoticeFailed(aptId, notice) {
     if (!notice || notice.sent) return;
@@ -2155,6 +2301,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       ${apt.service_name ? `<div class="apt-detail-row"><span class="apt-detail-label">Servicio</span><span class="apt-detail-val">${apt.service_name}</span></div>` : ''}
       <div class="apt-detail-row"><span class="apt-detail-label">Hora</span><span class="apt-detail-val">${utcToMvdHHMM(apt.starts_at)} – ${utcToMvdHHMM(apt.ends_at)}</span></div>
       <div class="apt-detail-row"><span class="apt-detail-label">Estado</span><span class="apt-detail-val"><span class="status-chip ${isConfirmed ? 'confirmed' : 'cancelled'}">${isConfirmed ? '✓ Confirmado' : '✗ Cancelado'}</span></span></div>
+      ${apt.confirmed_by ? `<div class="apt-detail-row"><span class="apt-detail-label">Lo confirmó</span><span class="apt-detail-val">${apt.confirmed_by === 'bot' ? 'El asistente, solo' : 'Vos'}</span></div>` : ''}
       ${notifyOk ? `<div class="apt-detail-row"><span class="apt-detail-label">Aviso WA</span><span class="apt-detail-val" style="color:#2a9966">✓ Enviado</span></div>` : ''}
       ${isConfirmed ? `
         <div class="apt-detail-actions">
@@ -2606,6 +2753,39 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         </div>
       `).join('');
   }
+
+  // ── Link del aviso al dueño: /agenda.html?turno=ID&accion=cancelar|mover ────
+  // Abrir el link NUNCA cambia nada por sí solo (WhatsApp abre los links para armar la vista
+  // previa). Solo muestra el turno, con sesión del dueño; cancelar o mover pide un toque en el
+  // botón (y cancelar, además, la confirmación). Todo cambio es un PATCH desde un botón.
+  try {
+    const qs = new URLSearchParams(location.search);
+    const turnoId = Number(qs.get('turno'));
+    if (turnoId) {
+      history.replaceState(null, '', location.pathname);
+      const r = await fetch(`/api/agenda/appointments/${turnoId}`);
+      if (!r.ok) showToast('No encontré ese turno.', 'error');
+      else {
+        const apt = await r.json();
+        setView('day');
+        await navigateTo(mvdDateOfUtc(apt.starts_at));
+        openSheet(apt);
+        const accion = qs.get('accion');
+        if (apt.status !== 'confirmed') showToast('Ese turno ya estaba cancelado.', 'error');
+        else if (accion === 'mover' || accion === 'cancelar') {
+          const btn = document.getElementById(accion === 'mover' ? 'btn-detail-move' : 'btn-detail-cancel');
+          if (btn) {
+            btn.classList.add('btn-detail-focus');
+            btn.focus({ preventScroll: true });
+            const hint = document.createElement('p');
+            hint.className = 'apt-detail-hint';
+            hint.textContent = accion === 'mover' ? 'Tocá "Mover" para elegir el horario nuevo.' : 'Tocá "Cancelar turno" para cancelarlo. Todavía no se cambió nada.';
+            btn.closest('.apt-detail-actions')?.before(hint);
+          }
+        }
+      }
+    }
+  } catch (err) { console.error('[agenda] deep link failed:', err); }
 
 })().catch(err => {
   console.error('[agenda] fatal error:', err);

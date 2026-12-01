@@ -1095,6 +1095,96 @@ db.exec(`
     }
   }
 
+  // ── Migration 042: agenda — the assistant confirms on its own (level 2) ──
+  // - businesses.agenda_auto_confirm: NULL = never chosen, 1 = the assistant confirms appointments on
+  //   its own, 0 = every request stays pending until the owner confirms (level 1).
+  // - businesses.agenda_legacy: 1 for businesses that ALREADY had the agenda on when this migration
+  //   ran. While agenda_auto_confirm is NULL they keep the previous flow untouched; nothing is turned
+  //   on for them.
+  // - businesses.agenda_capacity: how many appointments fit at the same time (default 1 = as before).
+  // - agenda_blocks: time ranges the owner blocked (no appointment can be given inside).
+  // - agenda_appointments.confirmed_by: 'bot' | 'owner' (NULL = before this migration).
+  // - pending_bookings.agenda_meta: structured slot of a pending request, so that when the owner
+  //   confirms it the appointment lands in the agenda.
+  // - Overlap triggers of 039 become capacity-aware: an appointment is rejected only when the
+  //   business is already at capacity at some moment of its range, or the range touches a block.
+  //   With capacity 1 the rule is exactly the one of 039.
+  if (!applied('042_agenda_auto_confirm')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('agenda_auto_confirm')) db.exec('ALTER TABLE businesses ADD COLUMN agenda_auto_confirm INTEGER');
+      if (!cols.includes('agenda_capacity'))     db.exec('ALTER TABLE businesses ADD COLUMN agenda_capacity INTEGER NOT NULL DEFAULT 1');
+      if (!cols.includes('agenda_legacy')) {
+        db.exec('ALTER TABLE businesses ADD COLUMN agenda_legacy INTEGER NOT NULL DEFAULT 0');
+        db.exec('UPDATE businesses SET agenda_legacy = 1 WHERE agenda_enabled = 1');
+      }
+      const aptCols = db.prepare('PRAGMA table_info(agenda_appointments)').all().map(c => c.name);
+      if (aptCols.length && !aptCols.includes('confirmed_by')) db.exec('ALTER TABLE agenda_appointments ADD COLUMN confirmed_by TEXT');
+      const pbCols = db.prepare('PRAGMA table_info(pending_bookings)').all().map(c => c.name);
+      if (pbCols.length && !pbCols.includes('agenda_meta')) db.exec('ALTER TABLE pending_bookings ADD COLUMN agenda_meta TEXT');
+
+      const full = (excl) => `
+        NEW.status = 'confirmed' AND EXISTS (
+          SELECT 1 FROM (
+            SELECT NEW.starts_at AS p
+            UNION
+            SELECT a.starts_at FROM agenda_appointments a
+            WHERE a.business_id = NEW.business_id AND a.status = 'confirmed' ${excl ? 'AND a.id != NEW.id' : ''}
+              AND a.starts_at > NEW.starts_at AND a.starts_at < NEW.ends_at
+          ) pts
+          WHERE (
+            SELECT COUNT(*) FROM agenda_appointments b
+            WHERE b.business_id = NEW.business_id AND b.status = 'confirmed' ${excl ? 'AND b.id != NEW.id' : ''}
+              AND b.starts_at <= pts.p AND b.ends_at > pts.p
+          ) >= (SELECT COALESCE(MAX(agenda_capacity), 1) FROM businesses WHERE id = NEW.business_id)
+        )`;
+      const blocked = `
+        NEW.status = 'confirmed' AND EXISTS (
+          SELECT 1 FROM agenda_blocks k
+          WHERE k.business_id = NEW.business_id AND k.starts_at < NEW.ends_at AND k.ends_at > NEW.starts_at
+        )`;
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agenda_blocks (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+          starts_at   TEXT NOT NULL,
+          ends_at     TEXT NOT NULL,
+          reason      TEXT,
+          created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+          CHECK (ends_at > starts_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_agenda_blocks_biz ON agenda_blocks (business_id, starts_at);
+
+        -- Was UNIQUE (one appointment per start time). With capacity > 1 two appointments may start
+        -- together; the capacity triggers below are the rule now.
+        DROP INDEX IF EXISTS idx_apt_biz_start;
+        CREATE INDEX IF NOT EXISTS idx_apt_biz_start ON agenda_appointments (business_id, starts_at);
+
+        DROP TRIGGER IF EXISTS trg_apt_no_overlap_insert;
+        DROP TRIGGER IF EXISTS trg_apt_no_overlap_update;
+
+        CREATE TRIGGER IF NOT EXISTS trg_apt_capacity_insert
+        BEFORE INSERT ON agenda_appointments
+        BEGIN
+          SELECT RAISE(ABORT, 'SLOT_BLOCKED') WHERE ${blocked};
+          SELECT RAISE(ABORT, 'SLOT_TAKEN') WHERE ${full(false)};
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_apt_capacity_update
+        BEFORE UPDATE OF starts_at, ends_at, status, business_id ON agenda_appointments
+        BEGIN
+          SELECT RAISE(ABORT, 'SLOT_BLOCKED') WHERE ${blocked};
+          SELECT RAISE(ABORT, 'SLOT_TAKEN') WHERE ${full(true)};
+        END;
+      `);
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('042_agenda_auto_confirm');
+      const legacy = db.prepare('SELECT COUNT(*) AS n FROM businesses WHERE agenda_legacy = 1').get().n;
+      console.log(`[migration 042] agenda auto-confirm, capacity and blocks ready; businesses that already had the agenda on (left untouched): ${legacy}`);
+    } catch (e) {
+      console.error('[migration 042] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -2433,7 +2523,7 @@ function generateBookingCode() {
   ).join('');
 }
 
-function createBooking({ businessId, conversationId, customerPhone, clientName, reason, slots }) {
+function createBooking({ businessId, conversationId, customerPhone, clientName, reason, slots, agendaMeta = null }) {
   // slots: string[] — up to 3 free-text options the client proposed
   let code;
   let attempts = 0;
@@ -2445,9 +2535,10 @@ function createBooking({ businessId, conversationId, customerPhone, clientName, 
 
   const result = db.prepare(`
     INSERT INTO pending_bookings
-      (business_id, conversation_id, customer_phone, client_name, reason, slots, slot_code)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(businessId, conversationId, customerPhone, clientName, reason, JSON.stringify(slots), code);
+      (business_id, conversation_id, customer_phone, client_name, reason, slots, slot_code, agenda_meta)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(businessId, conversationId, customerPhone, clientName, reason, JSON.stringify(slots), code,
+    agendaMeta ? JSON.stringify(agendaMeta) : null);
 
   console.log(`[booking] created id=${result.lastInsertRowid} code=${code} business=${businessId} customer=${customerPhone}`);
   return getBookingById(result.lastInsertRowid);
@@ -2571,6 +2662,51 @@ function getUpcomingAppointmentsForPhone(businessId, customerPhone) {
   `).all(businessId, customerPhone, now);
 }
 
+// How many appointments fit at the same time (Configuración → Turnos). 1 = one at a time.
+function getAgendaCapacity(businessId) {
+  const row = db.prepare('SELECT agenda_capacity FROM businesses WHERE id = ?').get(businessId);
+  const n = Number(row?.agenda_capacity);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+function getAgendaBlocksInRange(businessId, fromUtc, toUtc) {
+  return db.prepare(`
+    SELECT id, starts_at, ends_at, reason FROM agenda_blocks
+    WHERE business_id = ? AND starts_at < ? AND ends_at > ?
+    ORDER BY starts_at
+  `).all(businessId, toUtc, fromUtc);
+}
+
+function createAgendaBlock(businessId, { startsAt, endsAt, reason = null }) {
+  const r = db.prepare('INSERT INTO agenda_blocks (business_id, starts_at, ends_at, reason) VALUES (?, ?, ?, ?)')
+    .run(businessId, startsAt, endsAt, reason || null);
+  return db.prepare('SELECT id, starts_at, ends_at, reason FROM agenda_blocks WHERE id = ?').get(r.lastInsertRowid);
+}
+
+function deleteAgendaBlock(id, businessId) {
+  return db.prepare('DELETE FROM agenda_blocks WHERE id = ? AND business_id = ?').run(id, businessId).changes > 0;
+}
+
+// Throws SLOT_BLOCKED / SLOT_TAKEN when [startsAt, endsAt) cannot take one more confirmed
+// appointment: it touches a blocked range, or the business is already at capacity at some moment
+// of the range. Same rule as the triggers of migration 042 (those are the last line of defence).
+function assertSlotAvailable(businessId, startsAt, endsAt, excludeId = null) {
+  const block = db.prepare(`
+    SELECT id FROM agenda_blocks WHERE business_id = ? AND starts_at < ? AND ends_at > ?
+  `).get(businessId, endsAt, startsAt);
+  if (block) throw Object.assign(new Error('SLOT_BLOCKED'), { blockId: block.id });
+  const overlapping = db.prepare(`
+    SELECT id, starts_at, ends_at FROM agenda_appointments
+    WHERE business_id = ? AND status = 'confirmed' AND starts_at < ? AND ends_at > ? AND id != ?
+  `).all(businessId, endsAt, startsAt, excludeId ?? -1);
+  const capacity = getAgendaCapacity(businessId);
+  const points = [startsAt, ...overlapping.map(a => a.starts_at).filter(p => p > startsAt)];
+  for (const p of points) {
+    const busy = overlapping.filter(a => a.starts_at <= p && a.ends_at > p);
+    if (busy.length >= capacity) throw Object.assign(new Error('SLOT_TAKEN'), { conflictId: busy[0].id });
+  }
+}
+
 function getConfirmedAppointmentsInRange(businessId, fromUtc, toUtc) {
   return db.prepare(`
     SELECT id, starts_at, ends_at FROM agenda_appointments
@@ -2593,26 +2729,17 @@ function getAppointmentsForBusiness(businessId, fromUtc, toUtc) {
 
 const createAppointment = db.transaction(({
   businessId, conversationId, serviceId, customerPhone,
-  clientName, notes, startsAt, endsAt,
+  clientName, notes, startsAt, endsAt, confirmedBy = null,
 }) => {
-  const conflict = db.prepare(`
-    SELECT id FROM agenda_appointments
-    WHERE business_id = ? AND status = 'confirmed'
-      AND starts_at < ? AND ends_at > ?
-  `).get(businessId, endsAt, startsAt);
-  if (conflict) {
-    const err = new Error('SLOT_TAKEN');
-    err.conflictId = conflict.id;
-    throw err;
-  }
+  assertSlotAvailable(businessId, startsAt, endsAt);
   const r = db.prepare(`
     INSERT INTO agenda_appointments
       (business_id, conversation_id, service_id, customer_phone,
-       client_name, notes, starts_at, ends_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       client_name, notes, starts_at, ends_at, confirmed_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     businessId, conversationId ?? null, serviceId ?? null, customerPhone,
-    clientName ?? null, notes ?? null, startsAt, endsAt,
+    clientName ?? null, notes ?? null, startsAt, endsAt, confirmedBy ?? null,
   );
   console.log(`[agenda] created id=${r.lastInsertRowid} biz=${businessId} phone=${customerPhone} starts=${startsAt}`);
   return getAppointmentById(r.lastInsertRowid);
@@ -2633,7 +2760,7 @@ function cancelAppointment(id, cancelledBy, reason = null) {
 
 const rescheduleAppointment = db.transaction(({
   oldId, businessId, customerPhone, conversationId, serviceId,
-  clientName, notes, startsAt, endsAt,
+  clientName, notes, startsAt, endsAt, confirmedBy = null,
 }) => {
   const old = db.prepare(`
     SELECT id FROM agenda_appointments
@@ -2642,15 +2769,7 @@ const rescheduleAppointment = db.transaction(({
   if (!old) {
     throw Object.assign(new Error('APPOINTMENT_NOT_FOUND'), { appointmentId: oldId });
   }
-  const conflict = db.prepare(`
-    SELECT id FROM agenda_appointments
-    WHERE business_id = ? AND status = 'confirmed'
-      AND starts_at < ? AND ends_at > ?
-      AND id != ?
-  `).get(businessId, endsAt, startsAt, oldId);
-  if (conflict) {
-    throw Object.assign(new Error('SLOT_TAKEN'), { conflictId: conflict.id });
-  }
+  assertSlotAvailable(businessId, startsAt, endsAt, oldId);
   // Free the old slot first, then book the new one (same transaction: if the insert fails, the old one
   // stays confirmed). This way the new time may overlap the appointment being moved (e.g. 10:00 → 10:15).
   db.prepare(`
@@ -2662,11 +2781,11 @@ const rescheduleAppointment = db.transaction(({
   const r = db.prepare(`
     INSERT INTO agenda_appointments
       (business_id, conversation_id, service_id, customer_phone,
-       client_name, notes, starts_at, ends_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       client_name, notes, starts_at, ends_at, confirmed_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     businessId, conversationId ?? null, serviceId ?? null, customerPhone,
-    clientName ?? null, notes ?? null, startsAt, endsAt,
+    clientName ?? null, notes ?? null, startsAt, endsAt, confirmedBy ?? null,
   );
   console.log(`[agenda] rescheduled oldId=${oldId} → newId=${r.lastInsertRowid} biz=${businessId}`);
   return getAppointmentById(r.lastInsertRowid);
@@ -2674,6 +2793,30 @@ const rescheduleAppointment = db.transaction(({
 
 function setAgendaEnabled(businessId, enabled) {
   db.prepare('UPDATE businesses SET agenda_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, businessId);
+}
+
+// First activation of the agenda: the assistant confirms on its own by default. Businesses that
+// already had the agenda on before migration 042 (agenda_legacy) are never switched from here.
+function applyAgendaActivationDefaults(businessId) {
+  return db.prepare(`
+    UPDATE businesses SET agenda_auto_confirm = 1
+    WHERE id = ? AND agenda_auto_confirm IS NULL AND agenda_legacy = 0
+  `).run(businessId).changes > 0;
+}
+
+function setAgendaAutoConfirm(businessId, enabled) {
+  db.prepare('UPDATE businesses SET agenda_auto_confirm = ? WHERE id = ?').run(enabled ? 1 : 0, businessId);
+}
+
+function setAgendaCapacity(businessId, capacity) {
+  db.prepare('UPDATE businesses SET agenda_capacity = ? WHERE id = ?').run(capacity, businessId);
+}
+
+function setAgendaServiceDuration(serviceId, businessId, durationMin) {
+  return db.prepare(`
+    UPDATE agenda_services SET duration_min = ?, updated_at = datetime('now')
+    WHERE id = ? AND business_id = ? AND active = 1
+  `).run(durationMin, serviceId, businessId).changes > 0;
 }
 
 function setAgendaCancelMinBefore(businessId, minutes) {
@@ -2690,12 +2833,7 @@ const rescheduleAppointmentByOwner = db.transaction(({
   `).get(oldId, businessId);
   if (!old) throw Object.assign(new Error('APPOINTMENT_NOT_FOUND'), { appointmentId: oldId });
 
-  const conflict = db.prepare(`
-    SELECT id FROM agenda_appointments
-    WHERE business_id = ? AND status = 'confirmed'
-      AND starts_at < ? AND ends_at > ? AND id != ?
-  `).get(businessId, endsAt, startsAt, oldId);
-  if (conflict) throw Object.assign(new Error('SLOT_TAKEN'), { conflictId: conflict.id });
+  assertSlotAvailable(businessId, startsAt, endsAt, oldId);
 
   // Same order as rescheduleAppointment: free the old slot, then book the new one (one transaction).
   db.prepare(`
@@ -2707,14 +2845,25 @@ const rescheduleAppointmentByOwner = db.transaction(({
 
   const r = db.prepare(`
     INSERT INTO agenda_appointments
-      (business_id, conversation_id, service_id, customer_phone, client_name, notes, starts_at, ends_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (business_id, conversation_id, service_id, customer_phone, client_name, notes, starts_at, ends_at, confirmed_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'owner')
   `).run(businessId, old.conversation_id ?? null, serviceId ?? null, old.customer_phone,
     old.client_name ?? null, old.notes ?? null, startsAt, endsAt);
 
   console.log(`[agenda] owner-rescheduled oldId=${oldId} → newId=${r.lastInsertRowid} biz=${businessId}`);
   return getAppointmentById(r.lastInsertRowid);
 });
+
+// The customer said their name: put it on their upcoming appointments that have no name or that
+// carry the previous one (e.g. the WhatsApp profile name). A name the owner typed by hand that is
+// different is left alone.
+function setUpcomingAppointmentsClientName(businessId, customerPhone, name, previousName = null) {
+  return db.prepare(`
+    UPDATE agenda_appointments SET client_name = ?, updated_at = datetime('now')
+    WHERE business_id = ? AND customer_phone = ? AND status = 'confirmed' AND starts_at > ?
+      AND (client_name IS NULL OR client_name = '' OR client_name = ?)
+  `).run(name, businessId, customerPhone, new Date().toISOString(), previousName ?? '').changes;
+}
 
 function updateAppointmentNotification(id, fields = {}) {
   const { clientNotifiedAt, ownerNotifiedAt, waNotifyStatus, waNotifyReason, reminderSentAt } = fields;
@@ -3052,6 +3201,9 @@ module.exports = {
   cancelBooking,
   expireBooking,
   // agenda
+  getAgendaCapacity, getAgendaBlocksInRange, createAgendaBlock, deleteAgendaBlock, assertSlotAvailable,
+  setUpcomingAppointmentsClientName,
+  applyAgendaActivationDefaults, setAgendaAutoConfirm, setAgendaCapacity, setAgendaServiceDuration,
   createAgendaService,
   getAgendaServices,
   getAgendaServiceById,

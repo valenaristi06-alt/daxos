@@ -16,7 +16,7 @@ kill_ports() {
 
 cleanup_dbs() {
   rm -rf /tmp/test-agenda-access /tmp/test-agenda-activation /tmp/test-agenda-api \
-         /tmp/test-agenda-assistant /tmp/test-agenda-booking-direct /tmp/test-agenda-booking-e2e \
+         /tmp/test-agenda-assistant /tmp/test-agenda-auto /tmp/test-agenda-booking-direct /tmp/test-agenda-booking-e2e \
          /tmp/test-agenda-booking-server /tmp/test-agenda-db /tmp/test-agenda-db-partial /tmp/test-agenda-overlap /tmp/test-agenda-overlap-legacy \
          /tmp/test-agenda-panel /tmp/test-agenda-slots /tmp/test-billing /tmp/test-cortes-bot \
          /tmp/test-excluded-contacts /tmp/test-harness-sec /tmp/test-kapso-image /tmp/test-lote3 \
@@ -100,6 +100,7 @@ run_suite "test-agenda-db"           "scripts/test-agenda-db.js"
 run_suite "test-agenda-slots"        "scripts/test-agenda-slots.js"
 run_suite "test-agenda-overlap"      "scripts/test-agenda-overlap.js"
 run_suite "test-agenda-assistant"    "scripts/test-agenda-assistant.js"
+run_suite "test-agenda-auto"         "scripts/test-agenda-auto.js"
 run_suite "test-agenda-panel"        "scripts/test-agenda-panel.js"
 run_suite "test-agenda-api"          "scripts/test-agenda-api.js"
 run_suite "test-agenda-booking"      "scripts/test-agenda-booking.js"

@@ -170,6 +170,7 @@ function buildSources({ business = {}, runtimeCtx = null, bookingState = null, h
     const ag = rc.agenda;
     for (const s of ag.services || []) push(`${s.name} ${s.duration} min`);
     push(ag.maxDate); push(ag.appointmentsText); push(ag.slotsText); push(ag.clientName); push(ag.cancelText);
+    push(ag.slotFactsText);
     if (ag.selectedService) push(ag.selectedService.name);
   }
   if (bookingState) { push(bookingState.name); push(bookingState.reason); push(JSON.stringify(bookingState.slots || '')); }

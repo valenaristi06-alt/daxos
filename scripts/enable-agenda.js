@@ -10,7 +10,7 @@
  *   node scripts/enable-agenda.js --id=5 --disable      # disable single
  */
 
-const { getAllBusinesses, getBusinessById, setAgendaEnabled } = require('../src/db');
+const { getAllBusinesses, getBusinessById, setAgendaEnabled, applyAgendaActivationDefaults } = require('../src/db');
 
 const args   = process.argv.slice(2);
 const disable = args.includes('--disable');
@@ -46,6 +46,8 @@ for (const b of targets) {
     continue;
   }
   setAgendaEnabled(b.id, target);
+  // First activation: the assistant confirms on its own by default (same as the panel).
+  if (target) applyAgendaActivationDefaults(b.id);
   console.log(`  SET   business_id=${b.id} "${b.name}" → agenda_enabled=${target}`);
   changed++;
 }

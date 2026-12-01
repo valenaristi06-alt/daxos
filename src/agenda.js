@@ -1,6 +1,6 @@
 'use strict';
 
-const { getConfirmedAppointmentsInRange } = require('./db');
+const { getConfirmedAppointmentsInRange, getAgendaBlocksInRange, getAgendaCapacity } = require('./db');
 
 const TZ            = 'America/Montevideo';
 const SLOT_TTL_MS   = 10 * 60 * 1000;
@@ -59,18 +59,41 @@ function getBizHoursForDow(business, dow) {
   } catch { return []; }
 }
 
+// ── Occupancy ──────────────────────────────────────────────────────────────────
+
+// What is taken in [fromUtc, toUtc): confirmed appointments, blocked ranges and the capacity
+// (how many appointments fit at the same time).
+function getOccupancy(business, fromUtc, toUtc, excludeAptId = null) {
+  return {
+    appointments: getConfirmedAppointmentsInRange(business.id, fromUtc, toUtc)
+      .filter(a => excludeAptId == null || a.id !== excludeAptId),
+    blocks: getAgendaBlocksInRange(business.id, fromUtc, toUtc),
+    capacity: getAgendaCapacity(business.id),
+  };
+}
+
+// True when [startsAt, endsAt) cannot take one more appointment: it touches a block, or at some
+// moment of the range the business is already at capacity. Ranges are half-open.
+function isRangeTaken(occ, startsAt, endsAt) {
+  if (occ.blocks.some(b => b.starts_at < endsAt && b.ends_at > startsAt)) return true;
+  const over = occ.appointments.filter(a => a.starts_at < endsAt && a.ends_at > startsAt);
+  if (over.length < occ.capacity) return false;
+  const points = [startsAt, ...over.map(a => a.starts_at).filter(p => p > startsAt)];
+  return points.some(p => over.filter(a => a.starts_at <= p && a.ends_at > p).length >= occ.capacity);
+}
+
 // ── Slot generation ────────────────────────────────────────────────────────────
 
 // Free slots for a single MVD date → [{ code, time, startsAt, endsAt }, ...]
 // codeStart: first numeric code (T1, T2...)
-function getFreeSlotsForDate(business, dateStr, durationMin, nowMs, codeStart = 1) {
+function getFreeSlotsForDate(business, dateStr, durationMin, nowMs, codeStart = 1, excludeAptId = null) {
   const dow       = getMvdDow(dateStr);
   const intervals = getBizHoursForDow(business, dow);
   if (intervals.length === 0) return [];
 
   const dayStartUtc = mvdToUtcIso(dateStr, '00:00');
   const dayEndUtc   = mvdToUtcIso(addDays(dateStr, 1), '00:00');
-  const existing    = getConfirmedAppointmentsInRange(business.id, dayStartUtc, dayEndUtc);
+  const occ         = getOccupancy(business, dayStartUtc, dayEndUtc, excludeAptId);
   const minStartMs  = nowMs + MIN_ADVANCE_MS;
 
   const slots  = [];
@@ -85,7 +108,7 @@ function getFreeSlotsForDate(business, dateStr, durationMin, nowMs, codeStart = 
 
       const startsAt = new Date(cursor).toISOString();
       const endsAt   = new Date(slotEndMs).toISOString();
-      const overlap  = existing.some(a => a.starts_at < endsAt && a.ends_at > startsAt);
+      const overlap  = isRangeTaken(occ, startsAt, endsAt);
 
       if (!overlap) slots.push({ code: `T${codeNum++}`, time: utcIsoToMvdHHMM(startsAt), startsAt, endsAt });
       cursor = slotEndMs;
@@ -124,7 +147,7 @@ function getAllSlotsForDate(business, dateStr, durationMin) {
 
   const dayStartUtc = mvdToUtcIso(dateStr, '00:00');
   const dayEndUtc   = mvdToUtcIso(addDays(dateStr, 1), '00:00');
-  const existing    = getConfirmedAppointmentsInRange(business.id, dayStartUtc, dayEndUtc);
+  const occ         = getOccupancy(business, dayStartUtc, dayEndUtc);
   const minStartMs  = Date.now() + MIN_ADVANCE_MS;
 
   const slots = [];
@@ -136,12 +159,61 @@ function getAllSlotsForDate(business, dateStr, durationMin) {
       const startsAt   = new Date(cursor).toISOString();
       const endsAt     = new Date(slotEndMs).toISOString();
       const isPast     = cursor < minStartMs;
-      const isOccupied = existing.some(a => a.starts_at < endsAt && a.ends_at > startsAt);
+      const isOccupied = isRangeTaken(occ, startsAt, endsAt);
       slots.push({ time: utcIsoToMvdHHMM(startsAt), available: !isPast && !isOccupied });
       cursor = slotEndMs;
     }
   }
   return slots;
+}
+
+// ── Level 2: availability the assistant may offer, and the final check ──────────
+
+const BOOKING_DAYS = 7; // today + 6, same window as getFreeSlots
+
+/**
+ * Free start times for the next 7 days, for one duration. This is the ONLY list the assistant
+ * may offer from, and checkSlot() below validates against this same calculation.
+ * @returns [{ date: 'YYYY-MM-DD', label: 'Mar 02/12', times: ['10:00', ...] }, ...]
+ */
+function getAvailability(business, durationMin, { nowMs = Date.now(), excludeAptId = null } = {}) {
+  const todayStr = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(new Date(nowMs));
+  const days = [];
+  for (let i = 0; i < BOOKING_DAYS; i++) {
+    const date = i === 0 ? todayStr : addDays(todayStr, i);
+    const slots = getFreeSlotsForDate(business, date, durationMin, nowMs, 1, excludeAptId);
+    days.push({ date, label: formatDayLabel(date), times: slots.map(s => s.time) });
+  }
+  return days;
+}
+
+/**
+ * Final gate before any appointment is confirmed by the assistant. A slot is valid only if the
+ * code itself would offer it right now: inside the loaded opening hours, not in the past (30 min
+ * minimum notice), inside the booking window, not blocked and with room left (duration and
+ * capacity). `reason` says which rule failed.
+ * @returns {{ ok: true, startsAt, endsAt } | { ok: false, reason }}
+ *   reason: 'bad_input' | 'past' | 'out_of_window' | 'closed_day' | 'outside_hours' | 'off_grid' | 'taken'
+ */
+function checkSlot(business, dateStr, timeStr, durationMin, { nowMs = Date.now(), excludeAptId = null } = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '') || !/^\d{2}:\d{2}$/.test(timeStr || '')) return { ok: false, reason: 'bad_input' };
+  const startMs = new Date(mvdToUtcIso(dateStr, timeStr)).getTime();
+  if (!Number.isFinite(startMs)) return { ok: false, reason: 'bad_input' };
+  if (startMs < nowMs + MIN_ADVANCE_MS) return { ok: false, reason: 'past' };
+  const todayStr = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(new Date(nowMs));
+  if (dateStr > addDays(todayStr, BOOKING_DAYS - 1)) return { ok: false, reason: 'out_of_window' };
+  const intervals = getBizHoursForDow(business, getMvdDow(dateStr));
+  if (intervals.length === 0) return { ok: false, reason: 'closed_day' };
+  const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+  const tMin = toMin(timeStr);
+  const range = intervals.find(([s, e]) => tMin >= toMin(s) && tMin + durationMin <= toMin(e));
+  if (!range) return { ok: false, reason: 'outside_hours' };
+  // Same steps getFreeSlotsForDate walks from the opening time.
+  if ((tMin - toMin(range[0])) % durationMin !== 0) return { ok: false, reason: 'off_grid' };
+  const free = getFreeSlotsForDate(business, dateStr, durationMin, nowMs, 1, excludeAptId);
+  const slot = free.find(s => s.time === timeStr);
+  if (!slot) return { ok: false, reason: 'taken' };
+  return { ok: true, startsAt: slot.startsAt, endsAt: slot.endsAt };
 }
 
 // ── Prompt formatting ──────────────────────────────────────────────────────────
@@ -191,6 +263,12 @@ function isSlotsMapFresh(generatedAt) {
 
 module.exports = {
   getFreeSlots,
+  getAvailability,
+  checkSlot,
+  getOccupancy,
+  isRangeTaken,
+  BOOKING_DAYS,
+  TZ,
   formatSlotsForPrompt,
   formatSlotsForClient,
   formatAppointmentsBlock,
