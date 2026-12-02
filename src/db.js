@@ -2409,14 +2409,23 @@ function setBillingNotifiedAt(businessId, isoUtc) {
   db.prepare('UPDATE businesses SET billing_notified_at = ? WHERE id = ?').run(isoUtc, businessId);
 }
 
-// Returns all arranque businesses in trial (no plan_paid_at, no plan_cortesia) with owner contact info.
+// Free trial: a business on one of these plans that has not paid, is not cortesía, is not a
+// demo and has a trial start date. A trial can run on Crecimiento too (sales can move a
+// trial up a plan without giving it away). Never crm (partner), a_medida, cortesía or demo.
+const TRIAL_PLANS = ['arranque', 'crecimiento'];
+function isOnFreeTrial(b) {
+  return !!b && TRIAL_PLANS.includes(b.plan) && !b.plan_cortesia && !b.plan_paid_at && !!b.trial_starts_at && !b.is_demo;
+}
+
+// Returns all businesses in free trial (isOnFreeTrial) with owner contact info.
 function getTrialBusinesses() {
   return db.prepare(`
     SELECT b.*, u.email AS owner_email, u.phone AS owner_phone
     FROM businesses b
     LEFT JOIN users u ON u.business_id = b.id
-    WHERE b.plan = 'arranque' AND b.plan_cortesia = 0 AND b.plan_paid_at IS NULL AND b.trial_starts_at IS NOT NULL
-  `).all().map(row => ({ ...deserializeBusiness(row), owner_email: row.owner_email, owner_phone: row.owner_phone }));
+    WHERE b.plan IN (${TRIAL_PLANS.map(() => '?').join(', ')}) AND b.plan_cortesia = 0 AND b.plan_paid_at IS NULL
+      AND b.trial_starts_at IS NOT NULL AND COALESCE(b.is_demo, 0) = 0
+  `).all(...TRIAL_PLANS).map(row => ({ ...deserializeBusiness(row), owner_email: row.owner_email, owner_phone: row.owner_phone }));
 }
 
 // --- admin queries (read-only) ---
@@ -3146,7 +3155,7 @@ module.exports = {
   getOrCreateConversation,
   addMessage,
   getLastUserMessageAt,
-  getConversationHistory, getRecentConversationHistory,
+  getConversationHistory, getRecentConversationHistory, isOnFreeTrial, TRIAL_PLANS,
   getConversationMessagesForPanel,
   setMessageMedia,
   getMessageMedia,
