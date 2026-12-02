@@ -1023,6 +1023,13 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
   </div>
 
   <script>
+    // Same rule as isOnFreeTrial in src/db.js: plan arranque or crecimiento, not paid, not
+    // cortesía, with a trial start date. Demo is checked by the server, which only sends
+    // trial_conv_count for a business on a free trial.
+    function isOnFreeTrial(biz) {
+      return !!biz && ['arranque', 'crecimiento'].includes(biz.plan) && !biz.plan_cortesia &&
+        !biz.plan_paid_at && !!biz.trial_starts_at && biz.trial_conv_count != null;
+    }
     let currentBusiness = null;
     let audioOptionsLocked = false;
     let isDirty = false; // hay cambios sin guardar (lo calcula panelSync contra lo último cargado)
@@ -1384,14 +1391,14 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
 
       if (b.plan_cortesia) {
         // Courtesy account — permanent free access, no trial banners
-      } else if (b.plan !== 'arranque' && (b.subscription_status === 'cancelled' || b.subscription_status === 'paused')) {
+      } else if (b.plan !== 'arranque' && !isOnFreeTrial(b) && (b.subscription_status === 'cancelled' || b.subscription_status === 'paused')) {
         const expiry = b.plan_expires_at || b.trial_ends_at;
         if (!expiry || new Date(expiry) < new Date()) {
           banner.className = 'trial-banner trial-banner--expired trial-banner--upgrade';
           banner.innerHTML = planUpgradeHtml('Tu suscripción está inactiva.');
           banner.style.display = 'flex';
         }
-      } else if (b.plan === 'arranque' && !b.plan_paid_at) {
+      } else if ((b.plan === 'arranque' && !b.plan_paid_at) || isOnFreeTrial(b)) {
         if (!b.trial_starts_at) {
           banner.className = 'trial-banner trial-banner--active';
           banner.innerHTML = '<span class="trial-msg">Conectá tu WhatsApp para empezar tu prueba de 14 días.</span>';

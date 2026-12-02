@@ -10,6 +10,8 @@
  *  3. Paid Crecimiento with old trial dates: no email, bot keeps answering.
  *  4. crm (partner) and a_medida with expired trial dates: no email, bot keeps answering.
  *  5. Panel (/api/business) shows the trial counter for a Crecimiento trial.
+ *  6. Browser: inicio.html and dashboard.html show the trial notice for a Crecimiento trial
+ *     (same text as Arranque); paid Crecimiento, crm and a_medida show none.
  * Run: node scripts/test-trial-crecimiento.js
  */
 
@@ -194,6 +196,38 @@ function req(method, urlPath, body, opts = {}) {
       ok(`${label}: bot keeps answering`, (await clientWrites(b)) === REPLY);
       ok(`${label}: no grace opened`, !biz(b.id).trial_grace_started_at);
     }
+
+    console.log('\n--- 6. Panel trial notice (browser) ---');
+    const arr     = await seed('arr-prueba', { daysAgo: 2 });
+    const crecGr  = await seed('crec-gracia', { daysAgo: 15, set: { plan: 'crecimiento', trial_grace_started_at: hoursAgo(10) } });
+    const { chromium } = require('playwright');
+    const browser = await chromium.launch();
+    const bannerOf = async (b, page) => {
+      const ctx = await browser.newContext();
+      const [name, value] = b.cookie.split('=');
+      await ctx.addCookies([{ name, value: b.cookie.slice(name.length + 1), domain: 'localhost', path: '/' }]);
+      const pg = await ctx.newPage();
+      await pg.goto(`http://localhost:${PORT}/${page}`, { waitUntil: 'networkidle' });
+      await pg.waitForTimeout(800);
+      const r = await pg.evaluate(() => { const el = document.getElementById('trial-banner'); return el ? { shown: getComputedStyle(el).display !== 'none', text: el.textContent.trim().replace(/\s+/g, ' ') } : null; });
+      await ctx.close();
+      void value;
+      return r || { shown: false, text: '' };
+    };
+    try {
+      for (const page of ['inicio.html', 'dashboard.html']) {
+        const a = await bannerOf(arr, page);
+        const c = await bannerOf(fresh, page);
+        ok(`${page}: Arranque trial shows "Prueba: día 3 de 14"`, a.shown && /Prueba: día 3 de 14 · 0 de 150 conversaciones/.test(a.text), a.text);
+        ok(`${page}: Crecimiento trial shows the same notice`, c.shown && c.text === a.text, `${c.text} | ${a.text}`);
+        const g = await bannerOf(crecGr, page);
+        ok(`${page}: Crecimiento in grace shows the grace notice`, g.shown && /modo de gracia/.test(g.text), g.text);
+        for (const [label, b] of [['paid Crecimiento', paid], ['crm', crm], ['a_medida', medida]]) {
+          const r = await bannerOf(b, page);
+          ok(`${page}: ${label} shows no trial notice`, !/Prueba|prueba|gracia/.test(r.shown ? r.text : ''), r.text);
+        }
+      }
+    } finally { await browser.close(); }
   } catch (e) {
     ok('run', false, e.stack || e.message);
   }
