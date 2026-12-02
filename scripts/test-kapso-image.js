@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const mockRelevance = require('./fixtures/mock-relevance');
 // Tests for Kapso image message handling (Paso B).
 // Anthropic is mocked via ANTHROPIC_BASE_URL pointing to a local server.
 // WA sends are intercepted via KAPSO_MESSAGES_OVERRIDE (mock messages endpoint).
@@ -87,7 +88,9 @@ function startMockAiServer() {
       req.on('end', () => {
         if (req.url === '/v1/messages') {
           // Anthropic API call
-          try { lastAiRequest = JSON.parse(body); } catch { lastAiRequest = body; }
+          let _parsed = null; try { _parsed = JSON.parse(body); } catch { _parsed = null; }
+          if (mockRelevance.isJudge(_parsed)) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(mockRelevance.okVerdict(_parsed)); }
+          lastAiRequest = _parsed ?? body;
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             id: 'msg_test',

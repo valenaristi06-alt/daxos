@@ -2104,6 +2104,15 @@ function takeExpiredMessageMedia(days = 90) {
   return rows.map(r => r.media_path);
 }
 
+// The LATEST `limit` messages, oldest first — what the model needs to answer the last message.
+const stmtGetRecentHistory = db.prepare(`
+  SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT ?)
+  ORDER BY created_at ASC, id ASC
+`);
+function getRecentConversationHistory(conversation_id, limit = 60) {
+  return stmtGetRecentHistory.all(conversation_id, limit);
+}
+
 function getConversationHistory(conversation_id, limit = 50, { excludeSilent = false } = {}) {
   if (excludeSilent) return stmtGetHistoryExcludeSilent.all(conversation_id, limit);
   return stmtGetHistory.all(conversation_id, limit);
@@ -3137,7 +3146,7 @@ module.exports = {
   getOrCreateConversation,
   addMessage,
   getLastUserMessageAt,
-  getConversationHistory,
+  getConversationHistory, getRecentConversationHistory,
   getConversationMessagesForPanel,
   setMessageMedia,
   getMessageMedia,

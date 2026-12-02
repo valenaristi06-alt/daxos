@@ -171,7 +171,7 @@ const BetterSQLiteStore = require('better-sqlite3-session-store')(session);
 const Database = require('better-sqlite3');
 
 const multer = require('multer');
-const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserById, getUserByBusinessId, getBusinessByCrmUserId, createCrmBusiness, createPartnerLoginToken, getPartnerLoginToken, markPartnerLoginTokenUsed, getMonthlyConvCount, getMonthlyUsage, setCrmCapOwnerNotified, setAudioCapNotifiedMonth, setCrmQuota, getPartnerUsageByMonth, createEmbedSession, getEmbedSession, purgeExpiredEmbedSessions, upsertBusiness, getBusinessById, getBusinessByWhatsappNumber, getBusinessByPhoneNumberId, getBusinessByWabaId, getBusinessByUserId, setUserBusiness, ensureBusinessForUser, setUserPhone, setStyleProfile, setWebsiteSummary, saveVoiceConsent, setVoiceConfig, setVoiceStyle, setVoiceIdByAdmin, setVoiceInstructions, setVoiceIdByOwner, addAudioCost, getMonthlyAudioCostUsd, incrementVoicePreviews, getVoicePreviewsToday, getConversationsByBusinessId, getConversationCountByBusinessId, getLastCustomerMessage, getConversationById, getOrCreateConversation, addMessage: _dbAddMessage, getLastUserMessageAt, getConversationHistory, getConversationMessagesForPanel, setMessageMedia, getMessageMedia, takeExpiredMessageMedia, takeConversationMedia, setConversationContactName, getLastUserMessageAtForPhone, setAppointmentNoticeText, markConversationPaused, markConversationResumed, resetConversation, setNeedsHuman, setHumanPaused, setOwnerReplyPaused, clearHumanPause, setOwnerPaused, autoResumeOwnerPaused, setOwnerPauseHours, softDeleteConversation, getAssistantMessagesSince, setMaxPricesPerClient, setOwnerRulesWarning, getConversationsNeedingHumanResume, autoResumeExpiredConversations, getDailyConversationStats, getTodayStats, getDailyMessageStats, setConversationLabel, setBusinessDocument, clearBusinessDocument, upgradePlan, setSubscriptionStatus, savePayment, savePendingPayment, getPendingPayments, getAllBusinesses, getGlobalStats, getBusinessAdminMetrics, saveWabaCredentials, clearWabaCredentials, setWaPaymentConfirmed, getTrialMessageCount, getTrialConversationCount, setTrialWarnedAt, setTrialGraceStartedAt, setTrialGraceNotifiedAt, setTrialEndedNotifiedAt, markConversationPausedByTrial, markConversationPausedByCrmCap, getTrialBusinesses, trialEmailAlreadySent, claimTrialEmail, releaseTrialEmail, setBillingData, setBillingNotifiedAt, createBooking, setBookingState, getBookingState, setBookingEnabled, setWeeklySummaryEnabled, setBotPaused, setConfigChatEnabled, saveConfigDraft, getConfigDraft, clearConfigDraft, setRuntimeConfig, getRuntimeConfig, logError, getRecentErrors, getErrorsFiltered, checkpoint, closeDb, setKapsoCustomerId, setKapsoSetupLinkId, getBusinessByKapsoCustomerId, setKapsoConnectStartedAt, setKapsoIncompleteAlertedAt, getBusinessesWithIncompleteKapso, addBusinessImage, getBusinessImages, deleteBusinessImage, getBusinessDocuments, getBusinessDocumentTexts, addBusinessDocument, deleteBusinessDocument, getTagsByBusiness, createTag, deleteTag, setConversationTags, getConversationTags, tryMarkProcessed, deleteProcessedMessage, purgeOldProcessedMessages, setSilentUntil, clearSilentUntil, setConversationSilent, setClaudeUsageTtsChars, getClaudeUsageDailySummary, getClaudeUsageByBusiness, markConversationPausedByKeyword, recordKeywordPauseReply, setPauseNotifiedAt, setPauseFollowupSent, setPause24hSent, getKeywordPausedNeedingFollowup, getKeywordPausedNeeding24h, getConnectedBusinesses, setWaSilenceAlertedAt, clearWaSilenceAlertedAt, setWaHealthAlertedAt, clearWaHealthAlertedAt, purgeOldErrorLog,
+const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserById, getUserByBusinessId, getBusinessByCrmUserId, createCrmBusiness, createPartnerLoginToken, getPartnerLoginToken, markPartnerLoginTokenUsed, getMonthlyConvCount, getMonthlyUsage, setCrmCapOwnerNotified, setAudioCapNotifiedMonth, setCrmQuota, getPartnerUsageByMonth, createEmbedSession, getEmbedSession, purgeExpiredEmbedSessions, upsertBusiness, getBusinessById, getBusinessByWhatsappNumber, getBusinessByPhoneNumberId, getBusinessByWabaId, getBusinessByUserId, setUserBusiness, ensureBusinessForUser, setUserPhone, setStyleProfile, setWebsiteSummary, saveVoiceConsent, setVoiceConfig, setVoiceStyle, setVoiceIdByAdmin, setVoiceInstructions, setVoiceIdByOwner, addAudioCost, getMonthlyAudioCostUsd, incrementVoicePreviews, getVoicePreviewsToday, getConversationsByBusinessId, getConversationCountByBusinessId, getLastCustomerMessage, getConversationById, getOrCreateConversation, addMessage: _dbAddMessage, getLastUserMessageAt, getConversationHistory, getRecentConversationHistory, getConversationMessagesForPanel, setMessageMedia, getMessageMedia, takeExpiredMessageMedia, takeConversationMedia, setConversationContactName, getLastUserMessageAtForPhone, setAppointmentNoticeText, markConversationPaused, markConversationResumed, resetConversation, setNeedsHuman, setHumanPaused, setOwnerReplyPaused, clearHumanPause, setOwnerPaused, autoResumeOwnerPaused, setOwnerPauseHours, softDeleteConversation, getAssistantMessagesSince, setMaxPricesPerClient, setOwnerRulesWarning, getConversationsNeedingHumanResume, autoResumeExpiredConversations, getDailyConversationStats, getTodayStats, getDailyMessageStats, setConversationLabel, setBusinessDocument, clearBusinessDocument, upgradePlan, setSubscriptionStatus, savePayment, savePendingPayment, getPendingPayments, getAllBusinesses, getGlobalStats, getBusinessAdminMetrics, saveWabaCredentials, clearWabaCredentials, setWaPaymentConfirmed, getTrialMessageCount, getTrialConversationCount, setTrialWarnedAt, setTrialGraceStartedAt, setTrialGraceNotifiedAt, setTrialEndedNotifiedAt, markConversationPausedByTrial, markConversationPausedByCrmCap, getTrialBusinesses, trialEmailAlreadySent, claimTrialEmail, releaseTrialEmail, setBillingData, setBillingNotifiedAt, createBooking, setBookingState, getBookingState, setBookingEnabled, setWeeklySummaryEnabled, setBotPaused, setConfigChatEnabled, saveConfigDraft, getConfigDraft, clearConfigDraft, setRuntimeConfig, getRuntimeConfig, logError, getRecentErrors, getErrorsFiltered, checkpoint, closeDb, setKapsoCustomerId, setKapsoSetupLinkId, getBusinessByKapsoCustomerId, setKapsoConnectStartedAt, setKapsoIncompleteAlertedAt, getBusinessesWithIncompleteKapso, addBusinessImage, getBusinessImages, deleteBusinessImage, getBusinessDocuments, getBusinessDocumentTexts, addBusinessDocument, deleteBusinessDocument, getTagsByBusiness, createTag, deleteTag, setConversationTags, getConversationTags, tryMarkProcessed, deleteProcessedMessage, purgeOldProcessedMessages, setSilentUntil, clearSilentUntil, setConversationSilent, setClaudeUsageTtsChars, getClaudeUsageDailySummary, getClaudeUsageByBusiness, markConversationPausedByKeyword, recordKeywordPauseReply, setPauseNotifiedAt, setPauseFollowupSent, setPause24hSent, getKeywordPausedNeedingFollowup, getKeywordPausedNeeding24h, getConnectedBusinesses, setWaSilenceAlertedAt, clearWaSilenceAlertedAt, setWaHealthAlertedAt, clearWaHealthAlertedAt, purgeOldErrorLog,
   incrementAnthropicCall, incrementElevenLabsChars, getSpendingToday,
   incrementPreviewCall, getPreviewSpendingToday, setSpendingCapOwnerNotified, setSpendingCapNeedsAttention,
   getConvAssistantCountLastHour, setSpendingCapNotified,
@@ -248,7 +248,8 @@ if (_apiKey) {
   try { setRuntimeConfig('ANTHROPIC_API_KEY', _apiKey); } catch (_) {}
   console.log('[startup] PID=' + process.pid + ' key saved to DB');
 }
-const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions } = require('./claude');
+const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, checkUnloadedClaims, checkReplyRelevance, interpretVoiceInstructions } = require('./claude');
+const relevance = require('./relevance');
 initAnthropicKey(_apiKey);
 const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking, resolveBooking } = require('./bookings');
 const { extractPricesFromMany, enforcePriceCap } = require('./pricecap');
@@ -3062,11 +3063,28 @@ app.post('/api/business/preview-chat', requireAuth, async (req, res) => {
         },
         mode: groundingMode(),
         names: process.env.GROUNDING_NAMES !== 'off',
+        userText: message.trim(),
       });
       if (_pvGrounding.first.length > 0) {
         logError('grounding', { message: `action=${_pvGrounding.action} biz=${business.id} conv=preview first=[${summarizeViolations(_pvGrounding.first)}] second=[${summarizeViolations(_pvGrounding.second)}]`, stack: '' });
       }
       rawReply = _pvGrounding.reply;
+      // Same "answer what was asked" check as the live bot.
+      if (_pvGrounding.action !== 'replaced') {
+        const _pvSources = buildGroundingSources({ business, runtimeCtx: previewCtx, history, userTexts: [message] });
+        const _pvRel = await relevance.apply({
+          reply: rawReply, userText: message.trim(), history, ownerRules: business.owner_rules,
+          judge: (args) => checkReplyRelevance({ business, ...args }),
+          regenerate: async (note) => {
+            const r = await generateReply(business, history, message.trim(), null, null, { ...previewCtx, groundingNote: note });
+            incrementPreviewCall(business.id);
+            return r;
+          },
+          groundCheck: (r) => findUngrounded(r, _pvSources, { names: process.env.GROUNDING_NAMES !== 'off' }),
+        });
+        if (!['ok', 'skipped'].includes(_pvRel.action)) logError('relevance', { message: `action=${_pvRel.action} biz=${business.id} conv=preview first=[${relevance.summarize(_pvRel.first)}] second=[${relevance.summarize(_pvRel.second)}] ms=${_pvRel.ms}`, stack: '' });
+        rawReply = _pvRel.reply;
+      }
     }
     let sent_doc = false;
     let needs_human = false;
@@ -4015,7 +4033,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   }
 
   const conversation = getOrCreateConversation(business.id, customerPhone);
-  const history = getConversationHistory(conversation.id, 60);
+  // The LATEST 60 messages (getConversationHistory returns the first N: in a long chat the
+  // model never saw what the client had just been talking about).
+  const history = getRecentConversationHistory(conversation.id, 60);
 
   // ── Urgent keyword check (runs even when conversation is paused/derived) ──
   if (business.urgent_alert_enabled && business.urgent_keywords) {
@@ -4314,6 +4334,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       mode: groundingMode(),
       hasImage: !!imageData,
       names: process.env.GROUNDING_NAMES !== 'off',
+      userText: claudeText ?? text,
     });
     if (_grounding.first.length > 0) {
       // No personal data: business/conversation ids, the kind of data and the invented value.
@@ -4349,6 +4370,30 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
         logError('reply-guards', { message: `biz=${business.id} conv=${conversation.id} deferred=${_guards.deferred} regen=${_guards.regenerations} ms=${_guards.ms} judge_ms=${_guards.judgeMs} catalog1=[${replyGuards.summarize(_guards.catalog.first)}] catalog2=[${replyGuards.summarize(_guards.catalog.second)}] claims1=[${replyGuards.summarize(_guards.claims.first)}] claims2=[${replyGuards.summarize(_guards.claims.second)}]`, stack: '' });
       }
       rawReply = (_guards.deferred || _guardsDeferred) ? `${_guards.reply}\n[DATO_PENDIENTE]` : _guards.reply;
+    }
+
+    // ── Respondé lo que te preguntaron (todos los negocios): ¿contesta el último mensaje del
+    // cliente? ¿agrega datos que no pidió? → una regeneración; si sigue mal, se sacan los datos
+    // no pedidos o se le dice que se avisa al equipo y se avisa al dueño ([DATO_PENDIENTE]).
+    if (_grounding.action !== 'replaced') {
+      const _rSources = buildGroundingSources({
+        business, runtimeCtx, bookingState: currentBookingState, history,
+        userTexts: [text, claudeText], customerPhone, extraTexts: [waProfileName, runtimeCtx.catalogSummary],
+      });
+      const _rel = await relevance.apply({
+        reply: rawReply, userText: claudeText ?? text, history, ownerRules: business.owner_rules,
+        judge: (args) => checkReplyRelevance({ business, ...args }, conversation.id),
+        regenerate: async (note) => {
+          const r = await _generate({ ...runtimeCtx, groundingNote: note });
+          incrementAnthropicCall(business.id);
+          return r;
+        },
+        groundCheck: (r) => findUngrounded(r, _rSources, { hasImage: !!imageData, names: process.env.GROUNDING_NAMES !== 'off' }),
+      });
+      if (!['ok', 'skipped'].includes(_rel.action)) {
+        logError('relevance', { message: `action=${_rel.action} biz=${business.id} conv=${conversation.id} first=[${relevance.summarize(_rel.first)}] second=[${relevance.summarize(_rel.second)}] ms=${_rel.ms}`, stack: '' });
+      }
+      rawReply = _rel.reply;
     }
   } catch (claudeErr) {
     logError('webhook-claude-error', claudeErr);
