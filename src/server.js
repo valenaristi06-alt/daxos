@@ -25,9 +25,9 @@ const TRIAL_WARN_DAYS   = 11;
 const TRIAL_GRACE_HOURS = 72;
 const AUDIO_MAX_CHARS   = 600;
 
-// Mercado Pago plan mapping — single source of truth
-const MP_AMOUNT_TO_PLAN = { 2990: 'arranque', 5990: 'crecimiento', 12990: 'a_medida' };
-const MP_REF_TO_PLAN    = { arranque: 'arranque', crecimiento: 'crecimiento', negocio: 'a_medida' };
+// Mercado Pago plan mapping — single source of truth (src/mp-payments.js)
+const { createMpPayments, MP_AMOUNT_TO_PLAN, MP_REF_TO_PLAN } = require('./mp-payments');
+const { createWatch } = require('./watch');
 
 // Spending cap defaults per plan (overridable via runtime_config)
 // crm mirrors arranque for the daily backstop — crm's real limit is the monthly cap below.
@@ -178,7 +178,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   createPasswordResetToken, getPasswordResetToken, markPasswordResetTokenUsed, changeUserPassword,
   insertEsPending, getActivePendingBusinesses, deleteEsPending, cleanExpiredEsPending,
   getLastWebhookInboundAt, getRecentWaStatusFailed,
-  isPaymentProcessed,
+  isPaymentProcessed, isPaymentKnown, getRepliesForAudit, getMessagesBefore, getUnansweredConversations,
   createDemo, getDemo, patchDemo, incrementDemoMsgCount,
   getDemoDailyCountByIp, getDemoDailyCountByPhone, getDemoDailyGlobalCount,
   logDemoCost, getDemoFlowSession, upsertDemoFlowSession, deleteDemoFlowSession,
@@ -3085,6 +3085,7 @@ app.post('/api/business/preview-chat', requireAuth, async (req, res) => {
         if (!['ok', 'skipped'].includes(_pvRel.action)) logError('relevance', { message: `action=${_pvRel.action} biz=${business.id} conv=preview first=[${relevance.summarize(_pvRel.first)}] second=[${relevance.summarize(_pvRel.second)}] ms=${_pvRel.ms}`, stack: '' });
         rawReply = _pvRel.reply;
       }
+      rawReply = replyGuards.softenDeferralPromises(rawReply);
     }
     let sent_doc = false;
     let needs_human = false;
@@ -3509,6 +3510,12 @@ async function notifyAdmin(event, data) {
       registration:          `Nuevo registro en Daxos: ${data.email}`,
       wa_connected:          `WhatsApp conectado: ${data.businessName}`,
       incomplete_connection: `Conexión incompleta: ${data.businessName} lleva ${data.minutesElapsed} min sin completar WhatsApp`,
+      mp_payment_ok:              `Pago recibido: ${data.negocio} quedó en plan ${data.plan} (${data.monto}). Activado solo.`,
+      mp_payment_manual_review:   `Pago de Mercado Pago SIN activar (${data.motivo}, ${data.monto}). Hay que activarlo a mano.`,
+      mp_subscription_authorized: `Suscripción nueva en Mercado Pago: ${data.suscripcion} (${data.monto}). Negocio: ${data.negocio}.`,
+      watch_wa_down:              `ALERTA ${data.negocio}: WhatsApp desconectado (${data.estado}). ${data.que_hacer}`,
+      watch_wa_up:                `${data.negocio}: WhatsApp conectado de nuevo.`,
+      watch_replies:              `ALERTA ${data.negocio}: ${data.resumen}`,
     };
     const text = waTexts[event] || `Admin event=${event}`;
     sendWhatsAppMessage(adminPhone, text, { phoneNumberId: adminPhoneNumberId, provider: 'kapso' }, { bypassPause: true })
@@ -4397,6 +4404,8 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       }
       rawReply = _rel.reply;
     }
+    // Derivar sin prometer plazos: el asistente no sabe cuándo contesta el equipo.
+    rawReply = replyGuards.softenDeferralPromises(rawReply);
   } catch (claudeErr) {
     logError('webhook-claude-error', claudeErr);
     // Send fallback message once (not if already needs_attention to avoid looping)
@@ -6251,6 +6260,12 @@ app.post('/webhook/kapso-platform', async (req, res) => {
 
 // --- Mercado Pago webhook ---
 
+const mpPayments = createMpPayments({
+  getUserByEmail, getBusinessById, upgradePlan, savePayment, savePendingPayment, isPaymentKnown,
+  notifyAdmin: (event, data) => notifyAdmin(event, data),
+  logError, getRuntimeConfig, setRuntimeConfig,
+});
+
 app.post('/webhook/mercadopago', async (req, res) => {
   // Reject immediately if secret is not configured — do not process unsigned webhooks
   const webhookSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
@@ -6308,6 +6323,12 @@ app.post('/webhook/mercadopago', async (req, res) => {
       const sub = await subRes.json();
       const subStatus = sub.status; // 'authorized' | 'paused' | 'cancelled' | 'pending'
 
+      if (subStatus === 'authorized') {
+        // New subscription: tell the admin now. The plan is applied when the first payment arrives.
+        await mpPayments.noteSubscription(sub, 'webhook');
+        return;
+      }
+
       if (subStatus === 'cancelled' || subStatus === 'paused') {
         const payerEmail = sub.payer_email?.toLowerCase().trim();
         if (!payerEmail) return;
@@ -6325,8 +6346,8 @@ app.post('/webhook/mercadopago', async (req, res) => {
     // ── Payment (alta + renovaciones mensuales) ──
     if (type !== 'payment') return;
 
-    // Dedup: skip if already processed (MP can send the same notification more than once)
-    if (isPaymentProcessed(String(data.id))) {
+    // Dedup: skip if already applied or already held (MP can send the same notification more than once)
+    if (isPaymentKnown(String(data.id))) {
       console.log(`[mp-webhook] Payment ${data.id} already processed — skipping`);
       return;
     }
@@ -6341,68 +6362,11 @@ app.post('/webhook/mercadopago', async (req, res) => {
     }
 
     const payment = await mpRes.json();
-
-    if (payment.status !== 'approved') {
-      console.log(`[mp-webhook] Payment ${data.id} status=${payment.status} — ignoring`);
-      return;
-    }
-
-    const payerEmail = payment.payer?.email?.toLowerCase().trim();
-    if (!payerEmail) {
-      console.warn(`[mp-webhook] No payer email in payment ${data.id}`);
-      return;
-    }
-
-    const amount    = payment.transaction_amount;
-    const currency  = payment.currency_id;
-    const paidAt    = payment.date_approved || payment.date_created || new Date().toISOString();
-    const expiresAt = new Date(new Date(paidAt).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
-    const rawRef    = (payment.external_reference || '').toLowerCase().trim();
-
-    // Resolve plan from amount (source of truth) and external_reference (validation)
-    const planByAmount = MP_AMOUNT_TO_PLAN[Math.round(amount)];
-    const planByRef    = rawRef ? MP_REF_TO_PLAN[rawRef] : undefined;
-
-    // Guard: unknown amount or mismatch between amount and reference → manual review
-    const mismatch = planByRef !== undefined && planByRef !== planByAmount;
-    if (!planByAmount || mismatch) {
-      const reason = !planByAmount ? 'unknown_amount' : 'amount_ref_mismatch';
-      savePendingPayment({ mpPaymentId: String(data.id), payerEmail, amount, currency, paidAt, rawJson: JSON.stringify(payment) });
-      logError('mp-webhook-pending', {
-        message: `payment=${data.id} reason=${reason} amount=${amount} planByAmount=${planByAmount ?? 'none'} planByRef=${planByRef ?? 'none'} ref=${rawRef || 'empty'} payer=${payerEmail}`,
-        stack: '',
-      });
-      if (adminEmail) {
-        sendAdminNotificationEmail({ adminEmail, event: 'mp_payment_manual_review', data: {
-          reason, payment_id: data.id, payer_email: payerEmail,
-          amount: `${amount} ${currency}`, plan_by_amount: planByAmount ?? 'desconocido',
-          plan_by_ref: planByRef ?? 'no especificado', external_reference: rawRef || '(vacío)',
-        }}).catch(err => console.error('[mp-webhook] alert email failed:', err.message));
-      }
-      console.warn(`[mp-webhook] Payment ${data.id} held for manual review — reason=${reason}`);
-      return;
-    }
-
-    const plan = planByAmount;
-
-    // Match payer email to a registered user
-    const user = getUserByEmail(payerEmail);
-    if (user?.business_id) {
-      upgradePlan(user.business_id, plan, paidAt, expiresAt);
-      savePayment({ businessId: user.business_id, mpPaymentId: String(data.id), amount, currency, paidAt, rawJson: JSON.stringify(payment) });
-      console.log(`[mp-webhook] Upgraded business ${user.business_id} to ${plan} (payment ${data.id} amount=${amount})`);
-      return;
-    }
-
-    // No user found — save for manual review
-    savePendingPayment({ mpPaymentId: String(data.id), payerEmail, amount, currency, paidAt, rawJson: JSON.stringify(payment) });
-    if (adminEmail) {
-      sendUnmatchedPaymentAlert({ adminEmail, payerEmail, amount, currency, mpPaymentId: data.id })
-        .catch(err => console.error('[mp-webhook] alert email failed:', err.message));
-    }
-    console.warn(`[mp-webhook] No business for ${payerEmail}, payment ${data.id} saved as pending`);
+    const result = await mpPayments.processPayment(payment, 'webhook');
+    console.log(`[mp-webhook] Payment ${data.id} → ${result.outcome}`);
   } catch (err) {
     console.error('[mp-webhook] Error processing payment:', err.message);
+    logError('mp-webhook-error', { message: err.message, stack: err.stack || '' });
   }
 });
 
@@ -7558,6 +7522,41 @@ async function runWaHealthCheck({ dryRun = (process.env.WA_HEALTH_ALERTS !== 'on
 
   logError('wa-health-check', { message: `cycle done businesses=${businesses.length} dryRun=${dryRun}`, stack: '' });
   return results;
+}
+
+// ── Mercado Pago safety net + watched businesses (src/mp-payments.js, src/watch.js) ──
+// The poll finds approved payments and new subscriptions even if a webhook never arrives.
+if (process.env.MP_RECONCILE !== 'off') {
+  setInterval(() => {
+    mpPayments.reconcile().catch(err => logError('mp-reconcile', { message: `job error: ${err.message}`, stack: '' }));
+  }, 5 * 60 * 1000);
+}
+const watch = createWatch({
+  getBusinessById, getRuntimeConfig, setRuntimeConfig, logError,
+  notifyAdmin: (event, data) => notifyAdmin(event, data),
+  getRepliesForAudit, getMessagesBefore, getUnansweredConversations,
+  isPhoneExcluded: (id, phone) => isPhoneExcluded(id, normalizeContactPhone(phone) || phone),
+  claimsJudge: (args) => checkUnloadedClaims(args, null),
+  buildCtx: (business) => ({ now: getMvdDate(), hoursText: formatWeeklyHours(business) }),
+  connectionState: (business) => {
+    if (process.env.BAILEYS_ENABLED === '1') {
+      const _b = require('./baileys');
+      if (business.id === _b.BAILEYS_BUSINESS_ID) {
+        const state = _b.getBaileysState();
+        return { connected: state === 'CONNECTED', state, needsQr: !!_b.getBaileysQR() || state === 'QR_TIMEOUT' || state === 'STOPPED' };
+      }
+    }
+    const ok = !!business.phone_number_id && !business.wa_health_alerted_at;
+    return { connected: ok, state: !business.phone_number_id ? 'sin número conectado' : (ok ? 'conectado' : 'con alerta de salud'), needsQr: false };
+  },
+});
+if (process.env.WATCH_JOBS !== 'off') {
+  setInterval(() => {
+    watch.checkConnections().catch(err => logError('watch', { message: `connections job error: ${err.message}`, stack: '' }));
+  }, 5 * 60 * 1000);
+  setInterval(() => {
+    watch.checkReplies().catch(err => logError('watch', { message: `replies job error: ${err.message}`, stack: '' }));
+  }, 60 * 60 * 1000);
 }
 
 // Human-pause timeout check — every 5 minutes

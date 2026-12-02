@@ -127,6 +127,8 @@ run_suite "test-demo-publica"     "scripts/test-demo-publica.js"
 run_suite "test-demo-aislamiento" "scripts/test-demo-aislamiento.js"
 run_suite "test-reply-guards"     "scripts/test-reply-guards.js"
 run_suite "test-aviso-al-cliente" "scripts/test-aviso-al-cliente.js"
+run_suite "test-mp-payments"      "scripts/test-mp-payments.js"
+run_suite "test-watch"            "scripts/test-watch.js"
 
 echo "================================================================"
 echo "Done."

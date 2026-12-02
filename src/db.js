@@ -2299,6 +2299,44 @@ function isPaymentProcessed(mpPaymentId) {
   return !!db.prepare('SELECT 1 FROM payments WHERE mp_payment_id = ? LIMIT 1').get(String(mpPaymentId));
 }
 
+// True when the payment was already handled: applied to a business or held for manual review.
+function isPaymentKnown(mpPaymentId) {
+  const id = String(mpPaymentId);
+  return isPaymentProcessed(id) || !!db.prepare('SELECT 1 FROM pending_payments WHERE mp_payment_id = ? LIMIT 1').get(id);
+}
+
+// ── Vigilancia (src/watch.js) ──
+// Bot replies of a business newer than a message id and a date (oldest first).
+function getRepliesForAudit(businessId, afterMessageId, sinceIso) {
+  return db.prepare(`
+    SELECT m.id, m.conversation_id, m.content, m.created_at
+    FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.role = 'assistant' AND m.id > ? AND m.created_at >= ?
+      AND COALESCE(m.silent, 0) = 0 AND m.content IS NOT NULL AND m.content != ''
+    ORDER BY m.id ASC LIMIT 200
+  `).all(businessId, afterMessageId || 0, sinceIso);
+}
+
+function getMessagesBefore(conversationId, messageId, limit = 60) {
+  return db.prepare('SELECT role, content FROM messages WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
+    .all(conversationId, messageId, limit).reverse();
+}
+
+// Conversations the bot should have answered: last message is the client's, between minMinutes
+// and maxMinutes old, and nothing is holding the bot back in that conversation.
+function getUnansweredConversations(businessId, minMinutes, maxMinutes) {
+  return db.prepare(`
+    SELECT c.id, c.customer_id
+    FROM conversations c
+    JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE conversation_id = c.id)
+    WHERE c.business_id = ? AND c.deleted_at IS NULL
+      AND m.role = 'user'
+      AND m.created_at <= datetime('now', ?) AND m.created_at >= datetime('now', ?)
+      AND COALESCE(c.needs_attention, 0) = 0 AND COALESCE(c.needs_human, 0) = 0 AND COALESCE(c.silent, 0) = 0
+      AND c.paused_at IS NULL AND c.human_paused_at IS NULL AND c.owner_paused_at IS NULL
+  `).all(businessId, `-${minMinutes} minutes`, `-${maxMinutes} minutes`);
+}
+
 function setWaPaymentConfirmed(businessId) {
   db.prepare('UPDATE businesses SET wa_payment_confirmed = 1 WHERE id = ?').run(businessId);
 }
@@ -3185,7 +3223,7 @@ module.exports = {
   setSubscriptionStatus,
   savePayment,
   savePendingPayment,
-  isPaymentProcessed,
+  isPaymentProcessed, isPaymentKnown, getRepliesForAudit, getMessagesBefore, getUnansweredConversations,
   getPendingPayments,
   getAllBusinesses,
   getGlobalStats,

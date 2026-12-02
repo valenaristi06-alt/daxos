@@ -235,6 +235,12 @@ async function sendAdminNotificationEmail({ adminEmail, event, data }) {
     backup_sin_copias:      `⚠️ Sin backups en R2 — Daxos`,
     'elevenlabs-usage-80':  `⚠️ ElevenLabs al 80% de créditos — Daxos`,
     'elevenlabs-usage-100': `🔴 ElevenLabs sin créditos: audios en texto — Daxos`,
+    mp_payment_ok:              `✅ Pago recibido y plan activado — ${data.negocio}`,
+    mp_payment_manual_review:   `🔴 Pago de Mercado Pago SIN activar — hay que activarlo a mano`,
+    mp_subscription_authorized: `Suscripción nueva en Mercado Pago — ${data.suscripcion}`,
+    watch_wa_down:              `🔴 WhatsApp desconectado — ${data.negocio}`,
+    watch_wa_up:                `✅ WhatsApp conectado de nuevo — ${data.negocio}`,
+    watch_replies:              `⚠️ Respuestas para revisar — ${data.negocio}`,
   };
   const subject = subjects[event] || `Daxos Admin: ${event}`;
 
