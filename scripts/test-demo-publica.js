@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const mockRelevance = require('./fixtures/mock-relevance');
 // Demo pública con el motor real (/demo/:slug). Sin red: Anthropic, Meta y Resend son mocks.
 //  (1) Mismo motor: el pedido al modelo desde la demo es idéntico (modelo, parámetros, prompt)
 //      al de un negocio normal con los mismos datos que recibe el mensaje por WhatsApp (Meta).
@@ -71,6 +72,7 @@ function mockReply(body) {
 function startMocks() {
   servers.push(http.createServer((q, s) => { let b = ''; q.on('data', d => b += d); q.on('end', () => {
     let body = {}; try { body = JSON.parse(b); } catch {}
+    if (mockRelevance.isJudge(body)) { s.writeHead(200, { 'Content-Type': 'application/json' }); return s.end(mockRelevance.okVerdict(body)); }
     aiCalls.push(body);
     s.writeHead(200, { 'Content-Type': 'application/json' });
     s.end(J({ id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: mockReply(body) }], model: body.model || 'x', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }));

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const mockRelevance = require('./fixtures/mock-relevance');
 // Controles extra de respuesta (por negocio, apagados por defecto): verificador de productos
 // contra el catálogo estructurado, resumen calculado y control de afirmaciones no cargadas.
 //  (1) Verificador: caza los errores reales que dio el bot y no marca respuestas correctas.
@@ -172,7 +173,9 @@ async function integration() {
   execSync(`rm -rf ${DB_DIR}`); fs.mkdirSync(DB_DIR, { recursive: true });
   const calls = [];
   servers.push(http.createServer((q, s) => { let b = ''; q.on('data', (d) => b += d); q.on('end', () => {
-    const body = JSON.parse(b || '{}'); calls.push(body);
+    const body = JSON.parse(b || '{}');
+    if (mockRelevance.isJudge(body)) { s.writeHead(200, { 'Content-Type': 'application/json' }); return s.end(mockRelevance.okVerdict(body)); }
+    calls.push(body);
     s.writeHead(200, { 'Content-Type': 'application/json' });
     if (body.tools) { // revisor de afirmaciones
       const reply = (/<respuesta>\n([\s\S]*?)\n<\/respuesta>/.exec(lastUser(body)) || [])[1] || '';

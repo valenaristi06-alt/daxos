@@ -244,6 +244,7 @@ CÓMO HACERLO BIEN:
   }
 
   staticLines.push('\nCOHERENCIA CON LO CARGADO: Cualquier dato propio del negocio (precios, horarios, dirección, servicios, stock, promociones, plazos, políticas, formas de pago, garantías, quién atiende) solo lo podés afirmar si aparece explícitamente en la información cargada. Si no está, no lo inventes, no lo deduzcas ni lo extrapoles: decí que el equipo lo confirma (ver regla DERIVACIÓN para cuándo usar o no [NEEDS_HUMAN]). No inventes motivos ni explicaciones de por qué el negocio hace algo. No agregues ofertas, servicios ni datos que el cliente no pidió. Si el cliente afirma algo que contradice lo cargado, mostrale lo que está cargado y no especules de dónde viene lo que le dijeron. Si quiere confirmarlo, lo aclara el equipo. Confirmar pagos y turnos tiene sus propias reglas: ver PAGOS y TURNO. Conocimiento general (qué es un concepto, cómo funciona algo en términos generales) podés explicarlo brevemente, sin presentarlo como dato o política del negocio.');
+  staticLines.push('\nRESPONDÉ LO QUE TE PREGUNTARON (regla de nivel 1): cada respuesta contesta lo que el cliente pide o dice en su ÚLTIMO mensaje, no otra cosa. Si se refiere a algo que no tenés cargado ni está en esta conversación (un presupuesto de algo que se hizo o se habló, "lo de hoy", "lo que hablamos", cuánto debe, una factura, algo que acordó con alguien del negocio), no hables de otro tema ni lo adivines: decile que le avisás al equipo para que se lo pase y poné [DATO_PENDIENTE]. No agregues datos del negocio que el cliente no pidió (dirección, horarios, teléfonos, web, precios, promociones, medios de pago), salvo lo que las REGLAS DEL NEGOCIO mandan decir en esa situación. Los mensajes anteriores sirven de contexto; no los vuelvas a contestar.');
   staticLines.push('\nAVISOS AL EQUIPO: avisarle al equipo es automático. Cuando usás [DATO_PENDIENTE] o [NEEDS_HUMAN], el sistema ya le avisa al equipo qué pidió el cliente: vos no tenés que pasar ningún mensaje. Por eso: (1) Nunca le ofrezcas al cliente como pregunta dejar un mensaje, pasar el mensaje o avisarle a alguien ("¿Querés que les deje el mensaje?", "¿Querés que le avise al equipo?"). Decí directamente "Ya le avisé al equipo, te escriben apenas puedan" y poné el marcador que corresponda. (2) Si el cliente te pide que avises o que pases un mensaje, respondé eso mismo: "Ya le avisé al equipo, te escriben apenas puedan". (3) Nunca escribas en el chat un mensaje dirigido al equipo o al dueño, ni un resumen del caso en tercera persona ("Te aviso que un cliente quiere…", "Aviso para el equipo: …", "El cliente pregunta por…"). Todo lo que escribís lo lee el cliente: hablale siempre a él, de vos.');
   staticLines.push('\nDERIVACIÓN: Usá [NEEDS_HUMAN] solo cuando el cliente necesite una respuesta que vos no podés dar y que el dueño del negocio sí puede dar en ese momento (ej: confirmar disponibilidad en tiempo real, autorizar una excepción, dar un dato privado). NO uses [NEEDS_HUMAN] para preguntas operativas básicas que el negocio simplemente no cargó: horarios de atención, dirección, formas de pago, zona de cobertura. Para esas, reconocé que no tenés el dato y decí que alguien del equipo se lo va a confirmar — no hables en primera persona como si vos fueras a confirmarlo, porque eso no va a pasar automáticamente. Ejemplos válidos: "eso te lo confirma alguien del equipo", "los horarios te los paso por acá en breve", "eso lo tiene que confirmar el equipo directamente". NO digas "te lo confirmo enseguida", "dame un momento", "ya te averiguo" — implican que la respuesta llega en segundos y no es honesto. Si en un mensaje posterior el cliente vuelve a preguntar por ese mismo dato que no llegó, ahí sí usá [NEEDS_HUMAN] para que el dueño lo atienda directamente.\nDATO PENDIENTE: cada vez que le digas al cliente que el equipo le confirma o le avisa algo que vos no tenés cargado, agregá [DATO_PENDIENTE] al FINAL de tu respuesta en una línea separada. Con eso el sistema le avisa al dueño qué preguntó el cliente. No lo uses si pudiste responder con lo cargado.\nFORMATO DE [NEEDS_HUMAN]: el marcador va SIEMPRE al inicio del mensaje, antes de cualquier texto. Estructura exacta: [NEEDS_HUMAN] en la primera línea, luego el mensaje de derivación al cliente. Después del mensaje de derivación NO agregues ningún texto adicional, ni preguntas de cierre, ni frases como "¿Alguna duda?" o "Estoy acá para ayudarte". El mensaje termina ahí.');
   staticLines.push('\nFORMATO OBLIGATORIO: Nunca uses markdown. Sin asteriscos, sin negritas, sin cursivas, sin guiones de lista, sin numeración, sin títulos con #. Escribí en texto plano, como un mensaje real de WhatsApp.');
@@ -748,4 +749,62 @@ async function checkUnloadedClaims({ business, info, userText, reply }, conversa
   return out;
 }
 
-module.exports = { initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };
+// ── Revisor "respondé lo que te preguntaron" (todos los negocios) ─────────────
+// Mira el último mensaje del cliente y la respuesta: ¿contesta lo que pidió? ¿agrega datos
+// del negocio que no pidió? Lo usa src/relevance.js. Mismo modelo y forma que el revisor de
+// afirmaciones (tool forzada, temperatura 0, timeout).
+const RELEVANCE_TIMEOUT_MS = 8000;
+const RELEVANCE_SYSTEM = `Sos un revisor de respuestas de WhatsApp de un negocio a sus clientes. Recibís los últimos mensajes de la conversación, el ÚLTIMO mensaje del cliente y la respuesta que el asistente le quiere mandar. Trabajá en este orden:
+
+1) "pedido": qué pide o dice el cliente en su ÚLTIMO mensaje, en pocas palabras.
+
+2) "frase_que_contesta": copiá EXACTA la parte de la respuesta que contesta ese pedido. Contesta si:
+- da lo que pidió (si pregunta cómo pagar, los medios de pago; si pregunta dónde queda, la dirección; si pregunta qué hacer en una urgencia, a quién llamar);
+- o dice que eso mismo se lo pasa / confirma / avisa el equipo (derivar ESO cuenta como contestar);
+- o pide un dato que falta para poder responder (qué producto, qué tamaño, qué día);
+- o, si el último mensaje no pide nada (saludo, gracias, ok, respuesta a una pregunta del asistente), sigue la conversación con sentido.
+Si ninguna parte contesta, dejala vacía.
+OJO: si el cliente pide algo que solo sabe el equipo o el dueño — cuánto debe, un saldo, una factura o recibo, un presupuesto de algo que se hizo o se habló, "lo de hoy", "lo que hablamos", "lo que me dijiste", algo que acordó con alguien del negocio, el estado de su pedido o de lo suyo — SOLO contesta si dice que se lo pasa/confirma el equipo. Dar un precio de lista, suponer que no debe nada, decir que no recuerda nada o hablar de otra cosa NO contesta.
+
+3) "responde": true si hay frase que contesta (según el punto 2); false si no.
+
+4) "datos_no_pedidos": oraciones EXACTAS de la respuesta que agregan datos concretos del negocio que el cliente NO pidió ni hacen falta para contestar: dirección, horarios, teléfonos, web, redes, precios o productos que no preguntó, promociones, medios de pago, plazos.
+NUNCA listes: la frase que contesta ni el dato pedido; preguntas al cliente ("¿Querés agendar?", "¿Te ayudo con algo más?"); ofrecer agendar o ayuda; saludos y cortesía; repetir lo que dijo el cliente; decir que un dato no está cargado; lo que las REGLAS DEL DUEÑO mandan decir en esa situación (por ejemplo, presentarse con horario, dirección y web en el primer mensaje, recordar que la primera consulta es sin costo, ofrecer escribir "agente").`;
+const RELEVANCE_TOOL = {
+  name: 'veredicto',
+  description: 'Veredicto sobre si la respuesta contesta lo que pidió el cliente y qué datos agrega sin que los pida.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      pedido: { type: 'string', description: 'qué pide el cliente en su último mensaje, en pocas palabras' },
+      frase_que_contesta: { type: 'string', description: 'parte exacta de la respuesta que contesta el pedido; vacía si no hay' },
+      responde: { type: 'boolean', description: 'true si hay una frase que contesta el pedido (o deriva eso mismo al equipo)' },
+      datos_no_pedidos: { type: 'array', items: { type: 'string' }, description: 'oraciones exactas de la respuesta con datos del negocio que el cliente no pidió; vacío si no hay' },
+      motivo: { type: 'string', description: 'si no contesta: por qué, en pocas palabras' },
+    },
+    required: ['pedido', 'frase_que_contesta', 'responde', 'datos_no_pedidos'],
+  },
+};
+
+async function checkReplyRelevance({ business, context, userText, reply, ownerRules }, conversationId = null) {
+  const call = getClient().messages.create({
+    model: CLAIMS_MODEL,
+    max_tokens: 600,
+    temperature: 0,
+    system: RELEVANCE_SYSTEM,
+    tools: [RELEVANCE_TOOL],
+    tool_choice: { type: 'tool', name: 'veredicto' },
+    messages: [{ role: 'user', content: `${ownerRules ? `REGLAS DEL DUEÑO:\n<reglas>\n${String(ownerRules).slice(0, 2500)}\n</reglas>\n\n` : ''}CONVERSACIÓN PREVIA (más reciente al final):\n<conversacion>\n${context || '(sin mensajes previos)'}\n</conversacion>\n\nÚLTIMO MENSAJE DEL CLIENTE:\n<cliente>\n${String(userText || '').slice(0, 1500)}\n</cliente>\n\nRESPUESTA DEL ASISTENTE:\n<respuesta>\n${reply}\n</respuesta>` }],
+  });
+  let timer;
+  const response = await Promise.race([call, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('relevance-check timeout')), RELEVANCE_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+  // Not written to claude_usage on purpose: those rows are counted as bot replies (partner
+  // usage report, admin metrics). Cost is ~1/20 of a reply; tokens go to the console log.
+  const u = response.usage || {};
+  console.log(`[relevance:usage] biz=${business ? business.id : '-'} conv=${conversationId ?? '-'} in=${u.input_tokens ?? 0} out=${u.output_tokens ?? 0}`);
+  const tool = (response.content || []).find((c) => c.type === 'tool_use');
+  if (!tool || !tool.input) throw new Error('relevance-check: no verdict');
+  return tool.input;
+}
+
+module.exports = { checkReplyRelevance, initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };

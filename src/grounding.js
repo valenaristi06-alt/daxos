@@ -67,6 +67,7 @@ const ADDRESS_RE = /\b(?:calle|av\.?|avda\.?|avenida|bv\.?|bvar\.?|bulevar|boule
 const DATE_NUM_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g;
 const DATE_TXT_RE = new RegExp(`\\b(\\d{1,2})\\s+de\\s+(${Object.keys(MONTHS).join('|')})\\b`, 'g');
 const TIME_COLON_RE = /\b([01]?\d|2[0-3])(?::([0-5]\d)|\.([0-5]\d)(?=\s*(?:hs|hrs|h|horas)\b))\s*(am|pm|a\.m\.|p\.m\.)?/g;
+const SRC_TIME_LOOSE_RE = /(?<![\d.,$])\b([01]?\d|2[0-3])[.h]([0-5]\d)\b(?![.,]\d)/g;
 const TIME_AMPM_RE = /\b(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)(?![a-z])/g;
 const TIME_ALAS_RE = /\ba las? (\d{1,2})\b(?![:.,]\d)/g;
 const TIME_RANGE_RE = /\bde (\d{1,2}) a (\d{1,2})\b(?![:.,]\d)(?!\s*(?:dias?|semanas?|mes(?:es)?|anos?|minutos?|min\b))/g;
@@ -193,6 +194,9 @@ function buildSources({ business = {}, runtimeCtx = null, bookingState = null, h
   // Amounts written as prices in the sources — the only base for derived totals.
   for (const p of findPrices(ntext)) { if (src.amounts.size < 400) src.amounts.add(p.value); }
   collect(TIME_COLON_RE, ntext, m => src.times.add(toMinutes(m[1], m[2] || m[3], m[4])));
+  // In the sources (what the owner or the client wrote) "10.15" / "10h15" is also a time:
+  // "mañana podés a las 10.15??". Lenient on the source side only, the reply stays strict.
+  collect(SRC_TIME_LOOSE_RE, ntext, m => src.times.add(toMinutes(m[1], m[2], null)));
   collect(TIME_AMPM_RE, ntext, m => src.times.add(toMinutes(m[1], null, m[2])));
   collect(TIME_ALAS_RE, ntext, m => src.times.add(parseInt(m[1], 10) * 60));
   collect(HOUR_UNIT_RE, ntext, m => {
@@ -374,9 +378,15 @@ function findUngrounded(reply, src, opts = {}) {
   return out;
 }
 
-function buildCorrectionNote(violations) {
+function buildCorrectionNote(violations, userText = null) {
   const list = violations.map(v => `"${v.value}" (${v.type})`).join(', ');
-  return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior incluía datos que NO están en la información cargada del negocio ni en la conversación: ${list}. No podés usarlos ni reemplazarlos por otros parecidos. Respondé de nuevo al último mensaje del cliente usando solo datos que estén cargados o que el cliente haya dicho; para lo que falte, decí que el equipo lo confirma.`;
+  const ut = String(userText || '').trim();
+  // The note names the bad data; without the client's message next to it the model tends to
+  // answer the note ("los horarios te los confirma el equipo") instead of the client.
+  const anchor = ut
+    ? ` Respondé de nuevo a ESTE mensaje del cliente: «${ut.slice(0, 600)}». Contestá lo que pide ahí, no hables del dato quitado ni de otro tema, y no agregues datos que no pidió.`
+    : ' Respondé de nuevo al último mensaje del cliente.';
+  return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior incluía datos que NO están en la información cargada del negocio ni en la conversación: ${list}. No podés usarlos ni reemplazarlos por otros parecidos.${anchor} Usá solo datos que estén cargados o que estén en la conversación; para lo que falte, decí que el equipo lo confirma.`;
 }
 
 // Log-safe summary: no personal data. Phones and emails are reduced to their type.
@@ -394,7 +404,7 @@ function summarizeViolations(violations) {
  * @returns {Promise<{reply, action, first, second, regenerated}>}
  *   action: 'ok' | 'regenerated' | 'replaced' | 'logged' | 'off'
  */
-async function groundReply({ reply, sources, regenerate, mode = 'enforce', hasImage = false, names = true }) {
+async function groundReply({ reply, sources, regenerate, mode = 'enforce', hasImage = false, names = true, userText = null }) {
   if (mode === 'off') return { reply, action: 'off', first: [], second: [], regenerated: false };
   const opts = { hasImage, names };
   const first = findUngrounded(reply, sources, opts);
@@ -402,7 +412,7 @@ async function groundReply({ reply, sources, regenerate, mode = 'enforce', hasIm
   if (mode === 'log') return { reply, action: 'logged', first, second: [], regenerated: false };
 
   let retry = null;
-  try { retry = await regenerate(buildCorrectionNote(first)); } catch (_) { retry = null; }
+  try { retry = await regenerate(buildCorrectionNote(first, userText)); } catch (_) { retry = null; }
   if (retry != null) {
     const second = findUngrounded(retry, sources, opts);
     if (second.length === 0) return { reply: retry, action: 'regenerated', first, second, regenerated: true };

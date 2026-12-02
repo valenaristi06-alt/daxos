@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const mockRelevance = require('./fixtures/mock-relevance');
 // Bug real (Dental Center): el asistente le mandó AL CLIENTE un aviso dirigido al equipo:
 //   "Te aviso que un cliente quiere saber el estado del trabajo de prótesis de cromo superior de
 //    su madre, Rosana Machado. Apenas el equipo pueda, le confirman."
@@ -91,7 +92,9 @@ async function integration() {
   const lastUser = (b) => { const m = [...(b.messages || [])].reverse().find((x) => x.role === 'user'); return !m ? '' : typeof m.content === 'string' ? m.content : (m.content || []).map((c) => c.text || '').join(' '); };
   const sysText = (b) => (typeof b.system === 'string' ? b.system : (b.system || []).map((x) => x.text || '').join('\n'));
   servers.push(http.createServer((q, s) => { let b = ''; q.on('data', (d) => b += d); q.on('end', () => {
-    const body = JSON.parse(b || '{}'); aiCalls.push(body);
+    const body = JSON.parse(b || '{}');
+    if (mockRelevance.isJudge(body)) { s.writeHead(200, { 'Content-Type': 'application/json' }); return s.end(mockRelevance.okVerdict(body)); }
+    aiCalls.push(body);
     const q2 = lastUser(body).toLowerCase();
     let text = 'Hola, ¿en qué te ayudo?';
     if (/dale si/.test(q2)) text = REAL;

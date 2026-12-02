@@ -25,7 +25,7 @@ cleanup_dbs() {
          /tmp/test-runtime-config /tmp/test-sale-intent-booking /tmp/test-sale-intent-db \
          /tmp/test-partner /tmp/test-embed /tmp/test-embed-convs-ui /tmp/test-embed-parent /tmp/test-disk-usage /tmp/test-agenda-notice /tmp/test-security /tmp/test-security-prod /tmp/test-silent-window /tmp/test-spending-cap \
          /tmp/test-trial-grace /tmp/test-wa-disconnect /tmp/test-wa-health-check \
-         /tmp/test-perf-static /tmp/test-agenda-form /tmp/test-config-mic /tmp/test-demo-publica /tmp/test-aviso-al-cliente /tmp/test-reply-guards /tmp/test-demo-aislamiento /tmp/test-config-chat-new-user /tmp/test-config-chat /tmp/test-config-sync /tmp/test-config-sync-mig /tmp/test-config-panel-sync /tmp/test-elevenlabs \
+         /tmp/test-perf-static /tmp/test-agenda-form /tmp/test-config-mic /tmp/test-demo-publica /tmp/test-aviso-al-cliente /tmp/test-reply-guards /tmp/test-relevance /tmp/test-demo-aislamiento /tmp/test-config-chat-new-user /tmp/test-config-chat /tmp/test-config-sync /tmp/test-config-sync-mig /tmp/test-config-panel-sync /tmp/test-elevenlabs \
          /tmp/test-grounding /tmp/test-incoming-media /tmp/test-voice-note /tmp/test-trial-emails /tmp/test-trial-emails-history /tmp/test-pending-data-alert /tmp/test-plan-screen \
          2>/dev/null || true
 }
@@ -116,6 +116,7 @@ run_suite "test-config-sync"       "scripts/test-config-sync.js"
 run_suite "test-config-panel-sync" "scripts/test-config-panel-sync.js"
 run_suite "test-elevenlabs"          "scripts/test-elevenlabs.js"
 run_suite "test-grounding"           "scripts/test-grounding.js"
+run_suite "test-relevance"           "scripts/test-relevance.js"
 run_suite "test-incoming-media"      "scripts/test-incoming-media.js"
 run_suite "test-voice-note"          "scripts/test-voice-note.js"
 run_suite "test-trial-emails"        "scripts/test-trial-emails.js"

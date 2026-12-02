@@ -1,4 +1,5 @@
 'use strict';
+const mockRelevance = require('./fixtures/mock-relevance');
 /**
  * Incoming media — by type and by connection (Meta Cloud API and Baileys).
  *
@@ -351,7 +352,7 @@ const fakeExtract = async (buf, mime) => {
     let body = '';
     req.on('data', d => { body += d; });
     req.on('end', () => {
-      try { const b = JSON.parse(body); aiCalls.push(b.messages[b.messages.length - 1].content); } catch (_) {}
+      try { const b = JSON.parse(body); if (mockRelevance.isJudge(b)) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(mockRelevance.okVerdict(b)); } aiCalls.push(b.messages[b.messages.length - 1].content); } catch (_) {}
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ id: 'msg_t', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'Recibido, gracias.' }], model: 'claude-test', stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }));
     });
