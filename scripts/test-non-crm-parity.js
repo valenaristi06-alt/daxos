@@ -167,7 +167,19 @@ function strip(v) {
   ok('same replies sent to WhatsApp', JSON.stringify(M.sent.map(x => [x.to, x.text]).sort()) === JSON.stringify(B.sent.map(x => [x.to, x.text]).sort()));
   ok('no client files saved, no media folder', B.branchOnly.media === 0 && B.branchOnly.names === 0 && !B.branchOnly.mediaDir);
   ok('media endpoint does not exist for a non-crm business (404)', B.branchOnly.mediaApi === 404);
-  for (const pg of Object.keys(M.pages)) ok(`panel page unchanged: ${pg}`, M.pages[pg] === B.pages[pg]);
+  // Intended difference (fix/panel-aviso-prueba): the trial notice in dashboard/inicio also uses
+  // isOnFreeTrial (Crecimiento trials). Undo exactly that change; everything else must be equal.
+  const undoTrialPanel = (html) => String(html)
+    .replace(/    \/\/ Same rule as isOnFreeTrial in src\/db\.js[^\n]*\n(?:    \/\/[^\n]*\n)*    function isOnFreeTrial\(biz\) \{\n[^\n]*\n[^\n]*\n    \}\n(?:\n)?/, '')
+    .split("(b.plan === 'arranque' && !b.plan_paid_at && !b.plan_cortesia) || isOnFreeTrial(b)").join("b.plan === 'arranque' && !b.plan_paid_at && !b.plan_cortesia")
+    .split("(b.plan === 'arranque' && !b.plan_paid_at) || isOnFreeTrial(b)").join("b.plan === 'arranque' && !b.plan_paid_at")
+    .split("b.plan !== 'arranque' && !isOnFreeTrial(b) && ").join("b.plan !== 'arranque' && ")
+    .split("biz.plan !== 'arranque' && !isOnFreeTrial(biz)").join("biz.plan !== 'arranque'");
+  for (const pg of Object.keys(M.pages)) {
+    if (pg === '/dashboard.html' || pg === '/inicio.html') {
+      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTrialPanel(M.pages[pg]) === undoTrialPanel(B.pages[pg]));
+    } else ok(`panel page unchanged: ${pg}`, M.pages[pg] === B.pages[pg]);
+  }
   ok('/api/business: same fields and values', JSON.stringify(strip(M.biz)) === JSON.stringify(strip(B.biz)));
   ok('tags (panel): same as main', JSON.stringify(strip(M.tags.body)) === JSON.stringify(strip(B.tags.body)));
 

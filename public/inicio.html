@@ -213,9 +213,17 @@
       return content;
     }
 
+    // Same rule as isOnFreeTrial in src/db.js: plan arranque or crecimiento, not paid, not
+    // cortesía, with a trial start date. Demo is checked by the server, which only sends
+    // trial_conv_count for a business on a free trial.
+    function isOnFreeTrial(biz) {
+      return !!biz && ['arranque', 'crecimiento'].includes(biz.plan) && !biz.plan_cortesia &&
+        !biz.plan_paid_at && !!biz.trial_starts_at && biz.trial_conv_count != null;
+    }
+
     function isBotActive(biz) {
       if (!biz) return false;
-      if (biz.plan !== 'arranque') {
+      if (biz.plan !== 'arranque' && !isOnFreeTrial(biz)) {
         if (biz.subscription_status === 'cancelled' || biz.subscription_status === 'paused') {
           const expiry = biz.plan_expires_at || biz.trial_ends_at;
           const d = parseISO(expiry);
@@ -366,7 +374,7 @@
         banner.className = 'trial-banner trial-banner--active';
         banner.innerHTML = '<span class="trial-msg">Completá tu configuración para empezar.</span>';
         banner.style.display = 'flex';
-      } else if (b.plan !== 'arranque' && (b.subscription_status === 'cancelled' || b.subscription_status === 'paused')) {
+      } else if (b.plan !== 'arranque' && !isOnFreeTrial(b) && (b.subscription_status === 'cancelled' || b.subscription_status === 'paused')) {
         const expiry = b.plan_expires_at || b.trial_ends_at;
         const expiryD = parseISO(expiry);
         if (!expiry || !expiryD || expiryD < new Date()) {
@@ -375,7 +383,7 @@
             <a href="/dashboard.html#planes" class="trial-action">Quiero activar mi plan</a>`;
           banner.style.display = 'flex';
         }
-      } else if (b.plan === 'arranque' && !b.plan_paid_at && !b.plan_cortesia) {
+      } else if ((b.plan === 'arranque' && !b.plan_paid_at && !b.plan_cortesia) || isOnFreeTrial(b)) {
         if (!b.trial_starts_at) {
           banner.className = 'trial-banner trial-banner--active';
           banner.innerHTML = '<span class="trial-msg">Conectá tu WhatsApp para empezar tu prueba de 14 días.</span>';
