@@ -10,6 +10,8 @@
 // Para un negocio sin estas opciones, apply() ni se llama.
 
 const catalog = require('./catalog');
+const { isTeamDeferral } = require('./grounding');
+const DEFER_LINE = 'Lo demás te lo confirma el equipo.';
 
 function enabledFor(business) {
   return !!business && (!!business.catalog_guard_enabled || !!business.claims_check_enabled);
@@ -62,6 +64,8 @@ function rescueUngrounded(retry, violations) {
 // Frases que nunca son una afirmación no cargada: derivar o decir que el dato no está.
 const NOT_LOADED_RE = /confirma (el|alguien del) equipo|te lo (confirma|aclara|pasa)|lo confirm[ao]|no (tengo|tenemos|esta|estan|figura|figuran|hay)\b[^.]*\b(cargad|publicad|especificad|ese dato|catalogo|lista)/;
 
+const isNotLoadedStatement = (segment) => NOT_LOADED_RE.test(catalog.squashText(String(segment || '')));
+
 // "10 mil pesos", "15mil" → "$10.000 $15.000": el monto que dijo el cliente, en cifras.
 function spelledAmounts(text) {
   const out = [];
@@ -73,7 +77,7 @@ function spelledAmounts(text) {
 
 function buildClaimsNote(claims) {
   const list = claims.map((c) => `- "${c.segment}"${c.detail ? ` (${c.detail})` : ''}`).join('\n');
-  return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior afirmaba o negaba cosas que NO están en la información cargada del negocio:\n${list}\nRespondé de nuevo al último mensaje del cliente. Lo que no está cargado no se afirma, no se niega y no se explica: decí que eso lo confirma el equipo. Mantené igual todo lo demás de tu respuesta (lo que SÍ está cargado se responde completo): cambiá solo esas frases.`;
+  return `CORRECCIÓN OBLIGATORIA: tu respuesta anterior afirmaba o negaba cosas que NO están en la información cargada del negocio:\n${list}\nRespondé de nuevo al último mensaje del cliente. Lo que no está cargado no se afirma, no se niega y no se explica: decí que eso lo confirma el equipo, sin prometer cuándo (nada de "ahora", "enseguida" ni "en breve"). Mantené igual todo lo demás de tu respuesta (lo que SÍ está cargado se responde completo): cambiá solo esas frases.`;
 }
 
 /**
@@ -106,7 +110,18 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
       return null;
     } catch (_) { return null; }
   };
-  const trim = (r, violations) => { out.deferred = true; return catalog.safeReply(r, violations).text; };
+  const trim = (r, violations) => {
+    out.deferred = true;
+    const text = catalog.safeReply(r, violations).text;
+    // Si lo que quedó ya deriva al equipo, no se repite la derivación en otro renglón.
+    const lines = text.split('\n');
+    const i = lines.findIndex((l) => l.trim() === DEFER_LINE);
+    if (i > 0) {
+      const rest = lines.filter((_, k) => k !== i).join('\n').trim();
+      if (isTeamDeferral(rest)) return rest.replace(/\n{3,}/g, '\n\n');
+    }
+    return text;
+  };
 
   // 1) Productos y autocorrecciones a la vista (sin llamadas al modelo).
   {
@@ -135,7 +150,7 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
     //    que coinciden) es un dato cargado, diga lo que diga el revisor.
     const keep = (c) => {
       const t = catalog.squashText(c.segment);
-      if (NOT_LOADED_RE.test(t)) return false;
+      if (NOT_LOADED_RE.test(t) || isTeamDeferral(c.segment)) return false;
       if (cat && catalog.isVerifiedCatalogLine(c.segment, cat.idx, c.fullReply)) return false;
       return true;
     };
@@ -160,6 +175,29 @@ async function apply({ business, reply, userText, runtimeCtx, regenerate, ground
   return out;
 }
 
+// ── Derivar sin prometer plazos (todos los negocios, sin modelo) ──
+// El asistente no sabe cuándo va a contestar el equipo. En una oración que deriva ("el equipo
+// te pasa los datos ahora", "te escriben en breve") se quita la promesa de tiempo y queda la
+// derivación. No toca oraciones que no derivan ni "en cuanto puedan" (no promete un plazo).
+const DEFER_SENTENCE_RE = /\b(equipo|alguien del negocio|una persona del negocio)\b|\bte (lo |los |la |las )?(escrib|respond|contest|avis|confirm|pas|mand|llam)\w*n\b|\bte lleg\w+\b/i;
+const TIME_PROMISE_RE = /\b(ahora mismo|ahora|ya mismo|en ?seguida|en breve|al toque|en un (?:momento|momentito|ratito|rato|minuto|segundo|toque)|en (?:dos|unos|pocos|un par de) (?:segundos|minutos)|en minutos|cuanto antes|lo antes posible|a la brevedad)\b/gi;
+const NOT_A_PROMISE_BEFORE_RE = /\b(por|hasta|de|desde|para|hasta)\s+$/i;
+function softenDeferralPromises(reply) {
+  if (!reply || typeof reply !== 'string') return reply;
+  return reply.split('\n').map((line) => {
+    if (/^\s*\[[A-Z_]+(?::[^\]]*)?\]\s*$/.test(line)) return line;
+    return line.split(/(?<=[.!?…])\s+/).map((sent) => {
+      if (!DEFER_SENTENCE_RE.test(sent)) return sent;
+      let out = sent.replace(TIME_PROMISE_RE, (m, _w, off) => (NOT_A_PROMISE_BEFORE_RE.test(sent.slice(0, off)) ? m : ''));
+      if (out === sent) return sent;
+      out = out.replace(/\s{2,}/g, ' ').replace(/\s+([,.!?])/g, '$1').replace(/,\s*,/g, ',').replace(/^[\s,]+/, '').replace(/[\s,]+$/, '');
+      if (out.replace(/[^\p{L}]/gu, '').length < 6) return sent; // no dejar la oración vacía
+      if (/^\p{Lu}/u.test(sent.trimStart()) && /^\p{Ll}/u.test(out)) out = out[0].toUpperCase() + out.slice(1);
+      return out;
+    }).join(' ');
+  }).join('\n');
+}
+
 const summarize = (vs) => vs.map((v) => `${v.type}:${String(v.value || '').slice(0, 40)}`).join(' | ').slice(0, 300);
 
-module.exports = { enabledFor, apply, buildInfoText, buildClaimsNote, summarize, checkSelfCorrections, rescueUngrounded, spelledAmounts };
+module.exports = { softenDeferralPromises, isNotLoadedStatement, enabledFor, apply, buildInfoText, buildClaimsNote, summarize, checkSelfCorrections, rescueUngrounded, spelledAmounts };

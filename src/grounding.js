@@ -181,6 +181,9 @@ function buildSources({ business = {}, runtimeCtx = null, bookingState = null, h
   for (const t of extraTexts || []) push(t);
   push(customerPhone);
 
+  // "Mayores de edad" is 18: the reply may say the number even if the owner wrote the words.
+  if (/\b(mayor(es)?|menor(es)?) de edad\b/i.test(parts.join('\n'))) parts.push('18 años');
+
   const ntext = norm(parts.join('\n'));
   const src = {
     ntext,
