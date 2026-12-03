@@ -4403,6 +4403,20 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
         logError('relevance', { message: `action=${_rel.action} biz=${business.id} conv=${conversation.id} first=[${relevance.summarize(_rel.first)}] second=[${relevance.summarize(_rel.second)}] ms=${_rel.ms}`, stack: '' });
       }
       rawReply = _rel.reply;
+      // El revisor rehízo la respuesta: la versión nueva vuelve a pasar por los controles extra
+      // (sin otra regeneración: lo que no esté cargado se quita y se deriva).
+      if (replyGuards.enabledFor(business) && groundingMode() === 'enforce' && _rel.action === 'regenerated') {
+        const _re = await replyGuards.apply({
+          business, reply: rawReply, userText: claudeText ?? text, runtimeCtx,
+          regenerate: async () => null,
+          groundCheck: (r) => findUngrounded(r, _rSources, { hasImage: !!imageData, names: process.env.GROUNDING_NAMES !== 'off' }),
+          claimsJudge: (args) => checkUnloadedClaims(args, conversation.id),
+        });
+        if (_re.deferred) {
+          logError('reply-guards', { message: `biz=${business.id} conv=${conversation.id} recheck_after_relevance=1 catalog=[${replyGuards.summarize(_re.catalog.first)}] claims=[${replyGuards.summarize(_re.claims.first)}]`, stack: '' });
+          rawReply = /\[DATO_PENDIENTE\]/.test(_re.reply) ? _re.reply : `${_re.reply}\n[DATO_PENDIENTE]`;
+        }
+      }
     }
     // Derivar sin prometer plazos: el asistente no sabe cuándo contesta el equipo.
     rawReply = replyGuards.softenDeferralPromises(rawReply);

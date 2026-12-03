@@ -177,6 +177,19 @@ const watchList = (v) => db.setRuntimeConfig('watch_businesses', JSON.stringify(
     assert(b.reply === 'eso te lo confirma el equipo' && b.deferred, 'si lo que queda ya deriva, no se repite "Lo demás te lo confirma el equipo."', JSON.stringify(b.reply));
   }
 
+  _log('\n(5b) Respuesta rehecha por el revisor: vuelve a pasar por el control');
+  {
+    const business = { name: 'X', claims_check_enabled: 1, pricing_info: 'Carga mínima $500.' };
+    const r = await guards.apply({
+      business, reply: 'no tenemos sistema de fiado\nla carga mínima es $500', userText: 'me fiás?', runtimeCtx: {},
+      regenerate: async () => null, groundCheck: () => [],
+      claimsJudge: async ({ reply }) => (/fiado/.test(reply) ? [{ type: 'afirmacion', value: 'x', segment: 'no tenemos sistema de fiado', detail: 'niega' }] : []),
+    });
+    assert(r.deferred && !/fiado/.test(r.reply) && /carga mínima es \$500/.test(r.reply), 'sin regeneración disponible, saca la afirmación sin respaldo y deja lo cargado', JSON.stringify(r.reply));
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'server.js'), 'utf8');
+    assert(/_rel\.action === 'regenerated'\) \{\s+const _re = await replyGuards\.apply\(/.test(src), 'el bot repite el control después de una regeneración del revisor');
+  }
+
   _log('\n(6) "Mayores de edad" respalda decir 18');
   {
     const g = require('../src/grounding');

@@ -47,7 +47,8 @@ function req(port, method, p, body, cookie) {
     if (cookie) headers.Cookie = cookie;
     if (data) headers['Content-Length'] = Buffer.byteLength(data);
     const r = http.request({ hostname: 'localhost', port, path: p, method, headers }, res => {
-      let d = ''; res.on('data', c => d += c);
+      // setEncoding: a multi-byte character split across two chunks must not turn into \uFFFD.
+      let d = ''; res.setEncoding('utf8'); res.on('data', c => d += c);
       res.on('end', () => { let b = d; try { b = JSON.parse(d); } catch {} resolve({ status: res.statusCode, body: b, raw: d, headers: res.headers }); });
     });
     r.on('error', reject); if (data) r.write(data); r.end();
