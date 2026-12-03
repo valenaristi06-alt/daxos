@@ -1185,6 +1185,49 @@ db.exec(`
     }
   }
 
+  // 043: flyers por negocio (apagado por defecto). Con el interruptor prendido el asistente
+  // puede mandar hasta 3 imágenes por respuesta y cada imagen una sola vez por conversación.
+  if (!applied('043_flyers')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('flyers_enabled')) db.exec('ALTER TABLE businesses ADD COLUMN flyers_enabled INTEGER NOT NULL DEFAULT 0');
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS conversation_sent_images (
+          conversation_id INTEGER NOT NULL,
+          image_id        INTEGER NOT NULL,
+          label           TEXT,
+          sent_at         TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (conversation_id, image_id)
+        )
+      `);
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('043_flyers');
+      console.log('[migration 043] flyers switch and per-conversation sent images ready');
+    } catch (e) {
+      console.error('[migration 043] failed (non-fatal):', e.message);
+    }
+  }
+
+  // 044: "solo anuncios" por negocio (off por defecto) y marca permanente de los contactos
+  // cuyo primer mensaje llegó desde un anuncio de Meta. Ver src/ads-only.js.
+  if (!applied('044_ads_only')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('ads_only_mode')) db.exec("ALTER TABLE businesses ADD COLUMN ads_only_mode TEXT NOT NULL DEFAULT 'off'");
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ad_contacts (
+          business_id INTEGER NOT NULL,
+          customer_id TEXT NOT NULL,
+          created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (business_id, customer_id)
+        )
+      `);
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('044_ads_only');
+      console.log('[migration 044] ads-only switch and ad contacts ready');
+    } catch (e) {
+      console.error('[migration 044] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -1528,6 +1571,7 @@ function resetConversation(convId, businessId, userId) {
   if (!conv) throw new Error(`reset_not_found:conv=${convId} biz=${businessId}`);
   db.transaction(() => {
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(convId);
+    try { db.prepare('DELETE FROM conversation_sent_images WHERE conversation_id = ?').run(convId); } catch (_) {}
     db.prepare(`UPDATE conversations SET
       needs_attention = 0, needs_human = 0,
       paused_reason = NULL, paused_at = NULL, auto_resumed_at = NULL, owner_paused_at = NULL,
@@ -3309,6 +3353,13 @@ module.exports = {
   addBusinessImage,
   getBusinessImages,
   deleteBusinessImage,
+  setFlyersEnabled,
+  setAdsOnlyMode,
+  isAdContact,
+  markAdContact,
+  hasConversationWith,
+  getSentImages,
+  markImageSent,
   getTagsByBusiness,
   createTag,
   deleteTag,
@@ -3435,6 +3486,44 @@ function getBusinessImages(businessId) {
   return db.prepare(
     'SELECT id, label, file_path, created_at FROM business_images WHERE business_id = ? ORDER BY created_at ASC'
   ).all(businessId);
+}
+
+// "Solo anuncios" (interruptor por negocio, ver src/ads-only.js).
+function setAdsOnlyMode(businessId, mode) {
+  const m = ['off', 'registro', 'on'].includes(mode) ? mode : 'off';
+  db.prepare('UPDATE businesses SET ads_only_mode = ? WHERE id = ?').run(m, businessId);
+}
+
+// True when this contact is recorded as "its first message came from a Meta ad".
+function isAdContact(businessId, customerId) {
+  try {
+    return !!db.prepare('SELECT 1 FROM ad_contacts WHERE business_id = ? AND customer_id = ?').get(businessId, String(customerId));
+  } catch (_) { return false; }
+}
+
+function markAdContact(businessId, customerId) {
+  db.prepare('INSERT OR IGNORE INTO ad_contacts (business_id, customer_id) VALUES (?, ?)').run(businessId, String(customerId));
+}
+
+// True when the business already has a conversation with this contact (even a deleted one).
+function hasConversationWith(businessId, customerId) {
+  return !!db.prepare('SELECT 1 FROM conversations WHERE business_id = ? AND customer_id = ? LIMIT 1').get(businessId, String(customerId));
+}
+
+// Flyers (interruptor por negocio): qué imágenes ya se mandaron en una conversación.
+function setFlyersEnabled(businessId, enabled) {
+  db.prepare('UPDATE businesses SET flyers_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, businessId);
+}
+
+function getSentImages(conversationId) {
+  try {
+    return db.prepare('SELECT image_id, label FROM conversation_sent_images WHERE conversation_id = ?').all(conversationId);
+  } catch (_) { return []; }
+}
+
+function markImageSent(conversationId, imageId, label) {
+  db.prepare('INSERT OR IGNORE INTO conversation_sent_images (conversation_id, image_id, label) VALUES (?, ?, ?)')
+    .run(conversationId, imageId, label || null);
 }
 
 function deleteBusinessImage(businessId, imageId) {
