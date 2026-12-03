@@ -7,7 +7,7 @@ PROJ="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJ"
 
 kill_ports() {
-  for port in 3000 3142 3143 3132 3133 3134 3135 3136 3137 3138 3139 3140 3141 3091 3095 3096 3097 3098 3099 3100 3105 3106 3107 3108 3109 3110 3119 3215 3216 3222 3225 3230 3240 3241 3242 3271 3272 3273 3274 3275 3276 3277 3278 3279 3280 3281 3282 3283 3284 3285 3286 3287 3288 3131 3290 3291 3292 3293 3296 3297 3298 3299 3305 3306 3307; do
+  for port in 3000 3142 3143 3132 3133 3134 3135 3136 3137 3138 3139 3140 3141 3091 3095 3096 3097 3098 3099 3100 3105 3106 3107 3108 3109 3110 3119 3215 3216 3222 3225 3230 3240 3241 3242 3271 3272 3273 3274 3275 3276 3277 3278 3279 3280 3281 3282 3283 3284 3285 3286 3287 3288 3131 3290 3291 3292 3293 3296 3297 3298 3299 3305 3306 3307 3421 3422 3423; do
     pids=$(lsof -ti tcp:$port 2>/dev/null)
     [ -n "$pids" ] && kill -9 $pids 2>/dev/null
   done
@@ -26,7 +26,7 @@ cleanup_dbs() {
          /tmp/test-partner /tmp/test-embed /tmp/test-embed-convs-ui /tmp/test-embed-parent /tmp/test-disk-usage /tmp/test-agenda-notice /tmp/test-security /tmp/test-security-prod /tmp/test-silent-window /tmp/test-spending-cap \
          /tmp/test-trial-grace /tmp/test-wa-disconnect /tmp/test-wa-health-check \
          /tmp/test-perf-static /tmp/test-agenda-form /tmp/test-config-mic /tmp/test-demo-publica /tmp/test-aviso-al-cliente /tmp/test-reply-guards /tmp/test-relevance /tmp/test-trial-crecimiento /tmp/test-trial-crecimiento-unit /tmp/test-demo-aislamiento /tmp/test-config-chat-new-user /tmp/test-config-chat /tmp/test-config-sync /tmp/test-config-sync-mig /tmp/test-config-panel-sync /tmp/test-elevenlabs \
-         /tmp/test-grounding /tmp/test-incoming-media /tmp/test-voice-note /tmp/test-trial-emails /tmp/test-trial-emails-history /tmp/test-pending-data-alert /tmp/test-plan-screen \
+         /tmp/test-grounding /tmp/test-incoming-media /tmp/test-voice-note /tmp/test-trial-emails /tmp/test-trial-emails-history /tmp/test-pending-data-alert /tmp/test-plan-screen /tmp/test-flyers \
          2>/dev/null || true
 }
 
@@ -129,6 +129,7 @@ run_suite "test-reply-guards"     "scripts/test-reply-guards.js"
 run_suite "test-aviso-al-cliente" "scripts/test-aviso-al-cliente.js"
 run_suite "test-mp-payments"      "scripts/test-mp-payments.js"
 run_suite "test-watch"            "scripts/test-watch.js"
+run_suite "test-flyers"           "scripts/test-flyers.js"
 
 echo "================================================================"
 echo "Done."

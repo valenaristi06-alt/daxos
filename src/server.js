@@ -171,7 +171,7 @@ const BetterSQLiteStore = require('better-sqlite3-session-store')(session);
 const Database = require('better-sqlite3');
 
 const multer = require('multer');
-const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserById, getUserByBusinessId, getBusinessByCrmUserId, createCrmBusiness, createPartnerLoginToken, getPartnerLoginToken, markPartnerLoginTokenUsed, getMonthlyConvCount, getMonthlyUsage, setCrmCapOwnerNotified, setAudioCapNotifiedMonth, setCrmQuota, getPartnerUsageByMonth, createEmbedSession, getEmbedSession, purgeExpiredEmbedSessions, upsertBusiness, getBusinessById, getBusinessByWhatsappNumber, getBusinessByPhoneNumberId, getBusinessByWabaId, getBusinessByUserId, setUserBusiness, ensureBusinessForUser, setUserPhone, setStyleProfile, setWebsiteSummary, saveVoiceConsent, setVoiceConfig, setVoiceStyle, setVoiceIdByAdmin, setVoiceInstructions, setVoiceIdByOwner, addAudioCost, getMonthlyAudioCostUsd, incrementVoicePreviews, getVoicePreviewsToday, getConversationsByBusinessId, getConversationCountByBusinessId, getLastCustomerMessage, getConversationById, getOrCreateConversation, addMessage: _dbAddMessage, getLastUserMessageAt, getConversationHistory, getRecentConversationHistory, isOnFreeTrial, getConversationMessagesForPanel, setMessageMedia, getMessageMedia, takeExpiredMessageMedia, takeConversationMedia, setConversationContactName, getLastUserMessageAtForPhone, setAppointmentNoticeText, markConversationPaused, markConversationResumed, resetConversation, setNeedsHuman, setHumanPaused, setOwnerReplyPaused, clearHumanPause, setOwnerPaused, autoResumeOwnerPaused, setOwnerPauseHours, softDeleteConversation, getAssistantMessagesSince, setMaxPricesPerClient, setOwnerRulesWarning, getConversationsNeedingHumanResume, autoResumeExpiredConversations, getDailyConversationStats, getTodayStats, getDailyMessageStats, setConversationLabel, setBusinessDocument, clearBusinessDocument, upgradePlan, setSubscriptionStatus, savePayment, savePendingPayment, getPendingPayments, getAllBusinesses, getGlobalStats, getBusinessAdminMetrics, saveWabaCredentials, clearWabaCredentials, setWaPaymentConfirmed, getTrialMessageCount, getTrialConversationCount, setTrialWarnedAt, setTrialGraceStartedAt, setTrialGraceNotifiedAt, setTrialEndedNotifiedAt, markConversationPausedByTrial, markConversationPausedByCrmCap, getTrialBusinesses, trialEmailAlreadySent, claimTrialEmail, releaseTrialEmail, setBillingData, setBillingNotifiedAt, createBooking, setBookingState, getBookingState, setBookingEnabled, setWeeklySummaryEnabled, setBotPaused, setConfigChatEnabled, saveConfigDraft, getConfigDraft, clearConfigDraft, setRuntimeConfig, getRuntimeConfig, logError, getRecentErrors, getErrorsFiltered, checkpoint, closeDb, setKapsoCustomerId, setKapsoSetupLinkId, getBusinessByKapsoCustomerId, setKapsoConnectStartedAt, setKapsoIncompleteAlertedAt, getBusinessesWithIncompleteKapso, addBusinessImage, getBusinessImages, deleteBusinessImage, getBusinessDocuments, getBusinessDocumentTexts, addBusinessDocument, deleteBusinessDocument, getTagsByBusiness, createTag, deleteTag, setConversationTags, getConversationTags, tryMarkProcessed, deleteProcessedMessage, purgeOldProcessedMessages, setSilentUntil, clearSilentUntil, setConversationSilent, setClaudeUsageTtsChars, getClaudeUsageDailySummary, getClaudeUsageByBusiness, markConversationPausedByKeyword, recordKeywordPauseReply, setPauseNotifiedAt, setPauseFollowupSent, setPause24hSent, getKeywordPausedNeedingFollowup, getKeywordPausedNeeding24h, getConnectedBusinesses, setWaSilenceAlertedAt, clearWaSilenceAlertedAt, setWaHealthAlertedAt, clearWaHealthAlertedAt, purgeOldErrorLog,
+const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserById, getUserByBusinessId, getBusinessByCrmUserId, createCrmBusiness, createPartnerLoginToken, getPartnerLoginToken, markPartnerLoginTokenUsed, getMonthlyConvCount, getMonthlyUsage, setCrmCapOwnerNotified, setAudioCapNotifiedMonth, setCrmQuota, getPartnerUsageByMonth, createEmbedSession, getEmbedSession, purgeExpiredEmbedSessions, upsertBusiness, getBusinessById, getBusinessByWhatsappNumber, getBusinessByPhoneNumberId, getBusinessByWabaId, getBusinessByUserId, setUserBusiness, ensureBusinessForUser, setUserPhone, setStyleProfile, setWebsiteSummary, saveVoiceConsent, setVoiceConfig, setVoiceStyle, setVoiceIdByAdmin, setVoiceInstructions, setVoiceIdByOwner, addAudioCost, getMonthlyAudioCostUsd, incrementVoicePreviews, getVoicePreviewsToday, getConversationsByBusinessId, getConversationCountByBusinessId, getLastCustomerMessage, getConversationById, getOrCreateConversation, addMessage: _dbAddMessage, getLastUserMessageAt, getConversationHistory, getRecentConversationHistory, isOnFreeTrial, getConversationMessagesForPanel, setMessageMedia, getMessageMedia, takeExpiredMessageMedia, takeConversationMedia, setConversationContactName, getLastUserMessageAtForPhone, setAppointmentNoticeText, markConversationPaused, markConversationResumed, resetConversation, setNeedsHuman, setHumanPaused, setOwnerReplyPaused, clearHumanPause, setOwnerPaused, autoResumeOwnerPaused, setOwnerPauseHours, softDeleteConversation, getAssistantMessagesSince, setMaxPricesPerClient, setOwnerRulesWarning, getConversationsNeedingHumanResume, autoResumeExpiredConversations, getDailyConversationStats, getTodayStats, getDailyMessageStats, setConversationLabel, setBusinessDocument, clearBusinessDocument, upgradePlan, setSubscriptionStatus, savePayment, savePendingPayment, getPendingPayments, getAllBusinesses, getGlobalStats, getBusinessAdminMetrics, saveWabaCredentials, clearWabaCredentials, setWaPaymentConfirmed, getTrialMessageCount, getTrialConversationCount, setTrialWarnedAt, setTrialGraceStartedAt, setTrialGraceNotifiedAt, setTrialEndedNotifiedAt, markConversationPausedByTrial, markConversationPausedByCrmCap, getTrialBusinesses, trialEmailAlreadySent, claimTrialEmail, releaseTrialEmail, setBillingData, setBillingNotifiedAt, createBooking, setBookingState, getBookingState, setBookingEnabled, setWeeklySummaryEnabled, setBotPaused, setConfigChatEnabled, saveConfigDraft, getConfigDraft, clearConfigDraft, setRuntimeConfig, getRuntimeConfig, logError, getRecentErrors, getErrorsFiltered, checkpoint, closeDb, setKapsoCustomerId, setKapsoSetupLinkId, getBusinessByKapsoCustomerId, setKapsoConnectStartedAt, setKapsoIncompleteAlertedAt, getBusinessesWithIncompleteKapso, addBusinessImage, getBusinessImages, deleteBusinessImage, getSentImages, markImageSent, getBusinessDocuments, getBusinessDocumentTexts, addBusinessDocument, deleteBusinessDocument, getTagsByBusiness, createTag, deleteTag, setConversationTags, getConversationTags, tryMarkProcessed, deleteProcessedMessage, purgeOldProcessedMessages, setSilentUntil, clearSilentUntil, setConversationSilent, setClaudeUsageTtsChars, getClaudeUsageDailySummary, getClaudeUsageByBusiness, markConversationPausedByKeyword, recordKeywordPauseReply, setPauseNotifiedAt, setPauseFollowupSent, setPause24hSent, getKeywordPausedNeedingFollowup, getKeywordPausedNeeding24h, getConnectedBusinesses, setWaSilenceAlertedAt, clearWaSilenceAlertedAt, setWaHealthAlertedAt, clearWaHealthAlertedAt, purgeOldErrorLog,
   incrementAnthropicCall, incrementElevenLabsChars, getSpendingToday,
   incrementPreviewCall, getPreviewSpendingToday, setSpendingCapOwnerNotified, setSpendingCapNeedsAttention,
   getConvAssistantCountLastHour, setSpendingCapNotified,
@@ -253,6 +253,7 @@ const relevance = require('./relevance');
 initAnthropicKey(_apiKey);
 const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking, resolveBooking } = require('./bookings');
 const { extractPricesFromMany, enforcePriceCap } = require('./pricecap');
+const { pickFlyers, parseAdReferral, adContextNote, FLYERS_MAX_PER_REPLY } = require('./flyers');
 const { buildSources: buildGroundingSources, groundReply, findUngrounded, summarizeViolations, groundingMode, isTeamDeferral } = require('./grounding');
 // Controles extra de respuesta (por negocio, apagados por defecto): catálogo y afirmaciones.
 const replyGuards = require('./reply-guards');
@@ -3787,7 +3788,7 @@ async function processIncomingMessage(business, waCredentials, args) {
   }
 }
 
-async function _processIncomingMessage(business, waCredentials, { msgId, customerPhone, text, msgTimestamp, msgTimestampField, imageData = null, claudeText = null, waProfileName = null }) {
+async function _processIncomingMessage(business, waCredentials, { msgId, customerPhone, text, msgTimestamp, msgTimestampField, imageData = null, claudeText = null, waProfileName = null, adReferral = null }) {
   if (!customerPhone) {
     logError('process-incoming', { message: `customerPhone missing — skipping outbound or malformed message msgId=${msgId} business=${business.id}`, stack: '' });
     return;
@@ -4243,6 +4244,8 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   const agendaOk = !!business.agenda_enabled && _agendaAccessOk(business);
   const currentBookingState = (agendaOk || business.booking_enabled) ? getBookingState(conversation.id) : null;
   const businessImages = getBusinessImages(business.id);
+  const _flyersOn   = Number(business.flyers_enabled) === 1 && businessImages.length > 0;
+  const _flyersSent = _flyersOn ? getSentImages(conversation.id) : [];
   const businessDocs   = getBusinessDocumentTexts(business.id);
   const _hoursResult = isOpenNow(business);
 
@@ -4295,6 +4298,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     now: getMvdDate(),
     needsHuman: !!conversation.needs_human,
     images: businessImages,
+    // Flyers (interruptor por negocio, apagado por defecto): hasta FLYERS_MAX_PER_REPLY imágenes por
+    // respuesta, cada una una sola vez por conversación. null = comportamiento de siempre.
+    flyers: _flyersOn ? { max: FLYERS_MAX_PER_REPLY, sentLabels: _flyersSent.map(r => r.label).filter(Boolean), ad: adReferral } : null,
     documents: businessDocs,
     isOpenResult: _hoursResult,
     hoursText: formatWeeklyHours(business),
@@ -4492,7 +4498,17 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   let imageToSend   = null;
   let imgTextBefore = null;
   let imgTextAfter  = null;
-  const imageMatch = reply.match(/\[ENVIAR_IMAGEN:\s*(.+?)\]/);
+  // Flyers: every tag is read and removed from the text; the images go out after the reply.
+  let flyersToSend = [];
+  if (_flyersOn) {
+    const _picked = pickFlyers(reply, businessImages, _flyersSent.map(r => r.image_id), FLYERS_MAX_PER_REPLY);
+    reply = _picked.text;
+    flyersToSend = _picked.images;
+    if (_picked.unknown.length || _picked.repeated.length || _picked.overLimit.length) {
+      logError('flyers-skip', { message: `biz=${business.id} conv=${conversation.id} unknown=${JSON.stringify(_picked.unknown)} repeated=${JSON.stringify(_picked.repeated)} over_limit=${JSON.stringify(_picked.overLimit)}`, stack: '' });
+    }
+  }
+  const imageMatch = _flyersOn ? null : reply.match(/\[ENVIAR_IMAGEN:\s*(.+?)\]/);
   if (imageMatch) {
     const tagStart = imageMatch.index;
     const tagEnd   = tagStart + imageMatch[0].length;
@@ -4974,6 +4990,27 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     }
   }
 
+  // Flyers: sent after the text, each one recorded so it is never repeated in this conversation.
+  async function sendFlyersNow() {
+    for (const img of flyersToSend) {
+      if (!fs.existsSync(img.file_path)) {
+        logError('image-send-error', { message: `flyer file missing business_id=${business.id} label="${img.label}"`, stack: '' });
+        continue;
+      }
+      try {
+        const buf  = fs.readFileSync(img.file_path);
+        const mime = img.file_path.endsWith('.png') ? 'image/png' : 'image/jpeg';
+        const mediaId = await uploadMedia(buf, path.basename(img.file_path), mime, waCredentials);
+        const res = await sendWhatsAppImage(customerPhone, mediaId, null, waCredentials);
+        if (res && res.skipped) continue; // bot paused: nothing went out, do not record it
+        markImageSent(conversation.id, img.id, img.label);
+        logError('image-send-ok', { message: `business_id=${business.id} flyer label="${img.label}"`, stack: '' });
+      } catch (imgErr) {
+        logError('image-send-error', { message: imgErr.message, stack: imgErr.stack || '' });
+      }
+    }
+  }
+
   let replySent = false;
   const planAllowsAudio = ['crecimiento', 'a_medida'].includes(business.plan);
   const replyFitsAudio = _replyForTTS.length <= AUDIO_MAX_CHARS;
@@ -5111,6 +5148,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   }
 
   if (!imageSent) await sendImageNow();
+  if (flyersToSend.length && replySent) await sendFlyersNow();
 
   // markAsRead: skip if markReadAndTyping already marked it (avoids duplicate read call to Meta).
   if (!needsHuman && replySent && !_readAndTypingDone) {
@@ -5595,10 +5633,17 @@ app.post('/webhook', async (req, res) => {
 
           _enqueueForClient(`${business.id}:${customerPhone}`, async () => {
             try {
+              // Ad referral: only read for businesses with the flyers switch on.
+              const adReferral = Number(business.flyers_enabled) === 1 ? parseAdReferral(msg) : null;
+              if (adReferral) logError('ad-referral', { message: `biz=${business.id} headline_chars=${adReferral.headline.length} body_chars=${adReferral.body.length}`, stack: '' });
               await processIncomingMessage(business, waCredentials, {
                 msgId: msg.id, customerPhone, text,
                 msgTimestamp, msgTimestampField: 'msg.timestamp',
-                waProfileName, media: audioMedia,
+                waProfileName, media: audioMedia, adReferral,
+                // The model and the reply reviewers read the ad text next to the message, so a
+                // generic "quiero más información" is answered about what the ad offers. The
+                // stored message stays exactly what the person wrote.
+                ...(adReferral ? { claudeText: `${text}\n\n${adContextNote(adReferral)}` } : {}),
               });
             } catch (err) {
               // Rollback both dedup marks so Meta retry can reprocess
