@@ -170,6 +170,13 @@ function strip(v) {
   ok('media endpoint does not exist for a non-crm business (404)', B.branchOnly.mediaApi === 404);
   // Intended difference (fix/panel-aviso-prueba): the trial notice in dashboard/inicio also uses
   // isOnFreeTrial (Crecimiento trials). Undo exactly that change; everything else must be equal.
+  // Intended difference (owner rules limit): over 6000 characters the panel no longer cuts the
+  // text in silence — no maxlength, a red counter and a message. Undo exactly that change.
+  const undoRulesLimit = (html) => String(html)
+    .split('<textarea id="owner_rules" rows="8" placeholder=').join('<textarea id="owner_rules" rows="8" maxlength="6000" placeholder=')
+    .replace(/<p id="owner-rules-count-line" (style="[^"]*">.*?<\/p>)\n[^\n]*<p id="err-owner-rules"[^\n]*<\/p>/, '<p $1')
+    .replace(/    \/\/ Over the limit: the text is never cut[^\n]*\n    function updateOwnerRulesCount\(\) \{\n(?:[^\n]*\n)*?    \}\n    document\.getElementById\('owner_rules'\)\.addEventListener\('input', updateOwnerRulesCount\);/,
+      "    document.getElementById('owner_rules').addEventListener('input', function () {\n      document.getElementById('owner-rules-count').textContent = this.value.length;\n    });");
   const undoTrialPanel = (html) => String(html)
     .replace(/    \/\/ Same rule as isOnFreeTrial in src\/db\.js[^\n]*\n(?:    \/\/[^\n]*\n)*    function isOnFreeTrial\(biz\) \{\n[^\n]*\n[^\n]*\n    \}\n(?:\n)?/, '')
     .split("(b.plan === 'arranque' && !b.plan_paid_at && !b.plan_cortesia) || isOnFreeTrial(b)").join("b.plan === 'arranque' && !b.plan_paid_at && !b.plan_cortesia")
@@ -178,7 +185,7 @@ function strip(v) {
     .split("biz.plan !== 'arranque' && !isOnFreeTrial(biz)").join("biz.plan !== 'arranque'");
   for (const pg of Object.keys(M.pages)) {
     if (pg === '/dashboard.html' || pg === '/inicio.html') {
-      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTrialPanel(M.pages[pg]) === undoTrialPanel(B.pages[pg]));
+      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTrialPanel(undoRulesLimit(M.pages[pg])) === undoTrialPanel(undoRulesLimit(B.pages[pg])));
     } else ok(`panel page unchanged: ${pg}`, M.pages[pg] === B.pages[pg]);
   }
   ok('/api/business: same fields and values', JSON.stringify(strip(M.biz)) === JSON.stringify(strip(B.biz)));

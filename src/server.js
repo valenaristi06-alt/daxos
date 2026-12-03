@@ -1522,6 +1522,7 @@ async function fetchAndSummarizeWebsite(rawUrl) {
   throw new Error('Demasiados redirects');
 }
 
+const OWNER_RULES_MAX = 6000;
 async function _saveBusinessBody(req, res, body, opts = {}) {
   const { name, whatsapp_number, sales_examples, survey_answers, business_context, website_url, response_mode, pause_keywords, pause_reply_text, response_delay, pricing_info, urgent_keywords, urgent_alert_enabled, business_hours, after_hours_instructions, urgent_phone, owner_rules, owner_pause_hours } = body;
   if (!name || !name.trim()) return res.status(400).json({ error: 'El nombre del negocio es requerido' });
@@ -1543,6 +1544,12 @@ async function _saveBusinessBody(req, res, body, opts = {}) {
     console.log('[PUT /api/business] sessionUserId:', req.session.userId, '| user:', user?.id ?? 'NOT FOUND', '| existing business_id:', user?.business_id ?? 'null');
 
     const currentBiz = user.business_id ? getBusinessById(user.business_id) : null;
+    // Owner rules over the limit are rejected, never cut in silence. Rules that were already
+    // stored over the limit and come back untouched do not block saving other fields.
+    const orClean = owner_rules ? String(owner_rules).trim() : '';
+    if ('owner_rules' in body && orClean.length > OWNER_RULES_MAX && orClean !== String(currentBiz?.owner_rules || '').trim()) {
+      return res.status(400).json({ error: 'Las reglas superan los 6.000 caracteres, acortalas', field: 'owner_rules' });
+    }
     const prevWebsiteUrl = currentBiz?.website_url ?? null;
     const newUrl = website_url ? website_url.trim() : null;
 
@@ -1564,7 +1571,7 @@ async function _saveBusinessBody(req, res, body, opts = {}) {
       business_hours:        'business_hours'        in body ? (bhClean || null)                                            : (currentBiz?.business_hours        ?? null),
       after_hours_instructions: 'after_hours_instructions' in body ? (after_hours_instructions ? String(after_hours_instructions).trim() : null) : (currentBiz?.after_hours_instructions ?? null),
       urgent_phone:          'urgent_phone'          in body ? (urgent_phone ? String(urgent_phone).trim() : null)          : (currentBiz?.urgent_phone          ?? null),
-      owner_rules:           'owner_rules'           in body ? (owner_rules ? String(owner_rules).slice(0, 6000).trim() : null) : (currentBiz?.owner_rules           ?? null),
+      owner_rules:           'owner_rules'           in body ? (orClean || null) : (currentBiz?.owner_rules           ?? null),
     });
     console.log('[PUT /api/business] upsertBusiness result id:', business?.id ?? 'null');
     if ('owner_pause_hours' in body) setOwnerPauseHours(business.id, owner_pause_hours);
