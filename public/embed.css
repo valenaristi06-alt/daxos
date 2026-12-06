@@ -526,3 +526,12 @@ input[type="date"].field { color-scheme: dark; }
 .cfg-hours-times { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .cfg-time { width: auto; min-width: 110px; }
 .cfg-hours-err { font-size: 12px; color: #dc2626; margin-top: 6px; }
+
+/* Pestañas del anfitrión (Pupi muestra sus pestañas y el embed una sola parte por vez) */
+body.host-tabs #btn-open-settings { display: none; }
+body.host-tabs .step[hidden] { display: none; }
+/* Con pestañas no hay "paso 1, 2, 3": cada pestaña es una parte. */
+body.host-tabs .step-num { display: none; }
+.chats-need-wa { margin: 0 4px; }
+.chats-need-wa[hidden] { display: none; }
+

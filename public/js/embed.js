@@ -53,13 +53,29 @@
     return res;
   };
 
+  // ── Pestañas del anfitrión ──
+  // Pupi puede mostrar SUS pestañas y pedirle al embed una sola parte por vez:
+  //   postMessage({ source: 'assistant-host', event: 'show', view })   o   /embed?token=…&view=…
+  //   whatsapp → conectar el número · config → contar el negocio + estado + más ajustes
+  //   agenda   → agenda                · chats  → conversaciones (o conectar, si falta el número)
+  // En este modo nada depende de tener el número conectado: la configuración y la agenda
+  // se pueden dejar listas antes. Sin `view`, el embed se comporta como siempre.
+  const HOST_VIEWS = ['whatsapp', 'config', 'agenda', 'chats'];
+  let hostView = null;
+
   let lastState = null;
-  function sendState() { if (lastState) notifyParent('ready', lastState); }
+  // `views` le dice a Pupi que este embed entiende las pestañas (versiones anteriores no lo mandan).
+  function sendState() { if (lastState) notifyParent('ready', Object.assign({}, lastState, { views: HOST_VIEWS, view: hostView })); }
   // Pupi puede pedir el estado cuando quiera: postMessage({ source: 'assistant-host', event: 'get_state' }).
   window.addEventListener('message', function (event) {
     if (!PARENT_ORIGINS.includes(event.origin)) return;
     const d = event.data;
-    if (d && d.source === 'assistant-host' && d.event === 'get_state') sendState();
+    if (!d || d.source !== 'assistant-host') return;
+    if (d.event === 'get_state') sendState();
+    if (d.event === 'show' && HOST_VIEWS.includes(d.view)) {
+      hostView = d.view;
+      if (viewsReady) applyHostView();
+    }
   });
 
   function applyTheme(theme) {
@@ -187,7 +203,36 @@
   // ── Vistas: antes de conectar WhatsApp solo los 3 pasos; después, conversaciones
   // como vista principal y los pasos detrás de "Ajustes del asistente". ──
   let view = null; // 'steps' | 'convs'
+  let viewsReady = false; // true cuando ya se cargó el estado inicial (antes no hay qué mostrar)
+  function applyHostView() {
+    const v = hostView;
+    const connected = !!currentBusiness.connected;
+    const chats = v === 'chats' && connected;
+    view = chats ? 'convs' : 'steps';
+    document.body.classList.add('host-tabs');
+    document.body.classList.toggle('view-convs', chats);
+    show($('embed-convs'), chats);
+    show($('embed-steps'), !chats);
+    show($('btn-back-convs'), false);
+    show($('steps-title'), false);
+    // Conversaciones sin número: se explica y se ofrece conectar ahí mismo.
+    show($('chats-need-wa'), v === 'chats' && !connected);
+    show($('step-1'), v === 'whatsapp' || (v === 'chats' && !connected));
+    show($('step-2'), v === 'config');
+    show($('step-3'), v === 'config');
+    if (window.EmbedConversations) {
+      if (chats) window.EmbedConversations.start({ authHeaders, onLayout: reportHeight });
+      else window.EmbedConversations.stop();
+    }
+    if (v === 'config' && window.EmbedSettings) window.EmbedSettings.start({ authHeaders, onLayout: reportHeight });
+    else show($('more-settings'), false);
+    if (v === 'agenda' && window.EmbedAgenda) window.EmbedAgenda.start({ authHeaders, onLayout: reportHeight });
+    else show($('agenda-card'), false);
+    window.scrollTo(0, 0);
+    reportHeight();
+  }
   function setView(next) {
+    if (hostView) return applyHostView();
     if (next === 'convs' && !currentBusiness.connected) next = 'steps';
     view = next;
     show($('embed-convs'), next === 'convs');
@@ -262,6 +307,7 @@
     const params = new URLSearchParams(location.search);
     const token = params.get('token');
     if (!token) return sessionExpired();
+    if (!hostView && HOST_VIEWS.includes(params.get('view'))) hostView = params.get('view');
 
     // 1) Canjear el token de un solo uso por un token de sesión del embed.
     let session;
@@ -306,6 +352,7 @@
     wireWaButton();
     wirePauseToggle();
     wireViews();
+    viewsReady = true;
     setView(state.connected ? 'convs' : 'steps');
     // Estado para Pupi (p. ej. "Conectado" en Herramientas). Se repite unos segundos por si
     // el listener de Pupi todavía no estaba enganchado, y Pupi también puede pedirlo.
