@@ -165,6 +165,8 @@ function buildSources({ business = {}, runtimeCtx = null, bookingState = null, h
   const rc = runtimeCtx || {};
   for (const d of rc.documents || []) { push(d.name); push(d.text); }
   for (const img of rc.images || []) push(img.label);
+  // Catálogo del socio: sus precios, enlaces y nombres son datos cargados (vienen del sistema del negocio).
+  if (rc.partnerCatalog) push(rc.partnerCatalog.text);
   push(rc.hoursText); push(rc.afterHoursInstructions); push(rc.urgentPhone);
   if (rc.isOpenResult) { push(rc.isOpenResult.closesAt); push(rc.isOpenResult.nextOpen?.time); }
   if (rc.agenda) {

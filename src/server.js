@@ -261,6 +261,7 @@ const replyGuards = require('./reply-guards');
 // Freno de salida: nunca mandarle al cliente un texto dirigido al dueño o al equipo.
 const outboundGuard = require('./outbound-guard');
 const catalogLib = require('./catalog');
+const partnerCatalog = require('./partner-catalog');
 const { handleDemoFlow, processFollowups } = require('./demo-flow');
 const { sendWeeklySummaries } = require('./weekly');
 const { cloneVoice, generatePreview, deleteVoice, getVoice, voiceOptsFor, VOICE_CATALOG, CATALOG_SAMPLE_TEXT, isCatalogVoice, parsePronunciations, VOICE_SPEEDS, VOICE_TONES, MAX_PRONUNCIATIONS } = require('./elevenlabs');
@@ -4322,6 +4323,21 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // Catálogo estructurado (opción por negocio): suma el resumen calculado a la información del bot.
   const _catalog = catalogLib.catalogFor(business);
   if (_catalog && process.env.CATALOG_SUMMARY !== 'off') runtimeCtx.catalogSummary = _catalog.summary;
+  // Catálogo del socio (src/partner-catalog.js): un negocio creado por el socio (p. ej. una inmobiliaria
+  // en Pupi) trae de allá, para este mensaje, las propiedades que coinciden con lo que pide el cliente.
+  // Si el socio no contesta a tiempo no hay bloque y la respuesta sale como siempre.
+  if (business.crm_user_id && partnerCatalog.enabled()) {
+    try {
+      const _pcOwner = getUserByBusinessId(business.id);
+      const _pcTexts = history.filter(m => m && m.role === 'user' && typeof m.content === 'string').map(m => m.content).slice(-5);
+      const _pcNow = claudeText ?? text;
+      if (_pcNow && _pcTexts[_pcTexts.length - 1] !== _pcNow) _pcTexts.push(_pcNow);
+      const _pc = await partnerCatalog.lookup({ business, ownerEmail: _pcOwner && _pcOwner.email, customerTexts: _pcTexts });
+      if (_pc) runtimeCtx.partnerCatalog = _pc;
+    } catch (err) {
+      logError('partner-catalog', { message: err.message, stack: '' });
+    }
+  }
   logError('webhook-claude-call', {
     message: `business_id=${business.id} customer=****${customerPhone.slice(-4)}`,
     stack: '',
