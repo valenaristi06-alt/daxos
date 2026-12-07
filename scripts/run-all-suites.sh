@@ -23,7 +23,7 @@ cleanup_dbs() {
          /tmp/test-mailtest-a /tmp/test-mailtest-b /tmp/test-mailtest-c /tmp/test-mark-read \
          /tmp/test-owner-view /tmp/test-panel-send /tmp/test-pause-keyword /tmp/test-reset-conv \
          /tmp/test-runtime-config /tmp/test-sale-intent-booking /tmp/test-sale-intent-db \
-         /tmp/test-partner /tmp/test-partner-catalog /tmp/test-embed /tmp/test-embed-convs-ui /tmp/test-embed-parent /tmp/test-disk-usage /tmp/test-agenda-notice /tmp/test-security /tmp/test-security-prod /tmp/test-silent-window /tmp/test-spending-cap \
+         /tmp/test-partner /tmp/test-partner-catalog /tmp/test-partner-cards /tmp/test-embed /tmp/test-embed-convs-ui /tmp/test-embed-parent /tmp/test-disk-usage /tmp/test-agenda-notice /tmp/test-security /tmp/test-security-prod /tmp/test-silent-window /tmp/test-spending-cap \
          /tmp/test-trial-grace /tmp/test-wa-disconnect /tmp/test-wa-health-check \
          /tmp/test-perf-static /tmp/test-agenda-form /tmp/test-config-mic /tmp/test-demo-publica /tmp/test-aviso-al-cliente /tmp/test-reply-guards /tmp/test-relevance /tmp/test-trial-crecimiento /tmp/test-trial-crecimiento-unit /tmp/test-demo-aislamiento /tmp/test-config-chat-new-user /tmp/test-config-chat /tmp/test-config-sync /tmp/test-config-sync-mig /tmp/test-config-panel-sync /tmp/test-elevenlabs \
          /tmp/test-grounding /tmp/test-incoming-media /tmp/test-voice-note /tmp/test-trial-emails /tmp/test-trial-emails-history /tmp/test-pending-data-alert /tmp/test-plan-screen /tmp/test-flyers /tmp/test-ads-only /tmp/test-owner-rules-limit \
@@ -69,6 +69,7 @@ run_suite "test-owner-view"      "scripts/test-owner-view.js"
 run_suite "test-security"        "scripts/test-security.js"
 run_suite "test-partner"         "scripts/test-partner.js"
 run_suite "test-partner-catalog" "scripts/test-partner-catalog.js"
+run_suite "test-partner-cards"   "scripts/test-partner-cards.js"
 run_suite "test-embed"           "scripts/test-embed.js"
 run_suite "test-embed-convs-ui"  "scripts/test-embed-convs-ui.js"
 run_suite "test-embed-parent"    "scripts/test-embed-parent.js"

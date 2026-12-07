@@ -171,7 +171,7 @@ const BetterSQLiteStore = require('better-sqlite3-session-store')(session);
 const Database = require('better-sqlite3');
 
 const multer = require('multer');
-const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserById, getUserByBusinessId, getBusinessByCrmUserId, createCrmBusiness, createPartnerLoginToken, getPartnerLoginToken, markPartnerLoginTokenUsed, getMonthlyConvCount, getMonthlyUsage, setCrmCapOwnerNotified, setAudioCapNotifiedMonth, setCrmQuota, getPartnerUsageByMonth, createEmbedSession, getEmbedSession, purgeExpiredEmbedSessions, upsertBusiness, getBusinessById, getBusinessByWhatsappNumber, getBusinessByPhoneNumberId, getBusinessByWabaId, getBusinessByUserId, setUserBusiness, ensureBusinessForUser, setUserPhone, setStyleProfile, setWebsiteSummary, saveVoiceConsent, setVoiceConfig, setVoiceStyle, setVoiceIdByAdmin, setVoiceInstructions, setVoiceIdByOwner, addAudioCost, getMonthlyAudioCostUsd, incrementVoicePreviews, getVoicePreviewsToday, getConversationsByBusinessId, getConversationCountByBusinessId, getLastCustomerMessage, getConversationById, getOrCreateConversation, addMessage: _dbAddMessage, getLastUserMessageAt, getConversationHistory, getRecentConversationHistory, isOnFreeTrial, getConversationMessagesForPanel, setMessageMedia, getMessageMedia, takeExpiredMessageMedia, takeConversationMedia, setConversationContactName, getLastUserMessageAtForPhone, setAppointmentNoticeText, markConversationPaused, markConversationResumed, resetConversation, setNeedsHuman, setHumanPaused, setOwnerReplyPaused, clearHumanPause, setOwnerPaused, autoResumeOwnerPaused, setOwnerPauseHours, softDeleteConversation, getAssistantMessagesSince, setMaxPricesPerClient, setOwnerRulesWarning, getConversationsNeedingHumanResume, autoResumeExpiredConversations, getDailyConversationStats, getTodayStats, getDailyMessageStats, setConversationLabel, setBusinessDocument, clearBusinessDocument, upgradePlan, setSubscriptionStatus, savePayment, savePendingPayment, getPendingPayments, getAllBusinesses, getGlobalStats, getBusinessAdminMetrics, saveWabaCredentials, clearWabaCredentials, setWaPaymentConfirmed, getTrialMessageCount, getTrialConversationCount, setTrialWarnedAt, setTrialGraceStartedAt, setTrialGraceNotifiedAt, setTrialEndedNotifiedAt, markConversationPausedByTrial, markConversationPausedByCrmCap, getTrialBusinesses, trialEmailAlreadySent, claimTrialEmail, releaseTrialEmail, setBillingData, setBillingNotifiedAt, createBooking, setBookingState, getBookingState, setBookingEnabled, setWeeklySummaryEnabled, setBotPaused, setConfigChatEnabled, saveConfigDraft, getConfigDraft, clearConfigDraft, setRuntimeConfig, getRuntimeConfig, logError, getRecentErrors, getErrorsFiltered, checkpoint, closeDb, setKapsoCustomerId, setKapsoSetupLinkId, getBusinessByKapsoCustomerId, setKapsoConnectStartedAt, setKapsoIncompleteAlertedAt, getBusinessesWithIncompleteKapso, addBusinessImage, getBusinessImages, deleteBusinessImage, getSentImages, markImageSent, isAdContact, markAdContact, hasConversationWith, getBusinessDocuments, getBusinessDocumentTexts, addBusinessDocument, deleteBusinessDocument, getTagsByBusiness, createTag, deleteTag, setConversationTags, getConversationTags, tryMarkProcessed, deleteProcessedMessage, purgeOldProcessedMessages, setSilentUntil, clearSilentUntil, setConversationSilent, setClaudeUsageTtsChars, getClaudeUsageDailySummary, getClaudeUsageByBusiness, markConversationPausedByKeyword, recordKeywordPauseReply, setPauseNotifiedAt, setPauseFollowupSent, setPause24hSent, getKeywordPausedNeedingFollowup, getKeywordPausedNeeding24h, getConnectedBusinesses, setWaSilenceAlertedAt, clearWaSilenceAlertedAt, setWaHealthAlertedAt, clearWaHealthAlertedAt, purgeOldErrorLog,
+const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserById, getUserByBusinessId, getBusinessByCrmUserId, createCrmBusiness, createPartnerLoginToken, getPartnerLoginToken, markPartnerLoginTokenUsed, getMonthlyConvCount, getMonthlyUsage, setCrmCapOwnerNotified, setAudioCapNotifiedMonth, setCrmQuota, getPartnerUsageByMonth, createEmbedSession, getEmbedSession, purgeExpiredEmbedSessions, upsertBusiness, getBusinessById, getBusinessByWhatsappNumber, getBusinessByPhoneNumberId, getBusinessByWabaId, getBusinessByUserId, setUserBusiness, ensureBusinessForUser, setUserPhone, setStyleProfile, setWebsiteSummary, saveVoiceConsent, setVoiceConfig, setVoiceStyle, setVoiceIdByAdmin, setVoiceInstructions, setVoiceIdByOwner, addAudioCost, getMonthlyAudioCostUsd, incrementVoicePreviews, getVoicePreviewsToday, getConversationsByBusinessId, getConversationCountByBusinessId, getLastCustomerMessage, getConversationById, getOrCreateConversation, addMessage: _dbAddMessage, getLastUserMessageAt, getConversationHistory, getRecentConversationHistory, isOnFreeTrial, getConversationMessagesForPanel, setMessageMedia, getMessageMedia, takeExpiredMessageMedia, takeConversationMedia, setConversationContactName, getLastUserMessageAtForPhone, setAppointmentNoticeText, markConversationPaused, markConversationResumed, resetConversation, setNeedsHuman, setHumanPaused, setOwnerReplyPaused, clearHumanPause, setOwnerPaused, autoResumeOwnerPaused, setOwnerPauseHours, softDeleteConversation, getAssistantMessagesSince, setMaxPricesPerClient, setOwnerRulesWarning, getConversationsNeedingHumanResume, autoResumeExpiredConversations, getDailyConversationStats, getTodayStats, getDailyMessageStats, setConversationLabel, setBusinessDocument, clearBusinessDocument, upgradePlan, setSubscriptionStatus, savePayment, savePendingPayment, getPendingPayments, getAllBusinesses, getGlobalStats, getBusinessAdminMetrics, saveWabaCredentials, clearWabaCredentials, setWaPaymentConfirmed, getTrialMessageCount, getTrialConversationCount, setTrialWarnedAt, setTrialGraceStartedAt, setTrialGraceNotifiedAt, setTrialEndedNotifiedAt, markConversationPausedByTrial, markConversationPausedByCrmCap, getTrialBusinesses, trialEmailAlreadySent, claimTrialEmail, releaseTrialEmail, setBillingData, setBillingNotifiedAt, createBooking, setBookingState, getBookingState, setBookingEnabled, setWeeklySummaryEnabled, setBotPaused, setConfigChatEnabled, saveConfigDraft, getConfigDraft, clearConfigDraft, setRuntimeConfig, getRuntimeConfig, logError, getRecentErrors, getErrorsFiltered, checkpoint, closeDb, setKapsoCustomerId, setKapsoSetupLinkId, getBusinessByKapsoCustomerId, setKapsoConnectStartedAt, setKapsoIncompleteAlertedAt, getBusinessesWithIncompleteKapso, addBusinessImage, getBusinessImages, deleteBusinessImage, getSentImages, markImageSent, getSentPartnerCards, markPartnerCardSent, appendToMessage, isAdContact, markAdContact, hasConversationWith, getBusinessDocuments, getBusinessDocumentTexts, addBusinessDocument, deleteBusinessDocument, getTagsByBusiness, createTag, deleteTag, setConversationTags, getConversationTags, tryMarkProcessed, deleteProcessedMessage, purgeOldProcessedMessages, setSilentUntil, clearSilentUntil, setConversationSilent, setClaudeUsageTtsChars, getClaudeUsageDailySummary, getClaudeUsageByBusiness, markConversationPausedByKeyword, recordKeywordPauseReply, setPauseNotifiedAt, setPauseFollowupSent, setPause24hSent, getKeywordPausedNeedingFollowup, getKeywordPausedNeeding24h, getConnectedBusinesses, setWaSilenceAlertedAt, clearWaSilenceAlertedAt, setWaHealthAlertedAt, clearWaHealthAlertedAt, purgeOldErrorLog,
   incrementAnthropicCall, incrementElevenLabsChars, getSpendingToday,
   incrementPreviewCall, getPreviewSpendingToday, setSpendingCapOwnerNotified, setSpendingCapNeedsAttention,
   getConvAssistantCountLastHour, setSpendingCapNotified,
@@ -4333,7 +4333,14 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       const _pcNow = claudeText ?? text;
       if (_pcNow && _pcTexts[_pcTexts.length - 1] !== _pcNow) _pcTexts.push(_pcNow);
       const _pc = await partnerCatalog.lookup({ business, ownerEmail: _pcOwner && _pcOwner.email, customerTexts: _pcTexts });
-      if (_pc) runtimeCtx.partnerCatalog = _pc;
+      if (_pc) {
+        // Tarjetas (foto + texto armado por el socio): el modelo solo pone [ENVIAR_PROPIEDAD: ref].
+        if (_pc.cards && _pc.cards.length) {
+          _pc.sentCards = getSentPartnerCards(conversation.id);
+          _pc.cardsNote = partnerCatalog.cardsNote(_pc.cards, _pc.sentCards, partnerCatalog.CARDS_MAX_PER_REPLY);
+        }
+        runtimeCtx.partnerCatalog = _pc;
+      }
     } catch (err) {
       logError('partner-catalog', { message: err.message, stack: '' });
     }
@@ -4517,6 +4524,21 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   if (reply.startsWith('[SEND_DOC]')) {
     sendDoc = true;
     reply = reply.replace(/^\[SEND_DOC\]\n?/, '');
+  }
+
+  // Propiedades del socio: cada [ENVIAR_PROPIEDAD: ref] sale después del texto como foto con el texto
+  // que armó el socio. Las etiquetas se sacan siempre; una ref que el socio no devolvió no se manda.
+  let partnerCardsToSend = [];
+  {
+    const _pcNow = runtimeCtx.partnerCatalog || null;
+    const _pk = partnerCatalog.pickCards(reply, (_pcNow && _pcNow.cards) || [], ((_pcNow && _pcNow.sentCards) || []).map(c => c.ref), partnerCatalog.CARDS_MAX_PER_REPLY);
+    if (_pk.cards.length || _pk.unknown.length || _pk.repeated.length || _pk.overLimit.length) {
+      reply = _pk.text || (_pk.cards.length ? 'Te paso estas opciones:' : _pk.text);
+      partnerCardsToSend = _pk.cards;
+      if (_pk.unknown.length || _pk.repeated.length || _pk.overLimit.length) {
+        logError('partner-cards-skip', { message: `biz=${business.id} conv=${conversation.id} unknown=${JSON.stringify(_pk.unknown)} repeated=${JSON.stringify(_pk.repeated)} over_limit=${JSON.stringify(_pk.overLimit)}`, stack: '' });
+      }
+    }
   }
 
   let imageToSend   = null;
@@ -4987,7 +5009,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
   if (conversation.silent) setConversationSilent(conversation.id, 0);
   addMessage(conversation.id, 'user', text);
-  addMessage(conversation.id, 'assistant', reply);
+  const _replyMessageId = addMessage(conversation.id, 'assistant', reply);
 
   if (sendDoc && business.document_path && fs.existsSync(business.document_path)) {
     try {
@@ -5032,6 +5054,38 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       } catch (imgErr) {
         logError('image-send-error', { message: imgErr.message, stack: imgErr.stack || '' });
       }
+    }
+  }
+
+  // Tarjetas del socio: foto de portada con el texto abajo (o solo el texto si la foto no baja).
+  // Solo dentro de la ventana de 24 h de WhatsApp; cada una queda anotada para no repetirla y se
+  // suma al mensaje guardado (así se ve en Conversaciones y el modelo sabe qué se mandó).
+  async function sendPartnerCardsNow() {
+    if (!partnerCatalog.withinServiceWindow(msgTimestamp)) {
+      logError('partner-cards-skip', { message: `biz=${business.id} conv=${conversation.id} reason=outside_24h_window cards=${partnerCardsToSend.length}`, stack: '' });
+      return;
+    }
+    const sentTexts = [];
+    for (const card of partnerCardsToSend) {
+      try {
+        const photo = card.foto ? await partnerCatalog.fetchPhoto(card.foto) : null;
+        let res;
+        if (photo) {
+          const mediaId = await uploadMedia(photo.buffer, `propiedad-${card.ref}.${photo.ext}`, photo.mime, waCredentials);
+          res = await sendWhatsAppImage(customerPhone, mediaId, card.texto, waCredentials);
+        } else {
+          res = await sendWhatsAppMessage(customerPhone, card.texto, waCredentials);
+        }
+        if (res && res.skipped) break; // bot pausado: no salió nada, no se anota
+        markPartnerCardSent(conversation.id, card.ref, partnerCatalog.cardTitle(card.texto));
+        sentTexts.push(card.texto);
+        logError('partner-card-sent', { message: `biz=${business.id} conv=${conversation.id} ref=${card.ref} mode=${photo ? 'image' : 'text'}${card.foto && !photo ? ' photo_failed=1' : ''}`, stack: '' });
+      } catch (cardErr) {
+        logError('partner-card-error', { message: `biz=${business.id} conv=${conversation.id} ref=${card.ref} ${cardErr.message}`, stack: '' });
+      }
+    }
+    if (sentTexts.length) {
+      try { appendToMessage(_replyMessageId, `\n\n[Propiedades enviadas con foto]\n${sentTexts.join('\n\n')}`); } catch (_) {}
     }
   }
 
@@ -5173,6 +5227,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
   if (!imageSent) await sendImageNow();
   if (flyersToSend.length && replySent) await sendFlyersNow();
+  if (partnerCardsToSend.length && replySent) await sendPartnerCardsNow();
 
   // markAsRead: skip if markReadAndTyping already marked it (avoids duplicate read call to Meta).
   if (!needsHuman && replySent && !_readAndTypingDone) {

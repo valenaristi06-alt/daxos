@@ -304,6 +304,7 @@ CÓMO HACERLO BIEN:
   // Catálogo del socio (src/partner-catalog.js): lo que coincide con lo que pide el cliente en este
   // mensaje, traído del sistema del socio. Cambia por mensaje → va en el bloque dinámico.
   if (runtimeCtx?.partnerCatalog?.text) dynamicLines.push(`\n${runtimeCtx.partnerCatalog.text}`);
+  if (runtimeCtx?.partnerCatalog?.cardsNote) dynamicLines.push(`\n${runtimeCtx.partnerCatalog.cardsNote}`);
 
   // AGENDA dynamic block — slots + appointments + client name (changes per message)
   if (runtimeCtx?.agenda?.v2) {

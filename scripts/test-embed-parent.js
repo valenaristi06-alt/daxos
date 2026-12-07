@@ -80,7 +80,9 @@ function req(method, p, body) {
   const rs = await waitEvent(page, 'resize');
   ok('"resize" with a height', rs && rs.height > 100);
   ok('parent applies the height to the iframe', Number((await page.$eval('#f', f => f.style.height)).replace('px', '')) > 100);
-  ok('messages carry nothing but source/event/state', (await msgs(page)).every(m => Object.keys(m).every(k => ['source', 'event', 'height', 'connected', 'configured', 'bot_paused'].includes(k))));
+  // views/view (pestañas del anfitrión, 2026-12-05): solo nombres de pestañas, nada del negocio.
+  ok('messages carry nothing but source/event/state', (await msgs(page)).every(m => Object.keys(m).every(k => ['source', 'event', 'height', 'connected', 'configured', 'bot_paused', 'views', 'view'].includes(k))
+    && (m.views === undefined || (Array.isArray(m.views) && m.views.every(v => /^[a-z]+$/.test(v)))) && (m.view === undefined || m.view === null || /^[a-z]+$/.test(m.view))));
 
   console.log('Link reused (already consumed)');
   const page2 = await open(link);

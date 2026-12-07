@@ -45,6 +45,11 @@ function relevanceMode() {
 }
 
 function visibleText(r) { return _visible(r); }
+// Lo que lee el revisor: las propiedades del socio salen aparte como foto con su ficha
+// ([ENVIAR_PROPIEDAD: ref], ver src/partner-catalog.js). Sin esto, "Te paso estas opciones:" solo
+// parecería no contestar nada y el revisor la cambiaría por una derivación.
+const _forJudge = (r) => _visible(String(r || '').replace(/\[ENVIAR_PROPIEDAD:\s*([^\]]*?)\s*\]/gi,
+  '(se le manda aparte, con foto, la ficha de la propiedad Ref. $1: título, zona, dormitorios, metros, precio y link)'));
 const _visible = (r) => String(r || '').replace(/\[[A-Z][A-Z_0-9]*(?::[^\]]*)?\]\n?/g, '').replace(/\|\|\|/g, '\n').trim();
 
 // Últimos mensajes de la conversación, como los ve el revisor (sin teléfonos).
@@ -136,7 +141,9 @@ async function apply({ reply, userText, history, ownerRules, judge, regenerate, 
   const ownerOnly = isOwnerOnlyRequest(userText);
   const ask = async (r) => {
     let v = null;
-    try { v = normalizeVerdict(await judge({ context, userText, reply: visibleText(r), ownerRules }), visibleText(r)); }
+    // Los datos "no pedidos" se buscan solo en el texto que escribió el modelo: la ficha de una
+    // propiedad mandada aparte no se recorta.
+    try { v = normalizeVerdict(await judge({ context, userText, reply: _forJudge(r), ownerRules }), visibleText(r)); }
     catch (_) { v = null; }
     if (ownerOnly && !isDeferral(r)) {
       // Lo pide algo que solo sabe el equipo y la respuesta no deriva: no contesta, diga lo que diga el revisor.

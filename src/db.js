@@ -1228,6 +1228,26 @@ db.exec(`
     }
   }
 
+  // 045: propiedades del socio (Pupi) mandadas como foto en cada conversación, para no repetirlas.
+  // Ver src/partner-catalog.js (tarjetas).
+  if (!applied('045_partner_cards')) {
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS conversation_sent_partner_cards (
+          conversation_id INTEGER NOT NULL,
+          ref             INTEGER NOT NULL,
+          title           TEXT,
+          sent_at         TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (conversation_id, ref)
+        )
+      `);
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('045_partner_cards');
+      console.log('[migration 045] partner cards sent per conversation ready');
+    } catch (e) {
+      console.error('[migration 045] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -1572,6 +1592,7 @@ function resetConversation(convId, businessId, userId) {
   db.transaction(() => {
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(convId);
     try { db.prepare('DELETE FROM conversation_sent_images WHERE conversation_id = ?').run(convId); } catch (_) {}
+    try { db.prepare('DELETE FROM conversation_sent_partner_cards WHERE conversation_id = ?').run(convId); } catch (_) {}
     db.prepare(`UPDATE conversations SET
       needs_attention = 0, needs_human = 0,
       paused_reason = NULL, paused_at = NULL, auto_resumed_at = NULL, owner_paused_at = NULL,
@@ -3360,6 +3381,9 @@ module.exports = {
   hasConversationWith,
   getSentImages,
   markImageSent,
+  getSentPartnerCards,
+  markPartnerCardSent,
+  appendToMessage,
   getTagsByBusiness,
   createTag,
   deleteTag,
@@ -3519,6 +3543,24 @@ function getSentImages(conversationId) {
   try {
     return db.prepare('SELECT image_id, label FROM conversation_sent_images WHERE conversation_id = ?').all(conversationId);
   } catch (_) { return []; }
+}
+
+// Propiedades del socio ya mandadas como tarjeta en esta conversación, en el orden en que salieron.
+function getSentPartnerCards(conversationId) {
+  try {
+    return db.prepare('SELECT ref, title FROM conversation_sent_partner_cards WHERE conversation_id = ? ORDER BY rowid').all(conversationId);
+  } catch (_) { return []; }
+}
+
+function markPartnerCardSent(conversationId, ref, title) {
+  db.prepare('INSERT OR IGNORE INTO conversation_sent_partner_cards (conversation_id, ref, title) VALUES (?, ?, ?)')
+    .run(conversationId, ref, title || null);
+}
+
+// Suma texto al final de un mensaje ya guardado (las tarjetas que salieron después de la respuesta).
+function appendToMessage(messageId, extra) {
+  if (!messageId || !extra) return;
+  db.prepare('UPDATE messages SET content = content || ? WHERE id = ?').run(String(extra), messageId);
 }
 
 function markImageSent(conversationId, imageId, label) {
