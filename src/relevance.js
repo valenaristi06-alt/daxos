@@ -83,7 +83,27 @@ function trimExtras(reply, extras) {
   if (!segs.length) return null;
   // Sin línea de derivación: lo quitado no era un dato faltante, era un dato que nadie pidió.
   const r = catalog.removeSegments(String(reply), segs.map((s) => s.segment));
-  return r.empty ? null : r.text;
+  if (r.empty) return null;
+  // Si se iría parte de lo que anuncia una línea que termina en ":" ("Tenés tres opciones:"),
+  // no se recorta: mejor la respuesta entera que un anuncio colgando sin lo anunciado.
+  if (leavesDanglingIntro(String(reply), r.text)) return null;
+  return r.text;
+}
+
+// ¿Quedó una línea que presenta algo ("…:") sin todo lo que venía abajo?
+function leavesDanglingIntro(original, trimmed) {
+  const lines = original.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const intro = lines[i].trim();
+    if (!intro.endsWith(':') || !trimmed.includes(intro)) continue;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    // El bloque anunciado: los renglones que siguen hasta un renglón vacío.
+    for (; j < lines.length && lines[j].trim(); j++) {
+      if (!trimmed.includes(lines[j].trim())) return true;
+    }
+  }
+  return false;
 }
 
 // Un "dato no pedido" tiene que ser un dato concreto del negocio. Preguntas, cortesía y frases
@@ -188,4 +208,4 @@ async function apply({ reply, userText, history, ownerRules, judge, regenerate, 
 
 const summarize = (v) => (v ? `responde=${v.responde} extras=${v.extras.length}${v.extras.length ? ':' + v.extras.map((e) => e.slice(0, 30)).join('|') : ''}` : 'n/a');
 
-module.exports = { isOwnerOnlyRequest, isDeferral, apply, relevanceMode, buildNote, recentContext, visibleText, trimExtras, normalizeVerdict, summarize, FALLBACK };
+module.exports = { isOwnerOnlyRequest, isDeferral, apply, relevanceMode, buildNote, recentContext, visibleText, trimExtras, leavesDanglingIntro, normalizeVerdict, summarize, FALLBACK };

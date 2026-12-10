@@ -94,6 +94,21 @@ function assert(c, l, x = '') { if (c) { _log(`  ✓ ${l}`); passed++; } else { 
     assert(out.action === 'trimmed' && out.reply === 'El blanqueamiento sale $12.500.', 'si solo sobraban datos, nunca termina en derivación (se quitan o sale igual)', `${out.action}: ${out.reply}`);
   }
   {
+    // Caso visto en vivo (demo Copymas): el revisor marcó como "no pedidas" las opciones que el
+    // cliente sí pidió y el recorte dejaba "Tenés tres opciones:" colgando.
+    const r1 = 'Tenés tres opciones:\nComprarla en www.copymas.com.uy.\nRetirarla en el local de Tarariras.\nPedirla con envío a todo el país.\n\nSi querés coordinar por acá, decime y le aviso al equipo.';
+    const extras = ['Comprarla en www.copymas.com.uy.', 'Retirarla en el local de Tarariras.', 'Pedirla con envío a todo el país.'];
+    const { out } = await run({
+      reply: r1,
+      verdicts: [V({ frase_que_contesta: 'Tenés tres opciones:', datos_no_pedidos: extras }), V({ frase_que_contesta: 'Tenés tres opciones:', datos_no_pedidos: extras })],
+      regen: [r1],
+    });
+    assert(out.reply === r1 && out.action === 'kept', 'no deja un anuncio con ":" sin lo anunciado (sale la respuesta entera)', `${out.action}: ${out.reply}`);
+    assert(rel.trimExtras('Te paso dos:\nA sale $1.\nB sale $2.', ['B sale $2.']) === null, 'tampoco si se va solo una parte de lo anunciado');
+    assert(rel.trimExtras('Las opciones son estas:\nA sale $1.\n\nAbrimos a las 9.', ['Abrimos a las 9.']) === 'Las opciones son estas:\nA sale $1.', 'sí recorta lo que está fuera de lo anunciado');
+    assert(rel.trimExtras('El blanqueamiento sale $12.500. Son 3 sesiones.', ['Son 3 sesiones.']) === 'El blanqueamiento sale $12.500.', 'sin ":" recorta como siempre');
+  }
+  {
     const { out } = await run({ reply: 'Hola!', judgeThrows: true, verdicts: [] });
     assert(out.action === 'error' && out.reply === 'Hola!', 'revisor caído → la respuesta sale como estaba');
   }
