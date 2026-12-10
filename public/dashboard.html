@@ -288,6 +288,31 @@
         </div>
       </div>
 
+      <!-- instagram:start -->
+      <!-- Instagram: solo aparece para negocios que pueden conectarlo (ver /js/instagram-panel.js) -->
+      <div class="cfg-card" id="card-instagram" hidden>
+        <button class="cfg-card-header" type="button" aria-expanded="false" aria-controls="body-instagram">
+          <div class="cfg-card-title-row">
+            <span class="cfg-card-title">Instagram</span>
+            <span class="cfg-card-summary cfg-card-summary--error" id="sum-instagram">Sin conectar</span>
+          </div>
+          <svg class="cfg-card-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="cfg-card-body" id="body-instagram" hidden>
+          <div class="field">
+            <label class="field-label">Mensajes directos de Instagram</label>
+            <span class="field-hint">Tu asistente contesta los mensajes directos de Instagram con la misma información que usa en WhatsApp. La cuenta de Instagram tiene que ser profesional (de empresa o de creador).</span>
+            <p id="ig-status" style="font-size:13px; margin-top:8px; color:#888;"></p>
+            <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
+              <a id="btn-ig-connect" class="btn-wa-connect" href="/auth/instagram/start" style="background:#C13584; text-decoration:none;">Conectar Instagram</a>
+              <button id="btn-ig-disconnect" type="button" class="btn-dialog-keep" hidden>Desconectar Instagram</button>
+            </div>
+            <p id="ig-msg" role="status" style="display:none; font-size:13px; margin-top:8px;"></p>
+          </div>
+        </div>
+      </div>
+      <!-- instagram:end -->
+
       <!-- ══════════════════════════════════════
            CARD 2 — Tu negocio
            ══════════════════════════════════════ -->
@@ -3415,5 +3440,6 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
 
   </script>
   <script src="/js/config-chat.js" defer></script>
+  <!-- instagram:start --><script src="/js/instagram-panel.js" defer></script><!-- instagram:end -->
 </body>
 </html>

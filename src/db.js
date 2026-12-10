@@ -1264,6 +1264,30 @@ db.exec(`
     }
   }
 
+  // 047: canal Instagram (mensajes directos). ig_enabled lo prende el administrador: mientras
+  // Meta no apruebe la app para cualquier cuenta, solo las cuentas agregadas a la app pueden
+  // conectarse, así que el botón se muestra solo a esos negocios. El token va cifrado.
+  if (!applied('047_instagram')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      const add = (name, type) => { if (!cols.includes(name)) db.exec(`ALTER TABLE businesses ADD COLUMN ${name} ${type}`); };
+      add('ig_enabled', 'INTEGER NOT NULL DEFAULT 0');
+      add('ig_user_id', 'TEXT');            // id de la cuenta profesional (el de los webhooks)
+      add('ig_app_user_id', 'TEXT');        // id que devuelve el login (puede ser distinto)
+      add('ig_username', 'TEXT');
+      add('ig_access_token', 'TEXT');       // cifrado (encrypt)
+      add('ig_token_expires_at', 'TEXT');   // ISO UTC
+      add('ig_token_refreshed_at', 'TEXT'); // ISO UTC
+      add('ig_token_status', 'TEXT');       // 'ok' | 'expired'
+      add('ig_connected_at', 'TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_biz_ig_user_id ON businesses (ig_user_id)');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('047_instagram');
+      console.log('[migration 047] instagram channel columns ready');
+    } catch (e) {
+      console.error('[migration 047] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -1812,6 +1836,66 @@ function getBusinessByWabaId(wabaId) {
   const row = stmtGetBusinessByWabaId.get(String(wabaId));
   if (!row) return null;
   return deserializeBusiness(row);
+}
+
+// ── Instagram (mensajes directos) ───────────────────────────────────────────
+// El token nunca viaja dentro del objeto negocio: se lee con getInstagramToken.
+
+// Negocio dueño de una cuenta de Instagram. Los webhooks traen el id de la cuenta
+// profesional; el login puede devolver otro id, así que se busca por los dos.
+function getBusinessByIgUserId(igId) {
+  if (!igId) return null;
+  const row = db.prepare('SELECT * FROM businesses WHERE ig_user_id = ? OR ig_app_user_id = ? LIMIT 1').get(String(igId), String(igId));
+  return row ? deserializeBusiness(row) : null;
+}
+
+function getInstagramToken(businessId) {
+  const row = db.prepare('SELECT ig_access_token FROM businesses WHERE id = ?').get(businessId);
+  if (!row || !row.ig_access_token) return null;
+  return ENC_KEY ? decrypt(row.ig_access_token) : row.ig_access_token;
+}
+
+// Guarda la conexión. Si el negocio todavía no empezó la prueba gratis (nunca conectó
+// WhatsApp), la prueba empieza ahora, igual que al conectar WhatsApp.
+function saveInstagramConnection(businessId, { igUserId, appUserId = null, username = null, token, expiresAt = null }) {
+  const enc = token ? (ENC_KEY ? encrypt(token) : token) : null;
+  const nowIso = new Date().toISOString();
+  db.prepare(`
+    UPDATE businesses SET
+      ig_user_id = ?, ig_app_user_id = ?, ig_username = ?, ig_access_token = ?,
+      ig_token_expires_at = ?, ig_token_refreshed_at = ?, ig_token_status = 'ok', ig_connected_at = ?,
+      trial_starts_at = COALESCE(trial_starts_at, datetime('now')),
+      trial_ends_at   = CASE WHEN trial_starts_at IS NULL THEN datetime('now', '+14 days') ELSE trial_ends_at END
+    WHERE id = ?
+  `).run(String(igUserId), appUserId ? String(appUserId) : null, username, enc, expiresAt, nowIso, nowIso, businessId);
+}
+
+function updateInstagramToken(businessId, token, expiresAt) {
+  const enc = ENC_KEY ? encrypt(token) : token;
+  db.prepare("UPDATE businesses SET ig_access_token = ?, ig_token_expires_at = ?, ig_token_refreshed_at = ?, ig_token_status = 'ok' WHERE id = ?")
+    .run(enc, expiresAt, new Date().toISOString(), businessId);
+}
+
+function setInstagramTokenStatus(businessId, status) {
+  db.prepare('UPDATE businesses SET ig_token_status = ? WHERE id = ?').run(status, businessId);
+}
+
+// Desconectar: se borra el token y la cuenta; las conversaciones quedan.
+function clearInstagramConnection(businessId) {
+  db.prepare(`
+    UPDATE businesses SET ig_user_id = NULL, ig_app_user_id = NULL, ig_username = NULL, ig_access_token = NULL,
+      ig_token_expires_at = NULL, ig_token_refreshed_at = NULL, ig_token_status = NULL, ig_connected_at = NULL
+    WHERE id = ?
+  `).run(businessId);
+}
+
+function setInstagramEnabled(businessId, enabled) {
+  db.prepare('UPDATE businesses SET ig_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, businessId);
+}
+
+// Negocios con Instagram conectado y token vigente (para renovar el token antes de que venza).
+function getInstagramConnectedBusinesses() {
+  return db.prepare("SELECT id, ig_user_id, ig_token_expires_at, ig_token_refreshed_at, ig_token_status FROM businesses WHERE ig_access_token IS NOT NULL").all();
 }
 
 function getBusinessByUserId(userId) {
@@ -3270,6 +3354,8 @@ module.exports = {
   getBusinessById,
   getBusinessByWhatsappNumber,
   getBusinessByPhoneNumberId, getBusinessByWabaId,
+  getBusinessByIgUserId, getInstagramToken, saveInstagramConnection, updateInstagramToken,
+  setInstagramTokenStatus, clearInstagramConnection, setInstagramEnabled, getInstagramConnectedBusinesses,
   getBusinessByUserId,
   setUserBusiness,
   ensureBusinessForUser,

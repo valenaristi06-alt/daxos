@@ -417,6 +417,13 @@ const agendaFlow = require('./agenda-flow');
 const { generateAudioBuffer, transcribeAudio, getSubscriptionUsage, generateNaturalAudio, usesNaturalRecipe, getCreditState, planTakes, onCreditsExhausted } = require('./elevenlabs');
 const { convertToOgg, analyzeVoiceNote } = require('./audio');
 const { mediaReply, mediaPlaceholder, readIncomingDocument, IMAGE_MAX_BYTES, DOC_MAX_BYTES } = require('./incoming-media');
+// Canal Instagram (mensajes directos). Ver src/instagram.js y las rutas /webhook/instagram,
+// /auth/instagram/* y /api/instagram/*.
+const instagram = require('./instagram');
+const {
+  getBusinessByIgUserId, saveInstagramConnection, updateInstagramToken, setInstagramTokenStatus,
+  clearInstagramConnection, setInstagramEnabled, getInstagramConnectedBusinesses, getInstagramToken,
+} = require('./db');
 
 // "120" → "2 horas", "90" → "1 hora 30 min", "45" → "45 min"
 function _formatMinutes(m) {
@@ -2170,8 +2177,10 @@ async function notifyClientOfAgendaChange(biz, aptId, phone, text, kind) {
     setAppointmentNoticeText(aptId, text);
     return { sent: false, reason, text, phone };
   };
-  const creds = _agendaWaCreds(biz);
-  if (!creds) return fail('WhatsApp no está conectado.');
+  // Cliente de Instagram: el aviso sale por Instagram (mismo límite de 24 horas).
+  const isIgClient = instagram.isIgCustomer(phone);
+  const creds = isIgClient ? (getInstagramToken(biz.id) ? instagram.credsFor(biz) : null) : _agendaWaCreds(biz);
+  if (!creds) return fail(isIgClient ? 'Instagram no está conectado.' : 'WhatsApp no está conectado.');
   // Baileys (QR connection): baileys.js only answers inside a live chat; it cannot start
   // a message from the panel. Say so instead of failing quietly.
   if (creds.provider === 'baileys') return fail('Con esta conexión de WhatsApp no podemos mandarle avisos desde acá.');
@@ -2550,8 +2559,8 @@ app.get('/api/conversations', requireAuth, (req, res) => {
   const partner = isPartnerPlan(getBusinessById(user.business_id));
   res.json(convs.map(c => {
     const norm = normalizeContactPhone(c.customer_id);
-    const { contact_name, ...rest } = c; // contact_name: embed (plan crm) only
-    return { ...(partner ? c : rest), is_excluded: norm ? excludedPhones.has(norm) : false };
+    const { contact_name, ...rest } = c; // contact_name: embed (plan crm) only — y clientes de Instagram (su @usuario)
+    return { ...(partner || instagram.isIgCustomer(c.customer_id) ? c : rest), is_excluded: norm ? excludedPhones.has(norm) : false };
   }));
 });
 
@@ -2577,7 +2586,10 @@ app.get('/api/conversations/:id/messages', requireAuth, (req, res) => {
   const is_excluded = normCustomer ? isPhoneExcluded(user.business_id, normCustomer) : false;
   const last_user_message_at = getLastUserMessageAt(conv.id);
   const { contact_name: _cn, ...convOut } = conv;
-  res.json({ conversation: partner ? conv : convOut, messages, wa_connected: !!business?.phone_number_id, owner_phone: user?.phone || null, is_excluded, last_user_message_at });
+  // Cliente de Instagram: se muestra su @usuario y se le contesta por Instagram.
+  const isIgConv = instagram.isIgCustomer(conv.customer_id);
+  const canReply = isIgConv ? !!(business && getInstagramToken(business.id)) : !!business?.phone_number_id;
+  res.json({ conversation: partner || isIgConv ? conv : convOut, messages, wa_connected: canReply, owner_phone: user?.phone || null, is_excluded, last_user_message_at });
 
 });
 
@@ -2841,7 +2853,10 @@ app.post('/api/conversations/:id/send', requireAuth, rateLimitWith(30, 15 * 60 *
   if (text.length > 4096) return res.status(400).json({ error: 'El mensaje no puede superar los 4096 caracteres.' });
 
   const business = getBusinessById(user.business_id);
-  if (!business?.phone_number_id) return res.status(400).json({ error: 'WhatsApp no conectado.' });
+  // Cliente de Instagram: se le contesta por Instagram (mismo límite de 24 horas).
+  const isIgChat = instagram.isIgCustomer(conv.customer_id);
+  if (isIgChat && !getInstagramToken(business?.id)) return res.status(400).json({ error: 'Instagram no está conectado.' });
+  if (!isIgChat && !business?.phone_number_id) return res.status(400).json({ error: 'WhatsApp no conectado.' });
 
   // Ventana de 23.5h — 30 min de margen antes del límite real de Meta (24h)
   const WINDOW_MS = 23.5 * 3600 * 1000;
@@ -2854,7 +2869,7 @@ app.post('/api/conversations/:id/send', requireAuth, rateLimitWith(30, 15 * 60 *
     });
   }
 
-  const waCredentials = {
+  const waCredentials = isIgChat ? instagram.credsFor(business) : {
     phoneNumberId: business.phone_number_id,
     accessToken:   business.wa_access_token,
     provider:      business.wa_provider || 'meta',
@@ -2864,6 +2879,9 @@ app.post('/api/conversations/:id/send', requireAuth, rateLimitWith(30, 15 * 60 *
     await sendWhatsAppMessage(conv.customer_id, text.trim(), waCredentials, { bypassPause: true }); // envío manual del dueño
   } catch (err) {
     logError('panel-send-error', err);
+    if (isIgChat) {
+      return res.status(502).json({ error: 'No se pudo enviar el mensaje por Instagram. Si el cliente escribió hace más de 24 horas, esperá a que vuelva a escribir.' });
+    }
     if (err.message?.includes('131047')) {
       return res.status(403).json({
         error: 'Meta rechazó el mensaje porque el cliente no escribió en las últimas 24 horas. Esperá a que escriba primero.',
@@ -4340,7 +4358,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     agenda: agendaCtx,
     priceCap: _priceCapCtx,
     // The reply will be a voice note (same rule as wantsAudio below): voice instructions apply.
-    forAudio: business.response_mode === 'audio' || (business.response_mode === 'audio_key' && history.length === 0),
+    forAudio: !instagram.isIgCustomer(customerPhone) && (business.response_mode === 'audio' || (business.response_mode === 'audio_key' && history.length === 0)),
   };
   // Catálogo estructurado (opción por negocio): suma el resumen calculado a la información del bot.
   const _catalog = catalogLib.catalogFor(business);
@@ -5115,8 +5133,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   const planAllowsAudio = ['crecimiento', 'a_medida'].includes(business.plan);
   const replyFitsAudio = _replyForTTS.length <= AUDIO_MAX_CHARS;
   const isFirstMessage = history.length === 0;
-  const wantsAudio = business.response_mode === 'audio' ||
-                     (business.response_mode === 'audio_key' && isFirstMessage);
+  // En Instagram se contesta siempre por escrito.
+  const wantsAudio = !instagram.isIgCustomer(customerPhone) && (business.response_mode === 'audio' ||
+                     (business.response_mode === 'audio_key' && isFirstMessage));
   // Monthly audio dollar cap. The model price decides how many chars the budget buys, so a
   // business on turbo gets more audio for the same cap. When hit, the bot keeps replying in
   // TEXT (never goes silent) and the owner is told once per month.
@@ -5367,6 +5386,251 @@ function _checkMetaSig(req, logTag) {
   });
   return mode !== 'enforce';
 }
+
+// ── Instagram: mensajes directos ─────────────────────────────────────────────
+// Un cliente de Instagram es una conversación con customer_id 'ig:<IGSID>'. El mensaje entra
+// por processIncomingMessage como cualquier otro, con las credenciales del canal Instagram
+// (src/instagram.js). Nada de esto corre para un negocio que no conectó Instagram.
+const IG_IMG_ALLOWED = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const IG_AUDIO_MAX_BYTES = 5 * 1024 * 1024;
+
+// Verificación del webhook (Meta la hace una vez, al configurarlo).
+app.get('/webhook/instagram', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (mode === 'subscribe' && token && token === instagram.verifyToken()) return res.status(200).send(String(challenge || ''));
+  instagram.logIg(`verify_failed mode=${mode} token_set=${!!instagram.verifyToken()}`);
+  return res.sendStatus(403);
+});
+
+app.post('/webhook/instagram', (req, res) => {
+  // Canal nuevo: la firma se exige siempre (solo las pruebas la apagan con WEBHOOK_SIG_MODE=off).
+  const sigMode = (process.env.WEBHOOK_SIG_MODE || 'log').toLowerCase();
+  if (sigMode !== 'off' && !instagram.signatureMatches(req.rawBody, req.headers['x-hub-signature-256'])) {
+    instagram.logIg(`sig_mismatch has_header=${!!req.headers['x-hub-signature-256']} raw_len=${req.rawBody ? req.rawBody.length : 0}`);
+    return res.sendStatus(401);
+  }
+  res.sendStatus(200);
+  for (const ev of instagram.parseWebhook(req.body)) {
+    handleInstagramEvent(ev).catch(err => logError('instagram-webhook', { message: err.message, stack: err.stack || '' }));
+  }
+});
+
+// Nombre de usuario del cliente para el panel (se consulta como mucho una vez por día).
+const _igNameCache = new Map();
+async function igContactName(business, igsid) {
+  const key = `${business.id}:${igsid}`;
+  const hit = _igNameCache.get(key);
+  if (hit && Date.now() - hit.at < 24 * 3600 * 1000) return hit.name;
+  const name = await instagram.getProfile(business, igsid);
+  if (_igNameCache.size > 5000) _igNameCache.clear();
+  _igNameCache.set(key, { name, at: Date.now() });
+  return name;
+}
+
+// El dueño escribió desde la app de Instagram: se guarda y el asistente se calla en ese chat
+// (igual que cuando escribe desde el WhatsApp del negocio). Los ecos de lo que mandó el
+// asistente se reconocen por su id o por su texto.
+function handleInstagramEcho(business, customerId, ev) {
+  if (ev.mid && !tryMarkProcessed(business.id, ev.mid)) return;
+  if (instagram.wasSentByAssistant(business.id, ev.igsid, ev.text)) return;
+  const conv = getOrCreateConversation(business.id, customerId);
+  const ownerText = ev.text || (ev.attachments.length ? `[${ev.attachments[0].type || 'adjunto'}]` : '[mensaje]');
+  addMessage(conv.id, 'assistant', ownerText);
+  const silentUntilMs = parseSqliteUtc(business.silent_until);
+  if (!silentUntilMs || Date.now() >= silentUntilMs) setOwnerPaused(conv.id);
+  logError('webhook-echo', { message: `ig_echo saved conv=${conv.id} biz=${business.id}`, stack: '' });
+}
+
+async function handleInstagramEvent(ev) {
+  const business = getBusinessByIgUserId(ev.accountId);
+  if (!business) { instagram.logIg(`discard reason=business_not_found account=${ev.accountId}`); return; }
+  if (!getInstagramToken(business.id)) { instagram.logIg(`discard reason=not_connected biz=${business.id}`); return; }
+  const customerId = instagram.customerIdFor(ev.igsid);
+  if (ev.kind === 'echo') return handleInstagramEcho(business, customerId, ev);
+
+  if (ev.mid && !tryMarkProcessed(business.id, ev.mid)) {
+    instagram.logIg(`discard reason=duplicate biz=${business.id}`);
+    return;
+  }
+  const creds = instagram.credsFor(business);
+  const msgTimestamp = ev.timestamp ? Math.floor(Number(ev.timestamp) / 1000) : null;
+  const waProfileName = await igContactName(business, ev.igsid).catch(() => null);
+  const text = (ev.text || '').trim();
+  const atts = ev.attachments || [];
+  const image = atts.find(a => a && a.type === 'image' && a.payload && a.payload.url);
+  const audio = atts.find(a => a && a.type === 'audio' && a.payload && a.payload.url);
+  const other = atts.find(a => a && a.type !== 'image' && a.type !== 'audio');
+
+  const run = (args) => _enqueueForClient(`${business.id}:${customerId}`, async () => {
+    try {
+      await processIncomingMessage(business, creds, {
+        msgId: ev.mid, customerPhone: customerId, msgTimestamp, msgTimestampField: 'ig.timestamp', waProfileName, ...args,
+      });
+      // La primera vez la conversación recién se crea adentro: el @usuario se guarda acá.
+      if (waProfileName) { try { setConversationContactName(business.id, customerId, waProfileName); } catch (_) {} }
+    } catch (err) {
+      if (ev.mid) deleteProcessedMessage(business.id, ev.mid);
+      logError('webhook-process-error', err);
+    }
+  });
+  const cannotRead = (kind, storedText) => replyUnprocessableMedia(business, creds, { customerPhone: customerId, kind, storedText, msgTimestamp });
+  const skipDownload = shouldSkipIncomingMedia(business, customerId, msgTimestamp);
+
+  if (image) {
+    const stored = text ? `[imagen] ${text}` : '[imagen]';
+    if (skipDownload) return run({ text: stored });
+    try {
+      const { buffer } = await instagram.downloadAttachment(image.payload.url, { maxBytes: IMAGE_MAX_BYTES, timeoutMs: 10_000 });
+      const mime = detectMimeFromBytes(buffer);
+      if (!mime || !IG_IMG_ALLOWED.has(mime)) throw new Error(`unsupported_content:${mime}`);
+      return run({ text: stored, imageData: { base64: buffer.toString('base64'), mimeType: mime, caption: text } });
+    } catch (err) {
+      instagram.logIg(`image_failed biz=${business.id} ${err.message}`);
+      return cannotRead('image_failed', stored);
+    }
+  }
+  if (audio) {
+    if (skipDownload) return run({ text: '[audio]' });
+    let transcript = '';
+    try {
+      const { buffer, contentType } = await instagram.downloadAttachment(audio.payload.url, { maxBytes: IG_AUDIO_MAX_BYTES });
+      transcript = (await transcribeAudio(buffer, contentType || 'audio/mp4')) || '';
+    } catch (err) {
+      instagram.logIg(`audio_failed biz=${business.id} ${err.message}`);
+      return cannotRead(/^too_large/.test(err.message) ? 'audio_too_long' : 'audio_failed', '[audio]');
+    }
+    if (!transcript.trim()) return cannotRead('audio_failed', '[audio]');
+    return run({ text: transcript });
+  }
+  if (text) return run({ text });
+  if (other) {
+    // Publicaciones, reels o historias compartidas sin texto, videos, stickers: respuesta honesta.
+    const kind = other.type === 'video' ? 'video' : 'other';
+    return cannotRead(kind, mediaPlaceholder(kind));
+  }
+  instagram.logIg(`discard reason=empty biz=${business.id}`);
+}
+
+// Archivos que Instagram descarga para mandárselos al cliente (fotos del negocio, PDF).
+app.get('/ig-media/:token', (req, res) => {
+  const m = instagram.takeMedia(req.params.token);
+  if (!m) return res.sendStatus(404);
+  res.set('Content-Type', m.mime);
+  res.set('Cache-Control', 'no-store');
+  res.send(m.buffer);
+});
+
+// ── Conectar Instagram desde el panel ──
+// Mientras Meta no apruebe la app para cualquier cuenta, solo los negocios habilitados por el
+// administrador (ig_enabled) ven el botón y pueden conectar.
+function _igPanelState(business) {
+  const enabled = Number(business.ig_enabled) === 1 && instagram.isConfigured();
+  const connected = !!business.ig_user_id && !!getInstagramToken(business.id);
+  return {
+    available: enabled || connected,
+    connected,
+    username: connected ? business.ig_username || null : null,
+    needs_reconnect: connected && business.ig_token_status === 'expired',
+  };
+}
+
+app.get('/api/instagram', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  const business = user?.business_id ? getBusinessById(user.business_id) : null;
+  if (!business) return res.json({ available: false, connected: false });
+  res.json(_igPanelState(business));
+});
+
+app.get('/auth/instagram/start', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  const business = user?.business_id ? getBusinessById(user.business_id) : null;
+  if (!business || Number(business.ig_enabled) !== 1 || !instagram.isConfigured()) {
+    return res.redirect('/dashboard.html?instagram=no-disponible#instagram');
+  }
+  const state = crypto.randomBytes(16).toString('hex');
+  req.session.igOauth = { state, businessId: business.id, at: Date.now() };
+  res.redirect(instagram.authorizeUrl(state));
+});
+
+app.get('/auth/instagram/callback', requireAuth, async (req, res) => {
+  const back = (result) => res.redirect(`/dashboard.html?instagram=${result}#instagram`);
+  const saved = req.session.igOauth || null;
+  delete req.session.igOauth;
+  if (req.query.error) return back('cancelado');
+  const user = getUserById(reqUserId(req));
+  if (!saved || !req.query.state || saved.state !== String(req.query.state) || Date.now() - saved.at > 15 * 60 * 1000
+      || !user || user.business_id !== saved.businessId || !req.query.code) {
+    instagram.logIg(`connect_rejected reason=state biz=${saved && saved.businessId}`);
+    return back('error');
+  }
+  try {
+    const { shortToken, appUserId } = await instagram.exchangeCode(String(req.query.code));
+    const { token, expiresAt } = await instagram.toLongLived(shortToken);
+    const me = await instagram.getMe(token);
+    if (!me.igUserId) throw new Error('sin id de cuenta');
+    const other = getBusinessByIgUserId(me.igUserId) || (appUserId ? getBusinessByIgUserId(appUserId) : null);
+    if (other && other.id !== saved.businessId) {
+      instagram.logIg(`connect_rejected reason=account_in_use biz=${saved.businessId} other=${other.id}`);
+      return back('otra-cuenta');
+    }
+    await instagram.subscribe(token);
+    saveInstagramConnection(saved.businessId, { igUserId: me.igUserId, appUserId: appUserId || me.appScopedId, username: me.username, token, expiresAt });
+    instagram.logIg(`connected biz=${saved.businessId} username=${me.username || '-'}`);
+    return back('conectado');
+  } catch (err) {
+    instagram.logIg(`connect_error biz=${saved.businessId} ${err.message}`);
+    return back('error');
+  }
+});
+
+app.post('/api/instagram/disconnect', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'Sin negocio.' });
+  clearInstagramConnection(user.business_id);
+  instagram.logIg(`disconnected biz=${user.business_id}`);
+  res.json({ ok: true });
+});
+
+// Habilitar (o no) el botón de Instagram para un negocio. Mismo token que /admin/set-plan.
+app.post('/admin/set-instagram', (req, res) => {
+  const secret = process.env.ADMIN_SET_WA_TOKEN;
+  if (!secret) return res.status(503).json({ error: 'ADMIN_SET_WA_TOKEN no configurado en el servidor' });
+  if ((req.headers['authorization'] || '') !== `Bearer ${secret}`) return res.status(403).json({ error: 'Token inválido' });
+  const { email, enabled } = req.body || {};
+  if (!email || typeof enabled !== 'boolean') return res.status(400).json({ error: 'email y enabled (true/false) requeridos' });
+  const user = getUserByEmail(email);
+  if (!user?.business_id) return res.status(404).json({ error: `No existe un negocio para ${email}` });
+  setInstagramEnabled(user.business_id, enabled);
+  res.json({ ok: true, business_id: user.business_id, ig_enabled: enabled });
+});
+
+// El token dura 60 días y se renueva solo (Meta permite renovarlo pasadas 24 h).
+// Se renueva cuando faltan menos de 20 días; si ya venció, el panel pide reconectar.
+async function refreshInstagramTokens() {
+  for (const b of getInstagramConnectedBusinesses()) {
+    if (b.ig_token_status === 'expired') continue;
+    const expMs = Date.parse(b.ig_token_expires_at || '');
+    const refreshedMs = Date.parse(b.ig_token_refreshed_at || '');
+    if (Number.isFinite(expMs) && expMs - Date.now() > 20 * 86400 * 1000) continue;
+    if (Number.isFinite(refreshedMs) && Date.now() - refreshedMs < 24 * 3600 * 1000) continue;
+    try {
+      const r = await instagram.refreshToken(getInstagramToken(b.id));
+      updateInstagramToken(b.id, r.token, r.expiresAt);
+      instagram.logIg(`token_refreshed biz=${b.id}`);
+    } catch (err) {
+      instagram.logIg(`token_refresh_error biz=${b.id} ${err.message}`);
+      if (Number.isFinite(expMs) && expMs < Date.now()) setInstagramTokenStatus(b.id, 'expired');
+    }
+  }
+}
+setInterval(() => { refreshInstagramTokens().catch(() => {}); }, 6 * 3600 * 1000);
+// Correr la renovación a mano (soporte y pruebas). Mismo token que los demás /admin/api/run-*.
+app.post('/admin/api/run-instagram-refresh', requireBearerToken, async (_req, res) => {
+  try { await refreshInstagramTokens(); res.json({ ok: true }); }
+  catch (err) { res.status(500).json({ ok: false, error: err.message }); }
+});
 
 // ── Test harness (never in production) ───────────────────────────────────────
 // All three conditions must hold: NODE_ENV=test, DAXOS_TEST_HARNESS=1, no RAILWAY_ENVIRONMENT.
