@@ -32,6 +32,8 @@
     var reqBtn = $('btn-ig-request'), reqUser = $('ig-request-user');
     reqBtn.hidden = true;
     reqUser.hidden = true;
+    // Link para que otra persona lo conecte: solo si se puede conectar y todavía no está conectado.
+    $('ig-link-box').hidden = !(st.can_connect && !st.connected);
     if (!st.connected && !st.can_connect) {
       // Todavía no habilitado para este negocio: pedirlo (le avisa a Daxos).
       connect.hidden = true;
@@ -98,6 +100,25 @@
         return load();
       })
       .catch(function () { showMsg('err', 'No se pudo enviar el pedido. Probá de nuevo.'); })
+      .then(function () { btn.disabled = false; });
+  });
+
+  $('btn-ig-link').addEventListener('click', function () {
+    var btn = $('btn-ig-link'), field = $('ig-link-url');
+    btn.disabled = true;
+    fetch('/api/instagram/link', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('fail'); return r.json(); })
+      .then(function (d) {
+        field.value = d.url;
+        field.hidden = false;
+        field.select();
+        var copied = navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(d.url) : Promise.reject();
+        return copied.then(
+          function () { showMsg('ok', 'Link copiado. Vale 7 días. Mandáselo a quien maneja el Instagram.'); },
+          function () { showMsg('ok', 'Copiá el link de arriba y mandáselo a quien maneja el Instagram. Vale 7 días.'); }
+        );
+      })
+      .catch(function () { showMsg('err', 'No se pudo crear el link. Probá de nuevo.'); })
       .then(function () { btn.disabled = false; });
   });
 

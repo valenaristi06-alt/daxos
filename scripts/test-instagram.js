@@ -465,6 +465,70 @@ async function main() {
     ok('panel: disponible para volver a conectar', r.body.available === true && r.body.can_connect === true && r.body.connected === false);
   }
 
+  console.log('\nLink para que el cliente conecte su Instagram (sin entrar a Daxos)');
+  {
+    const cookieOf = (x) => ((x.headers['set-cookie'] || [])[0] || '').split(';')[0];
+    let r = await req('POST', '/api/instagram/link', null, { cookie });
+    const link = r.body && r.body.url ? new URL(r.body.url) : null;
+    ok('el dueño crea el link desde su panel', r.status === 200 && link && /^\/conectar-instagram\/\d+\.[0-9a-z]+\.[A-Za-z0-9_-]{32}$/.test(link.pathname), JSON.stringify(r.body));
+    ok('vale 7 días', Math.abs(Date.parse(r.body.expires_at) - Date.now() - 7 * 86400000) < 120000, r.body.expires_at);
+    const path = link.pathname, token = path.split('/').pop();
+    r = await req('GET', path);
+    ok('el cliente abre el link sin sesión: ve el nombre del negocio y el botón', r.status === 200 && /Conectar el Instagram de/.test(r.raw) && r.raw.includes(`href="${path}/start"`), r.raw.slice(0, 300));
+    ok('la página no es indexable ni pasa el link a otros sitios', /noindex/.test(r.raw) && r.headers['referrer-policy'] === 'no-referrer');
+    const bad = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
+    r = await req('GET', `/conectar-instagram/${bad}`);
+    ok('link tocado → no sirve', r.status === 404 && /no sirve/.test(r.raw));
+    const [bid, exp36, sig] = token.split('.');
+    r = await req('GET', `/conectar-instagram/${Number(bid) + 1}.${exp36}.${sig}`);
+    ok('la firma de un negocio no sirve para otro', r.status === 404);
+    const old = Math.floor(Date.now() / 1000) - 60;
+    const oldSig = crypto.createHmac('sha256', 'ig-test-secret').update(`ig-connect-link:${bid}:${old}`).digest('base64url').slice(0, 32);
+    r = await req('GET', `/conectar-instagram/${bid}.${old.toString(36)}.${oldSig}`);
+    ok('link vencido → pide uno nuevo', r.status === 410 && /venció/.test(r.raw));
+    r = await req('GET', `/conectar-instagram/${bid}.${old.toString(36)}.${oldSig}/start`);
+    ok('link vencido no lleva a Instagram', r.status === 302 && !/instagram\.com/.test(r.headers.location || ''));
+
+    // Cancela en Instagram
+    r = await req('GET', `${path}/start`);
+    let anon = cookieOf(r);
+    let st = new URL(r.headers.location).searchParams.get('state');
+    ok('"Conectar con Instagram" → va a Instagram con sesión nueva', r.status === 302 && /instagram\.com\/oauth\/authorize/.test(r.headers.location) && !!anon);
+    r = await req('GET', `/auth/instagram/callback?error=access_denied&state=${st}`, null, { cookie: anon });
+    ok('cancela → vuelve a la página del link (no al panel)', r.headers.location === `${path}?r=cancelado`, r.headers.location);
+    r = await req('GET', `${path}?r=cancelado`);
+    ok('la página dice qué pasó y deja intentar de nuevo', /no se tocó (&quot;|")Permitir/.test(r.raw) && /Intentar de nuevo/.test(r.raw));
+
+    // Conecta
+    r = await req('GET', `${path}/start`);
+    anon = cookieOf(r);
+    st = new URL(r.headers.location).searchParams.get('state');
+    r = await req('GET', `/auth/instagram/callback?code=good-code&state=${st}`, null, { cookie: anon });
+    ok('acepta → vuelve con conectado', r.headers.location === `${path}?r=conectado`, r.headers.location);
+    const b = get('SELECT ig_user_id, ig_username FROM businesses WHERE id = ?', bizId);
+    ok('queda conectado al negocio del link', b.ig_user_id === ACCOUNT && b.ig_username === 'fragmentouy');
+    r = await req('GET', `${path}?r=conectado`);
+    ok('el cliente ve "¡Listo!" con su usuario', /¡Listo! Instagram quedó conectado/.test(r.raw) && /@fragmentouy/.test(r.raw));
+    r = await req('GET', '/api/instagram', null, { cookie });
+    ok('el panel del dueño lo ve conectado', r.body.connected === true && r.body.username === 'fragmentouy');
+
+    // Ya conectado: el link no reemplaza la cuenta
+    r = await req('GET', `${path}/start`);
+    ok('con la cuenta conectada el link ya no lleva a Instagram', r.status === 302 && r.headers.location === path, r.headers.location);
+    r = await req('GET', path);
+    ok('y la página dice que ya está conectado', /ya está conectado/.test(r.raw));
+
+    // Lo de siempre no cambia
+    r = await req('GET', '/auth/instagram/callback?code=good-code&state=x');
+    ok('sin sesión ni link, la vuelta de Instagram sigue pidiendo sesión', r.status === 401);
+    r = await req('POST', '/api/instagram/link');
+    ok('crear el link pide sesión', r.status === 401);
+    r = await req('POST', `/admin/api/instagram/${bizId}/link`, null, { cookie: adminCookie });
+    ok('el admin también puede crear el link', r.status === 200 && /\/conectar-instagram\//.test(r.body.url || ''), JSON.stringify(r.body));
+    r = await req('POST', `/admin/api/instagram/${bizId}/link`, null, { cookie });
+    ok('un dueño no usa la ruta de admin', r.status === 401 || r.status === 403);
+  }
+
   console.log(`\n${passed + failed} tests — ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

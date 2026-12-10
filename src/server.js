@@ -5562,16 +5562,27 @@ app.get('/auth/instagram/start', requireAuth, (req, res) => {
   res.redirect(instagram.authorizeUrl(state));
 });
 
-app.get('/auth/instagram/callback', requireAuth, async (req, res) => {
-  const back = (result) => res.redirect(`/dashboard.html?instagram=${result}#instagram`);
+app.get('/auth/instagram/callback', async (req, res) => {
   const saved = req.session.igOauth || null;
+  // Conexión desde el link para el cliente (/conectar-instagram/…): sin sesión de Daxos.
+  const viaLink = !!(saved && saved.link);
+  if (!viaLink && !reqUserId(req)) return res.status(401).json({ error: 'No autenticado' });
+  const back = viaLink
+    ? (result) => res.redirect(`/conectar-instagram/${encodeURIComponent(saved.link)}?r=${result}`)
+    : (result) => res.redirect(`/dashboard.html?instagram=${result}#instagram`);
   delete req.session.igOauth;
   if (req.query.error) return back('cancelado');
-  const user = getUserById(reqUserId(req));
+  const user = viaLink ? null : getUserById(reqUserId(req));
+  const linkOk = viaLink && !!_igLinkCheck(saved.link) && _igLinkCheck(saved.link).businessId === saved.businessId;
   if (!saved || !req.query.state || saved.state !== String(req.query.state) || Date.now() - saved.at > 15 * 60 * 1000
-      || !user || user.business_id !== saved.businessId || !req.query.code) {
-    instagram.logIg(`connect_rejected reason=state biz=${saved && saved.businessId}`);
+      || (viaLink ? !linkOk : (!user || user.business_id !== saved.businessId)) || !req.query.code) {
+    instagram.logIg(`connect_rejected reason=state biz=${saved && saved.businessId}${viaLink ? ' via=link' : ''}`);
     return back('error');
+  }
+  // Por el link no se reemplaza una cuenta ya conectada (eso lo hace el dueño desde su panel).
+  if (viaLink) {
+    const biz = getBusinessById(saved.businessId);
+    if (!biz || (biz.ig_user_id && getInstagramToken(biz.id))) return back('ya-conectado');
   }
   try {
     const { shortToken, appUserId } = await instagram.exchangeCode(String(req.query.code));
@@ -5585,12 +5596,129 @@ app.get('/auth/instagram/callback', requireAuth, async (req, res) => {
     }
     await instagram.subscribe(token);
     saveInstagramConnection(saved.businessId, { igUserId: me.igUserId, appUserId: appUserId || me.appScopedId, username: me.username, token, expiresAt });
-    instagram.logIg(`connected biz=${saved.businessId} username=${me.username || '-'}`);
+    instagram.logIg(`connected biz=${saved.businessId} username=${me.username || '-'}${viaLink ? ' via=link' : ''}`);
     return back('conectado');
   } catch (err) {
     instagram.logIg(`connect_error biz=${saved.businessId} ${err.message}`);
     return back('error');
   }
+});
+
+// ── Link para que el cliente conecte su Instagram sin entrar a Daxos ──
+// Quien maneja el Instagram del negocio (el dueño, su community manager) abre el link en su
+// celular, entra a Instagram con la cuenta del negocio y toca "Permitir". Nadie comparte
+// contraseñas. El link vale 7 días, solo sirve para ese negocio y no reemplaza una cuenta ya
+// conectada. Va firmado (no se guarda nada): negocio.vencimiento.firma.
+const IG_LINK_DAYS = 7;
+function _igLinkSig(businessId, exp) {
+  return crypto.createHmac('sha256', process.env.SESSION_SECRET || 'dev-secret-change-in-prod')
+    .update(`ig-connect-link:${businessId}:${exp}`).digest('base64url').slice(0, 32);
+}
+function _igLinkFor(businessId) {
+  const exp = Math.floor(Date.now() / 1000) + IG_LINK_DAYS * 24 * 60 * 60;
+  const token = `${businessId}.${exp.toString(36)}.${_igLinkSig(businessId, exp)}`;
+  const base = new URL(instagram.redirectUri()).origin;
+  return { url: `${base}/conectar-instagram/${token}`, expires_at: new Date(exp * 1000).toISOString() };
+}
+function _igLinkCheck(token) {
+  const m = /^(\d{1,9})\.([0-9a-z]{1,10})\.([A-Za-z0-9_-]{32})$/.exec(String(token || ''));
+  if (!m) return null;
+  const businessId = parseInt(m[1], 10), exp = parseInt(m[2], 36);
+  const want = Buffer.from(_igLinkSig(businessId, exp)), got = Buffer.from(m[3]);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  if (exp * 1000 < Date.now()) return { businessId, expired: true };
+  return { businessId, expired: false };
+}
+
+app.post('/api/instagram/link', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  const business = user?.business_id ? getBusinessById(user.business_id) : null;
+  if (!business || !_igCanConnect(business)) return res.status(400).json({ error: 'Instagram todavía no está disponible para tu cuenta.' });
+  instagram.logIg(`link_created biz=${business.id} by=owner`);
+  res.json(_igLinkFor(business.id));
+});
+
+app.post('/admin/api/instagram/:id/link', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  if (!_igCanConnect(business)) return res.status(400).json({ error: 'Primero habilitá Instagram para este negocio.' });
+  instagram.logIg(`link_created biz=${id} by=admin`);
+  res.json(_igLinkFor(id));
+});
+
+function _igLinkPage(res, status, { title, text, button, ok }) {
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  res.status(status).set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer').type('html').send(`<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${esc(title)}</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f0f0f; color: #f2f2f2; font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 440px; margin: 24px 16px; padding: 28px 24px; background: #181818; border: 1px solid #2a2a2a; border-radius: 12px; }
+  .brand { color: #e8853b; font-weight: 700; letter-spacing: .12em; font-size: 13px; }
+  h1 { font-size: 22px; line-height: 1.3; margin: 10px 0 12px; }
+  p { margin: 0 0 12px; color: #cfcfcf; }
+  .ok { color: #4ade80; }
+  a.btn { display: block; margin-top: 18px; padding: 14px 16px; border-radius: 8px; background: #C13584; color: #fff; text-align: center; text-decoration: none; font-weight: 600; }
+  a.btn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  small { display: block; margin-top: 14px; color: #8a8a8a; font-size: 13px; }
+</style></head><body><main>
+<div class="brand">DAXOS</div>
+<h1${ok ? ' class="ok"' : ''}>${esc(title)}</h1>
+${(Array.isArray(text) ? text : [text]).map((t) => `<p>${esc(t)}</p>`).join('\n')}
+${button ? `<a class="btn" href="${esc(button.href)}">${esc(button.label)}</a>` : ''}
+<small>Daxos contesta los mensajes directos de Instagram del negocio. No publica nada y nunca ve la contraseña de Instagram: entrás directamente en la página de Instagram.</small>
+</main></body></html>`);
+}
+
+const IG_LINK_RESULTS = {
+  'cancelado': 'No se conectó porque en Instagram no se tocó "Permitir". Podés intentarlo de nuevo.',
+  'error': 'No se pudo conectar. Revisá que la cuenta de Instagram sea profesional (de empresa o de creador) e intentá de nuevo. Si sigue sin andar, avisale a quien te mandó este link.',
+  'otra-cuenta': 'Esa cuenta de Instagram ya está conectada a otro negocio en Daxos.',
+};
+
+app.get('/conectar-instagram/:token', rateLimitWith(60, 15 * 60 * 1000, (req) => `iglink:ip:${req.ip}`), (req, res) => {
+  const chk = _igLinkCheck(req.params.token);
+  const business = chk ? getBusinessById(chk.businessId) : null;
+  if (!chk || !business) {
+    return _igLinkPage(res, 404, { title: 'Este link no sirve', text: 'Revisá que esté completo o pedile uno nuevo a quien te lo mandó.' });
+  }
+  const name = business.name || 'tu negocio';
+  const connected = !!business.ig_user_id && !!getInstagramToken(business.id);
+  if (connected) {
+    const fresh = req.query.r === 'conectado';
+    return _igLinkPage(res, 200, {
+      ok: true,
+      title: fresh ? '¡Listo! Instagram quedó conectado' : 'Este Instagram ya está conectado',
+      text: [`El Instagram de ${name}${business.ig_username ? ` (@${business.ig_username})` : ''} está conectado a Daxos.`, fresh ? 'Desde ahora el asistente contesta los mensajes directos. Ya podés cerrar esta página.' : 'No hace falta hacer nada más.'],
+    });
+  }
+  if (chk.expired) {
+    return _igLinkPage(res, 410, { title: 'Este link venció', text: 'Pedile uno nuevo a quien te lo mandó.' });
+  }
+  if (!_igCanConnect(business)) {
+    return _igLinkPage(res, 200, { title: 'Todavía no está disponible', text: 'La conexión con Instagram todavía no está habilitada para este negocio. Avisale a quien te mandó el link.' });
+  }
+  const problem = IG_LINK_RESULTS[String(req.query.r || '')];
+  const start = `/conectar-instagram/${encodeURIComponent(req.params.token)}/start`;
+  return _igLinkPage(res, 200, {
+    title: `Conectar el Instagram de ${name}`,
+    text: problem
+      ? [problem]
+      : [`${name} usa Daxos para contestar los mensajes directos de Instagram.`, 'Tocá el botón, entrá con la cuenta de Instagram del negocio y tocá "Permitir". La cuenta tiene que ser profesional (de empresa o de creador).'],
+    button: { href: start, label: problem ? 'Intentar de nuevo' : 'Conectar con Instagram' },
+  });
+});
+
+app.get('/conectar-instagram/:token/start', rateLimitWith(60, 15 * 60 * 1000, (req) => `iglink:ip:${req.ip}`), (req, res) => {
+  const page = `/conectar-instagram/${encodeURIComponent(req.params.token)}`;
+  const chk = _igLinkCheck(req.params.token);
+  const business = chk && !chk.expired ? getBusinessById(chk.businessId) : null;
+  if (!business || !_igCanConnect(business) || (business.ig_user_id && getInstagramToken(business.id))) return res.redirect(page);
+  const state = crypto.randomBytes(16).toString('hex');
+  req.session.igOauth = { state, businessId: business.id, at: Date.now(), link: req.params.token };
+  instagram.logIg(`link_opened biz=${business.id}`);
+  res.redirect(instagram.authorizeUrl(state));
 });
 
 // "Quiero conectar Instagram": queda anotado y se le avisa al administrador (una sola vez).

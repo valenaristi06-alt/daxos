@@ -312,6 +312,13 @@
               <button id="btn-ig-request" type="button" class="btn-wa-connect" style="background:#C13584;" hidden>Quiero conectar Instagram</button>
               <button id="btn-ig-disconnect" type="button" class="btn-dialog-keep" hidden>Desconectar Instagram</button>
             </div>
+            <div id="ig-link-box" hidden style="margin-top:14px;">
+              <span class="field-hint">¿El Instagram lo maneja otra persona? Mandale este link: lo abre en su celular, entra con la cuenta de Instagram del negocio y toca "Permitir". Nadie tiene que pasar contraseñas.</span>
+              <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
+                <button id="btn-ig-link" type="button" class="btn-dialog-keep">Copiar link para conectar</button>
+              </div>
+              <input id="ig-link-url" type="text" readonly hidden aria-label="Link para conectar Instagram" style="width:100%; margin-top:8px; padding:8px 10px; border-radius:6px; border:1px solid #333; background:#111; color:inherit; font-size:13px;">
+            </div>
             <p id="ig-msg" role="status" style="display:none; font-size:13px; margin-top:8px;"></p>
           </div>
         </div>
