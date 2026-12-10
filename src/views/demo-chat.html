@@ -53,6 +53,28 @@
     .send:disabled, textarea:disabled { opacity: 0.5; cursor: default; }
     .count { font-size: 11px; color: var(--muted); text-align: right; margin-top: 4px; min-height: 14px; }
     .count.over { color: #f87171; }
+
+    /* Notas de la demo: lo que el negocio no publica (el asistente lo deriva al equipo). */
+    .notes { flex-shrink: 0; border-bottom: 1px solid var(--border); padding: 8px 16px; font-size: 13px; color: var(--muted); }
+    .notes summary { cursor: pointer; color: var(--accent); font-size: 13px; min-height: 28px; display: flex; align-items: center; }
+    .notes ul { margin: 6px 0 4px 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.4; }
+
+    /* Demo de un negocio que atiende por WhatsApp: chat claro, con el nombre del negocio arriba. */
+    .head .who { display: none; }
+    body.wa { --bg: #efeae2; --surface: #ffffff; --surface-2: #ffffff; --border: #d9d4cc; --border-2: #d1d7db; --text: #111b21; --muted: #667781; }
+    body.wa .head { background: #f0f2f5; }
+    body.wa .head img, body.wa .head .brand { display: none; }
+    body.wa .head .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    body.wa .avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; flex-shrink: 0; }
+    body.wa .who b { display: block; font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body.wa .who small { display: block; font-size: 12px; color: var(--muted); }
+    body.wa .notes { background: #fff8e6; }
+    body.wa .bub.bot { border: none; box-shadow: 0 1px 0.5px rgba(11, 20, 26, 0.13); }
+    body.wa .bub.me { background: #d9fdd3; color: var(--text); box-shadow: 0 1px 0.5px rgba(11, 20, 26, 0.13); }
+    body.wa .notice { background: #fff3e8; }
+    body.wa .foot { background: #f0f2f5; }
+    body.wa .sugg button { background: #fff; color: var(--text); }
+    body.wa .sys { background: rgba(255, 255, 255, 0.85); border-radius: 8px; }
   </style>
 </head>
 <body>
@@ -60,8 +82,13 @@
   <div class="head">
     <img src="/logodaxosnaranjanofondo.png" alt="">
     <span class="brand">DAXOS</span>
+    <span class="who"><span class="avatar" id="avatar"></span><span><b id="who-name"></b><small>Asistente virtual · demo de Daxos</small></span></span>
     <button type="button" id="btn-new" hidden>Empezar de nuevo</button>
   </div>
+  <details class="notes" id="notes" hidden>
+    <summary>Notas de la demo</summary>
+    <ul id="notes-list"></ul>
+  </details>
   <div class="msgs" id="msgs" aria-live="polite">
     <div class="empty" id="empty">Escribí como le escribiría un cliente. Responde el asistente de Daxos con los datos cargados del negocio.</div>
   </div>
@@ -112,8 +139,19 @@
       call('/state').then(function (r) {
         if (r.status !== 200) { setClosed('Demo no encontrada.'); return; }
         var s = r.body; maxChars = s.max_chars || 500;
-        document.getElementById('banner').textContent = 'Demo de Daxos para ' + s.business + '. Simulación: no está conectada a tu Instagram.';
+        var channel = s.channel || 'Instagram';
+        document.getElementById('banner').textContent = 'Demo de Daxos para ' + s.business + '. Simulación: no está conectada a tu ' + channel + '.';
         document.title = 'Demo de Daxos para ' + s.business;
+        if (channel === 'WhatsApp') {
+          document.body.classList.add('wa');
+          document.getElementById('who-name').textContent = s.business;
+          document.getElementById('avatar').textContent = String(s.business || '?').trim().charAt(0).toUpperCase();
+        }
+        if ((s.notes || []).length) {
+          var ul = document.getElementById('notes-list');
+          s.notes.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+          document.getElementById('notes').hidden = false;
+        }
         (s.messages || []).forEach(function (m) { bubble(m.role, m.text); });
         var box = document.getElementById('sugg');
         (s.suggestions || []).slice(0, 4).forEach(function (q) {

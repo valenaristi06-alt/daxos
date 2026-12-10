@@ -8146,6 +8146,11 @@ const _httpServer = app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   const ckResult = checkpoint();
   console.log('WAL checkpoint on startup:', JSON.stringify(ckResult));
+  // Demos públicas cargadas desde src/demo-data/ (solo si cambiaron los datos). Ver src/demo-seeds.js.
+  try {
+    const demoSeeds = require('./demo-seeds');
+    if (demoSeeds.shouldRunOnStartup()) demoSeeds.run({ onError: (m) => logError('demo-seed', { message: m, stack: '' }) });
+  } catch (err) { logError('demo-seed', { message: err.message, stack: err.stack || '' }); }
   setTimeout(() => startupBackupCheck().catch(err => logError('backup-startup', err)), 15_000);
   purgeOldErrorLog();
   setInterval(() => purgeOldErrorLog(), 24 * 60 * 60 * 1000);

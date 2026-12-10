@@ -1314,6 +1314,19 @@ db.exec(`
     }
   }
 
+  // Demo pública: opciones de pantalla por demo (preguntas sugeridas, canal del cartel y
+  // notas de lo que el negocio no publica). JSON en texto; NULL = lo de siempre.
+  if (!applied('049_demo_options')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('demo_options')) db.exec('ALTER TABLE businesses ADD COLUMN demo_options TEXT');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('049_demo_options');
+      console.log('[migration 049] demo_options column ready');
+    } catch (e) {
+      console.error('[migration 049] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -2750,6 +2763,22 @@ function setDemoConfig(businessId, { slug, expiresAt }) {
   db.prepare('UPDATE businesses SET is_demo = 1, demo_slug = ?, demo_expires_at = ? WHERE id = ?').run(slug, expiresAt, businessId);
 }
 
+// Marcas de "esto ya se hizo" (tabla schema_migrations). Las usan las demos que se cargan
+// al arrancar (src/demo-seeds.js) para no repetir el trabajo con los mismos datos.
+function isMigrationApplied(version) {
+  return !!db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(String(version));
+}
+function markMigrationApplied(version) {
+  db.prepare('INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)').run(String(version));
+}
+
+// Opciones de pantalla de una demo: { suggestions: [..], channel: 'WhatsApp'|'Instagram', notes: [..] }.
+// null las borra (la demo vuelve a lo de siempre).
+function setDemoOptions(businessId, options) {
+  const json = options ? JSON.stringify(options) : null;
+  db.prepare('UPDATE businesses SET demo_options = ? WHERE id = ? AND is_demo = 1').run(json, businessId);
+}
+
 // Mensajes del visitante desde `sinceUtc` ('YYYY-MM-DD HH:MM:SS'). customerPrefix = solo las
 // conversaciones de un visitante ('demo-<id>-'); null = toda la demo.
 function countDemoUserMessages(businessId, sinceUtc, customerPrefix = null) {
@@ -3446,7 +3475,7 @@ module.exports = {
   getGlobalStats,
   getBusinessAdminMetrics,
   getPlanCounts,
-  setReplyGuards, getDemoBusinessBySlug, setDemoConfig, countDemoUserMessages, getDemoMessages, getDemoTranscripts,
+  setReplyGuards, getDemoBusinessBySlug, setDemoConfig, setDemoOptions, isMigrationApplied, markMigrationApplied, countDemoUserMessages, getDemoMessages, getDemoTranscripts,
   saveWabaCredentials,
   clearWabaCredentials,
   setWaPaymentConfirmed,

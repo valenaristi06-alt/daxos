@@ -31,7 +31,27 @@ const MSG = {
 };
 
 // Preguntas sugeridas: están FUERA del chat y solo rellenan el campo de texto.
+// Las de siempre (Tecnoventas); cada demo puede traer las suyas en demo_options.
 const SUGGESTIONS = ['¿Qué equipos tienen?', '¿Cómo puedo pagar?', '¿Hacen envíos?', '¿Qué garantía tienen?'];
+const CHANNELS = ['Instagram', 'WhatsApp'];
+
+// Opciones de pantalla de la demo (businesses.demo_options, JSON). Sin opciones o con un
+// JSON roto, la demo se ve como siempre.
+function demoOptions(biz) {
+  let o = null;
+  try { o = biz && biz.demo_options ? JSON.parse(biz.demo_options) : null; } catch (_) { o = null; }
+  if (!o || typeof o !== 'object') o = {};
+  const list = (v, max, len) => (Array.isArray(v) ? v : [])
+    .filter((x) => typeof x === 'string' && x.trim())
+    .map((x) => x.trim().slice(0, len))
+    .slice(0, max);
+  const suggestions = list(o.suggestions, 4, 200);
+  return {
+    suggestions: suggestions.length ? suggestions : SUGGESTIONS,
+    channel: CHANNELS.includes(o.channel) ? o.channel : 'Instagram',
+    notes: list(o.notes, 8, 400),
+  };
+}
 
 // Inicio del día de Uruguay (UTC-3) en el formato de created_at ('YYYY-MM-DD HH:MM:SS', UTC).
 function uyDayStartUtc(nowMs = Date.now()) {
@@ -98,12 +118,15 @@ function mount(app, { processIncomingMessage, requireAdmin, rateLimitWith }) {
     if (!biz) return res.status(404).json({ error: 'Demo no encontrada' });
     const v = ensureVisitor(req, res);
     const expired = isExpired(biz);
+    const opts = demoOptions(biz);
     res.json({
       business: displayName(biz),
       expired,
       notice: expired ? MSG.expired : null,
       max_chars: MAX_CHARS,
-      suggestions: SUGGESTIONS,
+      suggestions: opts.suggestions,
+      channel: opts.channel,
+      notes: opts.notes,
       messages: getDemoMessages(biz.id, customerIdOf(v)).map((m) => ({ role: m.role, text: m.content })),
       left: expired ? 0 : remainingFor(biz, v).left,
     });
@@ -199,4 +222,4 @@ function mount(app, { processIncomingMessage, requireAdmin, rateLimitWith }) {
   });
 }
 
-module.exports = { mount, uyDayStartUtc, isExpired, MAX_PER_VISITOR_DAY, MAX_PER_DEMO_DAY, MAX_CHARS, MSG };
+module.exports = { mount, uyDayStartUtc, isExpired, demoOptions, MAX_PER_VISITOR_DAY, MAX_PER_DEMO_DAY, MAX_CHARS, MSG };
