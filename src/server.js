@@ -20,8 +20,9 @@ console.log('[startup] PID=' + process.pid + ' globalThis capture present:', !!g
 
 // Prueba gratis: se cuentan solo las conversaciones que atendió el asistente (ver
 // getTrialConversationCount). La prueba termina por días (14) o por este tope, lo que llegue primero.
-const TRIAL_CONV_LIMIT  = 300;
-const TRIAL_WARN_CONVS  = 240;
+// Un negocio puede tener su propio tope (businesses.trial_conv_limit); ver trialConvLimits().
+const TRIAL_CONV_LIMIT  = 150;
+const TRIAL_WARN_CONVS  = 120;
 const TRIAL_GRACE_CONVS = 25;
 const TRIAL_WARN_DAYS   = 11;
 const TRIAL_GRACE_HOURS = 72;
@@ -1314,7 +1315,7 @@ app.get('/api/business', requireAuth, (req, res) => {
     (getSpendingToday(business.id).anthropic_calls >= _getAnthropicDailyCap(business.plan));
   if ((business.plan === 'arranque' && business.trial_starts_at && !business.plan_cortesia) || isOnFreeTrial(business)) {
     const trial_conv_count = getTrialConversationCount(business.id, business.trial_starts_at);
-    return res.json(ownerView({ ...business, trial_conv_count, trial_conv_limit: TRIAL_CONV_LIMIT, spending_cap_hit_today }));
+    return res.json(ownerView({ ...business, trial_conv_count, trial_conv_limit: trialConvLimits(business).limit, spending_cap_hit_today }));
   }
   res.json(ownerView({ ...business, spending_cap_hit_today }));
 });
@@ -3694,6 +3695,15 @@ function trialDaysElapsed(trialStartsAt) {
   return Math.floor((Date.now() - ms) / 86_400_000);
 }
 
+// Tope de conversaciones de la prueba gratis para este negocio y a partir de cuántas se avisa.
+// Sin tope propio (businesses.trial_conv_limit NULL o inválido) se usan los generales.
+// Con tope propio, el aviso sale al 80% (como el general: 120 de 150).
+function trialConvLimits(business) {
+  const own = Number(business?.trial_conv_limit);
+  if (Number.isInteger(own) && own > 0) return { limit: own, warn: Math.floor(own * 0.8) };
+  return { limit: TRIAL_CONV_LIMIT, warn: TRIAL_WARN_CONVS };
+}
+
 // Returns UY date string (YYYY-MM-DD) for a UTC millisecond timestamp.
 function toUYDateStr(ms) {
   return new Date(ms - 3 * 3_600_000).toISOString().slice(0, 10);
@@ -3900,6 +3910,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     const todayUY     = toUYDateStr(now);
     const convCount   = getTrialConversationCount(business.id, business.trial_starts_at);
     const daysElapsed = trialDaysElapsed(business.trial_starts_at);
+    const convLimits  = trialConvLimits(business);
 
     const sendTrialEndMsg = async (conv) => {
       // Una persona del negocio está atendiendo esta conversación (el dueño escribió, o el
@@ -3957,7 +3968,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     } else {
       // ── No grace yet ──
       const trialEndsMs    = parseSqliteUtc(business.trial_ends_at);
-      const hitConvLimit   = convCount >= TRIAL_CONV_LIMIT;
+      const hitConvLimit   = convCount >= convLimits.limit;
       const hitDayLimit    = trialEndsMs && trialEndsMs < now;
 
       if (hitConvLimit || hitDayLimit) {
@@ -3986,7 +3997,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
       // Warning zone (once only). Skipped when grace just opened above: the trial already
       // ended, so "your trial is about to end" would arrive after "your trial ended".
-      if (!business.trial_grace_started_at && !business.trial_warned_at && (convCount >= TRIAL_WARN_CONVS || daysElapsed >= TRIAL_WARN_DAYS)) {
+      if (!business.trial_grace_started_at && !business.trial_warned_at && (convCount >= convLimits.warn || daysElapsed >= TRIAL_WARN_DAYS)) {
         setTrialWarnedAt(business.id, nowIso);
         notifyTrialStage(business, getUserByBusinessId(business.id), 'warning', { convCount, daysElapsed }, waCredentials);
         console.log(`[trial-warning] business ${business.id} warned (day ${daysElapsed}, ${convCount} convs)`);
@@ -7378,8 +7389,8 @@ function notifyTrialStage(business, owner, stage, params = {}, waCredentials = n
   const to = owner.email, businessName = business.name;
   let send, waText;
   if (stage === 'warning') {
-    send = sendTrialWarningEmail({ to, businessName, convCount: params.convCount, convLimit: TRIAL_CONV_LIMIT, dayNum: params.daysElapsed, dayLimit: 14, graceHours: TRIAL_GRACE_HOURS, graceConvs: TRIAL_GRACE_CONVS });
-    waText = `⚠️ La prueba de ${businessName} está por terminar: día ${params.daysElapsed} de 14, ${params.convCount} de ${TRIAL_CONV_LIMIT} conversaciones. Activá tu plan: ${TRIAL_ACTIVATE_LINK}`;
+    send = sendTrialWarningEmail({ to, businessName, convCount: params.convCount, convLimit: trialConvLimits(business).limit, dayNum: params.daysElapsed, dayLimit: 14, graceHours: TRIAL_GRACE_HOURS, graceConvs: TRIAL_GRACE_CONVS });
+    waText = `⚠️ La prueba de ${businessName} está por terminar: día ${params.daysElapsed} de 14, ${params.convCount} de ${trialConvLimits(business).limit} conversaciones. Activá tu plan: ${TRIAL_ACTIVATE_LINK}`;
   } else if (stage === 'grace') {
     send = sendTrialGraceEmail({ to, businessName, graceConvsLeft: params.graceConvsLeft, graceHoursLeft: params.graceHoursLeft });
     waText = `⏳ La prueba de ${businessName} terminó. Tu asistente sigue respondiendo ${Math.ceil(params.graceHoursLeft)} h o ${params.graceConvsLeft} conversaciones más. Activá tu plan: ${TRIAL_ACTIVATE_LINK}`;
@@ -7418,14 +7429,15 @@ function planTrialEmail(biz, now = Date.now()) {
   }
 
   const trialEndsMs  = parseSqliteUtc(biz.trial_ends_at);
-  const hitConvLimit = convCount >= TRIAL_CONV_LIMIT;
+  const { limit: convLimit, warn: convWarn } = trialConvLimits(biz);
+  const hitConvLimit = convCount >= convLimit;
   const hitDayLimit  = trialEndsMs && trialEndsMs < now;
   if (hitConvLimit || hitDayLimit) {
     const expiredHoursAgo = trialEndsMs ? (now - trialEndsMs) / 3_600_000 : 0;
     if (expiredHoursAgo > TRIAL_GRACE_HOURS) return { state: 'trial-ended-direct', stage: 'ended', params: {} };
     return { state: 'grace-open', stage: 'grace', openGrace: true, params: { graceConvsLeft: TRIAL_GRACE_CONVS, graceHoursLeft: TRIAL_GRACE_HOURS } };
   }
-  if (!biz.trial_warned_at && (convCount >= TRIAL_WARN_CONVS || daysElapsed >= TRIAL_WARN_DAYS)) {
+  if (!biz.trial_warned_at && (convCount >= convWarn || daysElapsed >= TRIAL_WARN_DAYS)) {
     return { state: 'warning', stage: 'warning', params: { convCount, daysElapsed } };
   }
   return { state: 'ok', stage: null, params: {} };

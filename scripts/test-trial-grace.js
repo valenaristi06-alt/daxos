@@ -311,15 +311,15 @@ async function main() {
     assert(b2.trial_warned_at === t1, 'second daily check same day: trial_warned_at unchanged');
   }
 
-  // ── Suite 7: 240+ convs atendidas por el asistente → warning ──
-  console.log('\nSuite 7: 240+ convs → warning');
+  // ── Suite 7: 120+ convs atendidas por el asistente → warning ──
+  console.log('\nSuite 7: 120+ convs → warning');
   {
-    const { bizId } = await seedBusiness('warn240@test.com', { daysAgo: 5 });
-    seedConvs(bizId, 240, '+59899');
+    const { bizId } = await seedBusiness('warn120@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 120, '+59899');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!!b.trial_warned_at, '240 convs day 5 → warning sent');
-    assert(!b.trial_grace_started_at, '240 convs day 5 → grace NOT opened');
+    assert(!!b.trial_warned_at, '120 convs day 5 → warning sent');
+    assert(!b.trial_grace_started_at, '120 convs day 5 → grace NOT opened');
   }
 
   // ── Suite 8: day 14 → grace opened ──
@@ -331,14 +331,14 @@ async function main() {
     assert(!!b.trial_grace_started_at, 'day 14 → trial_grace_started_at set');
   }
 
-  // ── Suite 9: 300+ convs atendidas por el asistente → grace opened ──
-  console.log('\nSuite 9: 300+ convs → grace opened');
+  // ── Suite 9: 150+ convs atendidas por el asistente → grace opened ──
+  console.log('\nSuite 9: 150+ convs → grace opened');
   {
-    const { bizId } = await seedBusiness('grace300@test.com', { daysAgo: 5 });
-    seedConvs(bizId, 300, '+59888');
+    const { bizId } = await seedBusiness('grace150@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 150, '+59888');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!!b.trial_grace_started_at, '300 convs → grace opened');
+    assert(!!b.trial_grace_started_at, '150 convs → grace opened');
   }
 
   // ── Suite 10: grace active, daily reminder ──
@@ -383,11 +383,11 @@ async function main() {
   console.log('\nSuite 13: silent convs not counted');
   {
     const { bizId } = await seedBusiness('silent-test@test.com', { daysAgo: 5 });
-    seedConvs(bizId, 300, '+59877', { silent: 1 });
+    seedConvs(bizId, 150, '+59877', { silent: 1 });
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!b.trial_grace_started_at, '300 silent convs → grace NOT opened (silent excluded)');
-    assert(!b.trial_warned_at, '300 silent convs → no warning (silent excluded)');
+    assert(!b.trial_grace_started_at, '150 silent convs → grace NOT opened (silent excluded)');
+    assert(!b.trial_warned_at, '150 silent convs → no warning (silent excluded)');
   }
 
   // ── Suite 14: autoResumeExpiredConversations skips trial-paused ──
@@ -469,43 +469,43 @@ async function main() {
     assert(!!b.trial_grace_notified_at, 'real mode: trial_grace_notified_at IS set');
   }
 
-  // ── Suite 19: grace active + 300 total convs, 0 since grace → bot still replies ──
-  console.log('\nSuite 19: grace active + 300 total convs (pre-grace) → grace not ended');
+  // ── Suite 19: grace active + 150 total convs, 0 since grace → bot still replies ──
+  console.log('\nSuite 19: grace active + 150 total convs (pre-grace) → grace not ended');
   {
     const graceStart = new Date(Date.now() - 10 * 3600000).toISOString(); // 10h ago
     const { bizId } = await seedBusiness('grace150total@test.com', {
       daysAgo: 14,
       trial_grace_started_at: graceStart,
     });
-    // Seed 300 convs (mensaje + uso de IA) 20h ago, antes de que empezara la gracia (hace 10h)
+    // Seed 150 convs (mensaje + uso de IA) 20h ago, antes de que empezara la gracia (hace 10h)
     const beforeGrace = new Date(Date.now() - 20 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
-    seedConvs(bizId, 300, '+59855', { createdAt: beforeGrace });
+    seedConvs(bizId, 150, '+59855', { createdAt: beforeGrace });
     await triggerDailyCheck(false); // real mode
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!!b.trial_grace_started_at, 'grace+300 pre-grace convs: trial_grace_started_at still set');
+    assert(!!b.trial_grace_started_at, 'grace+150 pre-grace convs: trial_grace_started_at still set');
     const trialPaused = dbAll(
       "SELECT id FROM conversations WHERE business_id = ? AND paused_reason = 'trial'",
       bizId
     );
-    assert(trialPaused.length === 0, 'grace+300 pre-grace convs, 0 since grace → no convs paused (bot still replies)');
+    assert(trialPaused.length === 0, 'grace+150 pre-grace convs, 0 since grace → no convs paused (bot still replies)');
   }
 
   // ── Suite 20: conversaciones que atendió solo el dueño NO cuentan ──
-  console.log('\nSuite 20: 300 convs without AI (owner-only) → not counted');
+  console.log('\nSuite 20: 150 convs without AI (owner-only) → not counted');
   {
     const { bizId } = await seedBusiness('owner-only@test.com', { daysAgo: 5 });
-    seedConvs(bizId, 300, '+59844', { ai: false });
+    seedConvs(bizId, 150, '+59844', { ai: false });
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!b.trial_grace_started_at, '300 owner-only convs → grace NOT opened');
-    assert(!b.trial_warned_at, '300 owner-only convs → no warning');
+    assert(!b.trial_grace_started_at, '150 owner-only convs → grace NOT opened');
+    assert(!b.trial_warned_at, '150 owner-only convs → no warning');
   }
 
-  // ── Suite 21: límite exacto: 299 convs no cortan, el uso repetido en una conv cuenta una vez ──
-  console.log('\nSuite 21: 299 convs (some with several AI replies) → no grace');
+  // ── Suite 21: límite exacto: 149 convs no cortan, el uso repetido en una conv cuenta una vez ──
+  console.log('\nSuite 21: 149 convs (some with several AI replies) → no grace');
   {
-    const { bizId } = await seedBusiness('edge299@test.com', { daysAgo: 5 });
-    seedConvs(bizId, 299, '+59833');
+    const { bizId } = await seedBusiness('edge149@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 149, '+59833');
     // 10 respuestas más del asistente en conversaciones que ya existen: no suman conversaciones
     const someConv = dbGet('SELECT id FROM conversations WHERE business_id = ? LIMIT 1', bizId);
     for (let i = 0; i < 10; i++) {
@@ -515,8 +515,8 @@ async function main() {
     dbRun("INSERT INTO claude_usage (business_id, conversation_id, model) VALUES (?, NULL, 'test-model')", bizId);
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!b.trial_grace_started_at, '299 convs → grace NOT opened');
-    assert(!!b.trial_warned_at, '299 convs → warning sent (>= 240)');
+    assert(!b.trial_grace_started_at, '149 convs → grace NOT opened');
+    assert(!!b.trial_warned_at, '149 convs → warning sent (>= 120)');
   }
 
   // ── Suites 22–25: mensajes entrantes con la gracia agotada ──
@@ -581,6 +581,54 @@ async function main() {
     const endMsgs = msgsOf(conv.id, 'assistant').filter(t => t === TRIAL_END_MSG);
     assert(endMsgs.length === 1, 'trial-paused conv: trial-ended message not repeated within 24h');
     assert(msgsOf(conv.id, 'user').includes('Hola?'), 'trial-paused conv: customer message saved');
+  }
+
+  // ── Suites 26–30: tope propio por negocio (businesses.trial_conv_limit) ──
+  console.log('\nSuite 26: own limit 300, 150 convs → no grace, no warning');
+  {
+    const { bizId } = await seedBusiness('own300-a@test.com', { daysAgo: 5, trial_conv_limit: 300 });
+    seedConvs(bizId, 150, '+59766');
+    await triggerDailyCheck();
+    const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
+    assert(!b.trial_grace_started_at, 'own limit 300, 150 convs → grace NOT opened');
+    assert(!b.trial_warned_at, 'own limit 300, 150 convs → no warning (aviso al 80% = 240)');
+  }
+
+  console.log('\nSuite 27: own limit 300, 240 convs → warning, no grace');
+  {
+    const { bizId } = await seedBusiness('own300-b@test.com', { daysAgo: 5, trial_conv_limit: 300 });
+    seedConvs(bizId, 240, '+59755');
+    await triggerDailyCheck();
+    const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
+    assert(!!b.trial_warned_at, 'own limit 300, 240 convs → warning sent');
+    assert(!b.trial_grace_started_at, 'own limit 300, 240 convs → grace NOT opened');
+  }
+
+  console.log('\nSuite 28: own limit 300, 300 convs → grace opened');
+  {
+    const { bizId } = await seedBusiness('own300-c@test.com', { daysAgo: 5, trial_conv_limit: 300 });
+    seedConvs(bizId, 300, '+59744');
+    await triggerDailyCheck();
+    const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
+    assert(!!b.trial_grace_started_at, 'own limit 300, 300 convs → grace opened');
+  }
+
+  console.log('\nSuite 29: panel shows each business its own limit');
+  {
+    const own = await seedBusiness('own300-panel@test.com', { daysAgo: 3, trial_conv_limit: 300 });
+    const gen = await seedBusiness('general-panel@test.com', { daysAgo: 3 });
+    const r1 = await req('GET', '/api/business', null, { cookie: own.cookie });
+    const r2 = await req('GET', '/api/business', null, { cookie: gen.cookie });
+    assert(r1.status === 200 && r1.body.trial_conv_limit === 300, 'own limit business → panel limit 300');
+    assert(r2.status === 200 && r2.body.trial_conv_limit === 150, 'general business → panel limit 150');
+  }
+
+  console.log('\nSuite 30: owner cannot change the limit from the panel');
+  {
+    const { bizId, cookie } = await seedBusiness('own-try@test.com', { daysAgo: 3 });
+    await req('PUT', '/api/business', { name: 'Biz-own-try', trial_conv_limit: 9999 }, { cookie });
+    const b = dbGet('SELECT trial_conv_limit FROM businesses WHERE id = ?', bizId);
+    assert(b.trial_conv_limit === null, 'PUT /api/business ignores trial_conv_limit');
   }
 
   // ── Done ──

@@ -1250,6 +1250,19 @@ db.exec(`
     }
   }
 
+  // 046: tope de conversaciones de la prueba gratis por negocio. NULL = el general
+  // (TRIAL_CONV_LIMIT en server.js). Lo pone a mano el administrador; el dueño no lo puede cambiar.
+  if (!applied('046_trial_conv_limit')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('trial_conv_limit')) db.exec('ALTER TABLE businesses ADD COLUMN trial_conv_limit INTEGER');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('046_trial_conv_limit');
+      console.log('[migration 046] per-business trial conversation limit ready');
+    } catch (e) {
+      console.error('[migration 046] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
