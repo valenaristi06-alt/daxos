@@ -113,7 +113,8 @@
       .catch(function () { showMsg('err', 'No se pudo desconectar. Probá de nuevo.'); });
   });
 
-  var result = new URLSearchParams(window.location.search).get('instagram');
+  // El panel limpia la dirección al cargar: el resultado lo guarda un script de la tarjeta.
+  var result = window.__igResult || new URLSearchParams(window.location.search).get('instagram');
   load().then(function () {
     if (result && RESULTS[result]) {
       card.hidden = false;

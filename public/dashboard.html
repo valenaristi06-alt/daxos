@@ -289,7 +289,10 @@
       </div>
 
       <!-- instagram:start -->
-      <!-- Instagram: solo aparece para negocios que pueden conectarlo (ver /js/instagram-panel.js) -->
+      <!-- Instagram: la tarjeta la muestra /js/instagram-panel.js. El resultado de conectar viene en
+           ?instagram=…; se guarda acá porque el panel limpia la dirección apenas carga. -->
+      <script>window.__igResult = new URLSearchParams(window.location.search).get('instagram');</script>
+      <style>#card-instagram [hidden] { display: none !important; } #ig-request-user { width: 220px; max-width: 100%; }</style>
       <div class="cfg-card" id="card-instagram" hidden>
         <button class="cfg-card-header" type="button" aria-expanded="false" aria-controls="body-instagram">
           <div class="cfg-card-title-row">
