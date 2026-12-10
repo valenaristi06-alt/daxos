@@ -118,7 +118,10 @@ async function main() {
   const days = (Date.parse(biz.demo_expires_at) - Date.now()) / 86400000;
   assert(days > 20.9 && days <= 21, 'vence a los 21 días');
   assert(biz.response_mode === 'texto' && !biz.voice_id, 'solo texto, sin voz');
-  assert(biz.claims_check_enabled === 1 && biz.catalog_guard_enabled === 0 && biz.catalog_json == null, 'revisor de afirmaciones prendido; verificador de celulares apagado');
+  // Con 1.877 productos el revisor de afirmaciones (modelo chico) no encuentra el respaldo y
+  // recorta respuestas buenas ("Lo demás te lo confirma el equipo."): en esta demo va apagado.
+  // Los montos los sigue controlando el verificador de precios.
+  assert(biz.claims_check_enabled === 0 && biz.catalog_guard_enabled === 0 && biz.catalog_json == null, 'revisor de afirmaciones y verificador de celulares apagados');
   const owner = db.getUserByBusinessId(biz.id);
   assert(owner && /@demo\.invalid$/.test(owner.email) && owner.password_hash.startsWith('!demo-'), 'dueño de mentira: mail .invalid y contraseña que no sirve para entrar');
   const seedV2 = { ...demoSeeds.SEEDS[0], load: () => ({ ...data, OWNER_RULES: data.OWNER_RULES + '\nRegla nueva de prueba.' }) };
@@ -185,7 +188,7 @@ async function main() {
   const call = aiCalls[aiCalls.length - 1];
   const sys = systemText(call);
   assert(sys.includes(data.productLine(freidora)) && sys.includes('Doelio Ricca') && sys.includes('HORARIOS DE ATENCIÓN') && sys.includes('Hablá como Copymas'), 'al modelo le llegan el catálogo, el negocio, el horario y las reglas');
-  assert(claimsCalls.length >= 1, 'corre el revisor de afirmaciones');
+  assert(claimsCalls.length === 0 && !/Lo demás te lo confirma el equipo/.test(m1.body.replies.join('\n')), 'no corre el revisor de afirmaciones ni agrega "Lo demás te lo confirma el equipo"');
   const m2 = await req('POST', `${base}/message`, { message: '¿Tienen agendas 2027?' }, A);
   assert(m2.status === 200 && /\$299/.test(m2.body.replies.join('\n')), 'precio en pesos del catálogo ($299) pasa el verificador', J(m2.body));
   const m3 = await req('POST', `${base}/message`, { message: '¿Cuánto sale el producto inventado?' }, A);

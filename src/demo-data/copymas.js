@@ -135,5 +135,6 @@ const PRICING_INFO = buildPricingInfo();
 
 module.exports = {
   VERSION, NAME, BUSINESS_CONTEXT, OWNER_RULES, PRICING_INFO, BUSINESS_HOURS, DEMO_OPTIONS,
-  CLAIMS_CHECK: true, CATALOG, buildPricingInfo, productLine,
+  // Revisor de afirmaciones apagado: con un catálogo tan grande recorta respuestas buenas.
+  CLAIMS_CHECK: false, CATALOG, buildPricingInfo, productLine,
 };
