@@ -311,6 +311,8 @@ db.exec(`
     created_at            TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+// Conteo de conversaciones de la prueba gratis (getTrialConversationCount) en cada mensaje.
+db.exec('CREATE INDEX IF NOT EXISTS idx_claude_usage_biz_time ON claude_usage (business_id, created_at)');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS payments (
@@ -2418,11 +2420,17 @@ function getTrialMessageCount(businessId, trialStartsAt) {
   `).get(businessId, trialStartsAt).n;
 }
 
+// Conversaciones que cuentan para la prueba gratis: solo las que atendió el asistente
+// (tienen uso de IA registrado desde el inicio de la prueba). No cuentan las que atendió
+// solo el dueño (recordatorios, turnos confirmados a mano) ni las silenciadas.
+// datetime(?) normaliza la fecha de inicio: trial_starts_at viene como 'AAAA-MM-DD HH:MM:SS'
+// y trial_grace_started_at como ISO ('...T...Z'); sin normalizar, la comparación de texto falla
+// el mismo día.
 function getTrialConversationCount(businessId, trialStartsAt) {
   return db.prepare(`
-    SELECT COUNT(DISTINCT m.conversation_id) as n FROM messages m
-    JOIN conversations c ON c.id = m.conversation_id
-    WHERE c.business_id = ? AND m.role = 'user' AND m.created_at >= ? AND c.silent = 0
+    SELECT COUNT(DISTINCT cu.conversation_id) as n FROM claude_usage cu
+    JOIN conversations c ON c.id = cu.conversation_id
+    WHERE cu.business_id = ? AND cu.created_at >= datetime(?) AND c.silent = 0
   `).get(businessId, trialStartsAt).n;
 }
 

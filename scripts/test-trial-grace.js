@@ -76,6 +76,45 @@ function dbGet(sql, ...params) { return db.prepare(sql).get(...params); }
 function dbRun(sql, ...params) { return db.prepare(sql).run(...params); }
 function dbAll(sql, ...params) { return db.prepare(sql).all(...params); }
 
+// Crea n conversaciones con un mensaje del cliente. Con ai=true además registra uso de IA
+// (claude_usage), que es lo que cuenta para la prueba: el asistente atendió esa conversación.
+// createdAt: 'AAAA-MM-DD HH:MM:SS' (UTC) para fechar mensaje y uso; por defecto, ahora.
+function seedConvs(bizId, n, prefix, { ai = true, silent = 0, createdAt = null } = {}) {
+  const convStmt  = db.prepare('INSERT INTO conversations (business_id, customer_id, silent) VALUES (?, ?, ?)');
+  const msgStmt   = db.prepare("INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'user', 'hi', COALESCE(?, datetime('now')))");
+  const usageStmt = db.prepare("INSERT INTO claude_usage (business_id, conversation_id, model, created_at) VALUES (?, ?, 'test-model', COALESCE(?, datetime('now')))");
+  for (let i = 0; i < n; i++) {
+    const convId = convStmt.run(bizId, `${prefix}${String(i).padStart(6, '0')}`, silent).lastInsertRowid;
+    msgStmt.run(convId, createdAt);
+    if (ai) usageStmt.run(bizId, convId, createdAt);
+  }
+}
+
+// Mensaje entrante simulado (Meta). Sin credenciales, el envío por WhatsApp falla en
+// silencio, pero lo que el asistente "mandó" queda guardado como mensaje 'assistant'.
+function webhookMsg(pnid, from, body, msgId) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: pnid },
+      messages: [{ from, id: msgId, text: { body }, type: 'text', timestamp: String(Math.floor(Date.now() / 1000)) }],
+    }}]}],
+  };
+}
+
+// Mensaje que el dueño escribió a mano desde su teléfono (eco de WhatsApp Business).
+function webhookEcho(pnid, to, body, msgId) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'smb_message_echoes', value: {
+      metadata: { phone_number_id: pnid },
+      message_echoes: [{ to, id: msgId, type: 'text', text: { body } }],
+    }}]}],
+  };
+}
+
+const TRIAL_END_MSG = 'En este momento no puedo responder, alguien del negocio te va a contestar a la brevedad.';
+
 async function triggerDailyCheck(dryRun = false) {
   const qs   = dryRun ? '?dry_run=1' : '?dry_run=0';
   const r    = await req('POST', `/admin/api/run-trial-check${qs}`, null, { bearer: ADMIN_TOK });
@@ -272,20 +311,15 @@ async function main() {
     assert(b2.trial_warned_at === t1, 'second daily check same day: trial_warned_at unchanged');
   }
 
-  // ── Suite 7: 120+ convs → warning ──
-  console.log('\nSuite 7: 120+ convs → warning');
+  // ── Suite 7: 240+ convs atendidas por el asistente → warning ──
+  console.log('\nSuite 7: 240+ convs → warning');
   {
-    const { bizId } = await seedBusiness('warn120@test.com', { daysAgo: 5 });
-    // Seed 120 conversations with user messages
-    const convStmt = db.prepare('INSERT INTO conversations (business_id, customer_id) VALUES (?, ?)');
-    const msgStmt  = db.prepare("INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', 'hi')");
-    for (let i = 0; i < 120; i++) {
-      const conv = convStmt.run(bizId, `+59899${String(i).padStart(6, '0')}`);
-      msgStmt.run(conv.lastInsertRowid);
-    }
+    const { bizId } = await seedBusiness('warn240@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 240, '+59899');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!!b.trial_warned_at, '120 convs day 5 → warning sent');
+    assert(!!b.trial_warned_at, '240 convs day 5 → warning sent');
+    assert(!b.trial_grace_started_at, '240 convs day 5 → grace NOT opened');
   }
 
   // ── Suite 8: day 14 → grace opened ──
@@ -297,19 +331,14 @@ async function main() {
     assert(!!b.trial_grace_started_at, 'day 14 → trial_grace_started_at set');
   }
 
-  // ── Suite 9: 150+ convs → grace opened ──
-  console.log('\nSuite 9: 150+ convs → grace opened');
+  // ── Suite 9: 300+ convs atendidas por el asistente → grace opened ──
+  console.log('\nSuite 9: 300+ convs → grace opened');
   {
-    const { bizId } = await seedBusiness('grace150@test.com', { daysAgo: 5 });
-    const convStmt = db.prepare('INSERT INTO conversations (business_id, customer_id) VALUES (?, ?)');
-    const msgStmt  = db.prepare("INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', 'hi')");
-    for (let i = 0; i < 150; i++) {
-      const conv = convStmt.run(bizId, `+59888${String(i).padStart(6, '0')}`);
-      msgStmt.run(conv.lastInsertRowid);
-    }
+    const { bizId } = await seedBusiness('grace300@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 300, '+59888');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!!b.trial_grace_started_at, '150 convs → grace opened');
+    assert(!!b.trial_grace_started_at, '300 convs → grace opened');
   }
 
   // ── Suite 10: grace active, daily reminder ──
@@ -354,16 +383,11 @@ async function main() {
   console.log('\nSuite 13: silent convs not counted');
   {
     const { bizId } = await seedBusiness('silent-test@test.com', { daysAgo: 5 });
-    const convStmt = db.prepare('INSERT INTO conversations (business_id, customer_id, silent) VALUES (?, ?, 1)');
-    const msgStmt  = db.prepare("INSERT INTO messages (conversation_id, role, content) VALUES (?, 'user', 'hi')");
-    for (let i = 0; i < 150; i++) {
-      const conv = convStmt.run(bizId, `+59877${String(i).padStart(6, '0')}`);
-      msgStmt.run(conv.lastInsertRowid);
-    }
+    seedConvs(bizId, 300, '+59877', { silent: 1 });
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!b.trial_grace_started_at, '150 silent convs → grace NOT opened (silent excluded)');
-    assert(!b.trial_warned_at, '150 silent convs → no warning (silent excluded)');
+    assert(!b.trial_grace_started_at, '300 silent convs → grace NOT opened (silent excluded)');
+    assert(!b.trial_warned_at, '300 silent convs → no warning (silent excluded)');
   }
 
   // ── Suite 14: autoResumeExpiredConversations skips trial-paused ──
@@ -445,34 +469,118 @@ async function main() {
     assert(!!b.trial_grace_notified_at, 'real mode: trial_grace_notified_at IS set');
   }
 
-  // ── Suite 19: grace active + 150 total convs, 0 since grace → bot still replies ──
-  console.log('\nSuite 19: grace active + 150 total convs (pre-grace) → grace not ended');
+  // ── Suite 19: grace active + 300 total convs, 0 since grace → bot still replies ──
+  console.log('\nSuite 19: grace active + 300 total convs (pre-grace) → grace not ended');
   {
     const graceStart = new Date(Date.now() - 10 * 3600000).toISOString(); // 10h ago
     const { bizId } = await seedBusiness('grace150total@test.com', {
       daysAgo: 14,
       trial_grace_started_at: graceStart,
     });
-    // Seed 150 convs with messages timestamped 20h ago (before grace started at 10h ago)
+    // Seed 300 convs (mensaje + uso de IA) 20h ago, antes de que empezara la gracia (hace 10h)
     const beforeGrace = new Date(Date.now() - 20 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
-    const convStmt2 = db.prepare(
-      'INSERT INTO conversations (business_id, customer_id) VALUES (?, ?)'
-    );
-    const msgStmt2 = db.prepare(
-      `INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'user', 'hi', ?)`
-    );
-    for (let i = 0; i < 150; i++) {
-      const conv = convStmt2.run(bizId, `+59855${String(i).padStart(6, '0')}`);
-      msgStmt2.run(conv.lastInsertRowid, beforeGrace);
-    }
+    seedConvs(bizId, 300, '+59855', { createdAt: beforeGrace });
     await triggerDailyCheck(false); // real mode
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
-    assert(!!b.trial_grace_started_at, 'grace+150 pre-grace convs: trial_grace_started_at still set');
+    assert(!!b.trial_grace_started_at, 'grace+300 pre-grace convs: trial_grace_started_at still set');
     const trialPaused = dbAll(
       "SELECT id FROM conversations WHERE business_id = ? AND paused_reason = 'trial'",
       bizId
     );
-    assert(trialPaused.length === 0, 'grace+150 pre-grace convs, 0 since grace → no convs paused (bot still replies)');
+    assert(trialPaused.length === 0, 'grace+300 pre-grace convs, 0 since grace → no convs paused (bot still replies)');
+  }
+
+  // ── Suite 20: conversaciones que atendió solo el dueño NO cuentan ──
+  console.log('\nSuite 20: 300 convs without AI (owner-only) → not counted');
+  {
+    const { bizId } = await seedBusiness('owner-only@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 300, '+59844', { ai: false });
+    await triggerDailyCheck();
+    const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
+    assert(!b.trial_grace_started_at, '300 owner-only convs → grace NOT opened');
+    assert(!b.trial_warned_at, '300 owner-only convs → no warning');
+  }
+
+  // ── Suite 21: límite exacto: 299 convs no cortan, el uso repetido en una conv cuenta una vez ──
+  console.log('\nSuite 21: 299 convs (some with several AI replies) → no grace');
+  {
+    const { bizId } = await seedBusiness('edge299@test.com', { daysAgo: 5 });
+    seedConvs(bizId, 299, '+59833');
+    // 10 respuestas más del asistente en conversaciones que ya existen: no suman conversaciones
+    const someConv = dbGet('SELECT id FROM conversations WHERE business_id = ? LIMIT 1', bizId);
+    for (let i = 0; i < 10; i++) {
+      dbRun("INSERT INTO claude_usage (business_id, conversation_id, model) VALUES (?, ?, 'test-model')", bizId, someConv.id);
+    }
+    // Uso de IA sin conversación (por ejemplo, pruebas desde el panel): no cuenta
+    dbRun("INSERT INTO claude_usage (business_id, conversation_id, model) VALUES (?, NULL, 'test-model')", bizId);
+    await triggerDailyCheck();
+    const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
+    assert(!b.trial_grace_started_at, '299 convs → grace NOT opened');
+    assert(!!b.trial_warned_at, '299 convs → warning sent (>= 240)');
+  }
+
+  // ── Suites 22–25: mensajes entrantes con la gracia agotada ──
+  // Gracia abierta hace 2h (formato ISO, como la guarda el servidor) y 25 conversaciones
+  // atendidas por el asistente hace 1h (formato SQLite). Comprueba también que las
+  // conversaciones del mismo día cuentan aunque los formatos de fecha sean distintos.
+  const pnid = 'pnid-grace-over';
+  const graceStartIso = new Date(Date.now() - 2 * 3600000).toISOString();
+  const afterGrace    = new Date(Date.now() - 1 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
+  const { bizId: overBiz } = await seedBusiness('grace-over-msgs@test.com', {
+    daysAgo: 6,
+    trial_grace_started_at: graceStartIso,
+    phone_number_id: pnid,
+  });
+  seedConvs(overBiz, 25, '+59822', { createdAt: afterGrace });
+  const convOf = (phone) => dbGet('SELECT * FROM conversations WHERE business_id = ? AND customer_id = ?', overBiz, phone);
+  const msgsOf = (convId, role) => dbAll('SELECT content FROM messages WHERE conversation_id = ? AND role = ?', convId, role).map(m => m.content);
+
+  console.log('\nSuite 22: grace exhausted (same-day ISO) + new customer → trial-ended message');
+  {
+    await req('POST', '/webhook', webhookMsg(pnid, '59811100001', 'Hola, quiero un turno', 'wamid.g22'));
+    await sleep(500);
+    const conv = convOf('59811100001');
+    assert(!!conv, 'new customer conversation created');
+    assert(msgsOf(conv.id, 'assistant').includes(TRIAL_END_MSG), 'new customer gets the trial-ended message');
+    assert(conv.paused_reason === 'trial', 'new customer conv paused with reason trial');
+  }
+
+  console.log('\nSuite 23: owner wrote by hand (echo), customer replies → NO trial-ended message');
+  {
+    const phone = '59811100002';
+    await req('POST', '/webhook', webhookEcho(pnid, phone, 'Te confirmo el turno del jueves 10:30', 'wamid.g23echo'));
+    await sleep(300);
+    const before = convOf(phone);
+    assert(before && before.paused_reason === 'owner', 'owner echo pauses the conversation (reason owner)');
+    await req('POST', '/webhook', webhookMsg(pnid, phone, 'Perfecto, gracias!', 'wamid.g23'));
+    await sleep(500);
+    const conv = convOf(phone);
+    assert(!msgsOf(conv.id, 'assistant').includes(TRIAL_END_MSG), 'owner-handled conv: no trial-ended message');
+    assert(msgsOf(conv.id, 'user').includes('Perfecto, gracias!'), 'owner-handled conv: customer message saved for the owner');
+    assert(conv.paused_reason === 'owner', 'owner-handled conv: still paused for the owner (not trial)');
+  }
+
+  console.log('\nSuite 24: customer asked for a person (keyword pause) → NO trial-ended message');
+  {
+    const phone = '59811100003';
+    const convId = db.prepare('INSERT INTO conversations (business_id, customer_id) VALUES (?, ?)').run(overBiz, phone).lastInsertRowid;
+    dbRun("UPDATE conversations SET needs_attention = 1, paused_at = unixepoch(), paused_reason = 'keyword' WHERE id = ?", convId);
+    await req('POST', '/webhook', webhookMsg(pnid, phone, 'Sigo esperando', 'wamid.g24'));
+    await sleep(500);
+    const conv = convOf(phone);
+    assert(!msgsOf(conv.id, 'assistant').includes(TRIAL_END_MSG), 'keyword-paused conv: no trial-ended message');
+    assert(conv.paused_reason === 'keyword', 'keyword-paused conv: pause reason unchanged');
+  }
+
+  console.log('\nSuite 25: conv already paused by trial → message saved, no second notice within 24h');
+  {
+    const phone = '59811100001'; // la de la Suite 22
+    await req('POST', '/webhook', webhookMsg(pnid, phone, 'Hola?', 'wamid.g25'));
+    await sleep(500);
+    const conv = convOf(phone);
+    const endMsgs = msgsOf(conv.id, 'assistant').filter(t => t === TRIAL_END_MSG);
+    assert(endMsgs.length === 1, 'trial-paused conv: trial-ended message not repeated within 24h');
+    assert(msgsOf(conv.id, 'user').includes('Hola?'), 'trial-paused conv: customer message saved');
   }
 
   // ── Done ──

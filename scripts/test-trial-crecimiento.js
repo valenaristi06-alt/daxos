@@ -218,7 +218,7 @@ function req(method, urlPath, body, opts = {}) {
       for (const page of ['inicio.html', 'dashboard.html']) {
         const a = await bannerOf(arr, page);
         const c = await bannerOf(fresh, page);
-        ok(`${page}: Arranque trial shows "Prueba: día 3 de 14"`, a.shown && /Prueba: día 3 de 14 · 0 de 150 conversaciones/.test(a.text), a.text);
+        ok(`${page}: Arranque trial shows "Prueba: día 3 de 14"`, a.shown && /Prueba: día 3 de 14 · 0 de 300 conversaciones/.test(a.text), a.text);
         ok(`${page}: Crecimiento trial shows the same notice`, c.shown && c.text === a.text, `${c.text} | ${a.text}`);
         const g = await bannerOf(crecGr, page);
         ok(`${page}: Crecimiento in grace shows the grace notice`, g.shown && /modo de gracia/.test(g.text), g.text);

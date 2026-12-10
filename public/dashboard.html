@@ -1415,7 +1415,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
           const daysElapsed = Math.floor((Date.now() - startsAt.getTime()) / 86400000);
           const dayNum  = Math.min(daysElapsed + 1, 14);
           const convCount = b.trial_conv_count ?? 0;
-          const convLimit = b.trial_conv_limit ?? 150;
+          const convLimit = b.trial_conv_limit ?? 300;
           const trialOver = (b.trial_ends_at && new Date(b.trial_ends_at.endsWith('Z') ? b.trial_ends_at : b.trial_ends_at + 'Z') < new Date()) || convCount >= convLimit;
           if (trialOver) {
             banner.className = 'trial-banner trial-banner--expired trial-banner--upgrade';

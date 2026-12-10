@@ -18,8 +18,10 @@ const _apiKey = process.env.ANTHROPIC_API_KEY;
 console.log('[startup] PID=' + process.pid + ' ANTHROPIC_API_KEY present:', !!_apiKey, '| length:', _apiKey?.length ?? 0, '| prefix:', _apiKey ? _apiKey.slice(0, 8) : 'MISSING');
 console.log('[startup] PID=' + process.pid + ' globalThis capture present:', !!globalThis.__DAXOS_ENV.ANTHROPIC_API_KEY, '| length:', globalThis.__DAXOS_ENV.ANTHROPIC_API_KEY?.length ?? 0);
 
-const TRIAL_CONV_LIMIT  = 150;
-const TRIAL_WARN_CONVS  = 120;
+// Prueba gratis: se cuentan solo las conversaciones que atendió el asistente (ver
+// getTrialConversationCount). La prueba termina por días (14) o por este tope, lo que llegue primero.
+const TRIAL_CONV_LIMIT  = 300;
+const TRIAL_WARN_CONVS  = 240;
 const TRIAL_GRACE_CONVS = 25;
 const TRIAL_WARN_DAYS   = 11;
 const TRIAL_GRACE_HOURS = 72;
@@ -3900,6 +3902,15 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     const daysElapsed = trialDaysElapsed(business.trial_starts_at);
 
     const sendTrialEndMsg = async (conv) => {
+      // Una persona del negocio está atendiendo esta conversación (el dueño escribió, o el
+      // cliente pidió hablar con alguien): el asistente no habla. Se guarda el mensaje para
+      // que el dueño lo vea y no se le manda al cliente el aviso de "no puedo responder".
+      const HUMAN_PAUSES = [null, undefined, '', 'owner', 'owner_reply', 'keyword'];
+      if (conv.needs_attention && HUMAN_PAUSES.includes(conv.paused_reason)) {
+        addMessage(conv.id, 'user', text);
+        logError('kapso-event', { message: `trial-ended silenced: human handling conv=${conv.id} reason=${conv.paused_reason || 'human'}`, stack: '' });
+        return false;
+      }
       const lastEndMs = parseSqliteUtc(conv.trial_ended_notified_at);
       if (lastEndMs && (now - lastEndMs) < 24 * 3_600_000) {
         addMessage(conv.id, 'user', text);
