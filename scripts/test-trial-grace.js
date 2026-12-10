@@ -583,10 +583,10 @@ async function main() {
     assert(msgsOf(conv.id, 'user').includes('Hola?'), 'trial-paused conv: customer message saved');
   }
 
-  // ── Suites 26–30: tope propio por negocio (businesses.trial_conv_limit) ──
+  // ── Suites 26–30: tope propio por negocio (businesses.trial_conv_limit_override) ──
   console.log('\nSuite 26: own limit 300, 150 convs → no grace, no warning');
   {
-    const { bizId } = await seedBusiness('own300-a@test.com', { daysAgo: 5, trial_conv_limit: 300 });
+    const { bizId } = await seedBusiness('own300-a@test.com', { daysAgo: 5, trial_conv_limit_override: 300 });
     seedConvs(bizId, 150, '+59766');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
@@ -596,7 +596,7 @@ async function main() {
 
   console.log('\nSuite 27: own limit 300, 240 convs → warning, no grace');
   {
-    const { bizId } = await seedBusiness('own300-b@test.com', { daysAgo: 5, trial_conv_limit: 300 });
+    const { bizId } = await seedBusiness('own300-b@test.com', { daysAgo: 5, trial_conv_limit_override: 300 });
     seedConvs(bizId, 240, '+59755');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
@@ -606,7 +606,7 @@ async function main() {
 
   console.log('\nSuite 28: own limit 300, 300 convs → grace opened');
   {
-    const { bizId } = await seedBusiness('own300-c@test.com', { daysAgo: 5, trial_conv_limit: 300 });
+    const { bizId } = await seedBusiness('own300-c@test.com', { daysAgo: 5, trial_conv_limit_override: 300 });
     seedConvs(bizId, 300, '+59744');
     await triggerDailyCheck();
     const b = dbGet('SELECT * FROM businesses WHERE id = ?', bizId);
@@ -615,7 +615,7 @@ async function main() {
 
   console.log('\nSuite 29: panel shows each business its own limit');
   {
-    const own = await seedBusiness('own300-panel@test.com', { daysAgo: 3, trial_conv_limit: 300 });
+    const own = await seedBusiness('own300-panel@test.com', { daysAgo: 3, trial_conv_limit_override: 300 });
     const gen = await seedBusiness('general-panel@test.com', { daysAgo: 3 });
     const r1 = await req('GET', '/api/business', null, { cookie: own.cookie });
     const r2 = await req('GET', '/api/business', null, { cookie: gen.cookie });
@@ -626,9 +626,9 @@ async function main() {
   console.log('\nSuite 30: owner cannot change the limit from the panel');
   {
     const { bizId, cookie } = await seedBusiness('own-try@test.com', { daysAgo: 3 });
-    await req('PUT', '/api/business', { name: 'Biz-own-try', trial_conv_limit: 9999 }, { cookie });
-    const b = dbGet('SELECT trial_conv_limit FROM businesses WHERE id = ?', bizId);
-    assert(b.trial_conv_limit === null, 'PUT /api/business ignores trial_conv_limit');
+    await req('PUT', '/api/business', { name: 'Biz-own-try', trial_conv_limit: 9999, trial_conv_limit_override: 9999 }, { cookie });
+    const b = dbGet('SELECT trial_conv_limit_override FROM businesses WHERE id = ?', bizId);
+    assert(b.trial_conv_limit_override === null, 'PUT /api/business ignores the limit');
   }
 
   // ── Done ──

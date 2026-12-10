@@ -20,7 +20,7 @@ console.log('[startup] PID=' + process.pid + ' globalThis capture present:', !!g
 
 // Prueba gratis: se cuentan solo las conversaciones que atendió el asistente (ver
 // getTrialConversationCount). La prueba termina por días (14) o por este tope, lo que llegue primero.
-// Un negocio puede tener su propio tope (businesses.trial_conv_limit); ver trialConvLimits().
+// Un negocio puede tener su propio tope (businesses.trial_conv_limit_override); ver trialConvLimits().
 const TRIAL_CONV_LIMIT  = 150;
 const TRIAL_WARN_CONVS  = 120;
 const TRIAL_GRACE_CONVS = 25;
@@ -3696,10 +3696,10 @@ function trialDaysElapsed(trialStartsAt) {
 }
 
 // Tope de conversaciones de la prueba gratis para este negocio y a partir de cuántas se avisa.
-// Sin tope propio (businesses.trial_conv_limit NULL o inválido) se usan los generales.
+// Sin tope propio (businesses.trial_conv_limit_override NULL o inválido) se usan los generales.
 // Con tope propio, el aviso sale al 80% (como el general: 120 de 150).
 function trialConvLimits(business) {
-  const own = Number(business?.trial_conv_limit);
+  const own = Number(business?.trial_conv_limit_override);
   if (Number.isInteger(own) && own > 0) return { limit: own, warn: Math.floor(own * 0.8) };
   return { limit: TRIAL_CONV_LIMIT, warn: TRIAL_WARN_CONVS };
 }
