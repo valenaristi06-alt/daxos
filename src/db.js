@@ -1264,6 +1264,31 @@ db.exec(`
     }
   }
 
+  // 048: una sola vez — Dental Center (negocio 13). Hace lo mismo que el comando de consola
+  // acordado con Valentín el 9/12 (ver commit 00f6278): tope de 300 en su prueba gratis, se
+  // borra la gracia que abrió el conteo viejo, vuelven a salir los avisos reales de fin de
+  // prueba y el asistente vuelve a contestar en los chats que se cortaron. Solo si sigue en
+  // prueba gratis; si no existe o ya pagó, no toca nada.
+  if (!applied('048_trial_reset_biz13')) {
+    try {
+      const b = db.prepare('SELECT id, plan, plan_cortesia, plan_paid_at FROM businesses WHERE id = 13').get();
+      if (b && ['arranque', 'crecimiento'].includes(b.plan) && !b.plan_cortesia && !b.plan_paid_at) {
+        const r = db.transaction(() => {
+          db.prepare('UPDATE businesses SET trial_grace_started_at = NULL, trial_conv_limit_override = 300 WHERE id = 13').run();
+          const alerts = db.prepare("DELETE FROM owner_alert_log WHERE business_id = 13 AND kind IN ('trial_email_grace', 'trial_email_ended')").run().changes;
+          const convs = db.prepare("UPDATE conversations SET needs_attention = 0, paused_at = NULL, paused_reason = NULL WHERE business_id = 13 AND paused_reason = 'trial'").run().changes;
+          return { alerts, convs };
+        })();
+        console.log(`[migration 048] business 13: trial limit 300, grace cleared, alerts reset=${r.alerts}, convs reactivated=${r.convs}`);
+      } else {
+        console.log('[migration 048] business 13 not on free trial — nothing to do');
+      }
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('048_trial_reset_biz13');
+    } catch (e) {
+      console.error('[migration 048] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
