@@ -617,7 +617,7 @@
             <span style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
               <span style="display:flex;align-items:center;gap:6px;min-width:0;">
                 ${c.needs_attention ? '<span class="conv-attention-dot" title="Requiere atención"></span>' : ''}
-                <span class="conv-number">${escapeHtml(formatPhone(c.customer_id))}</span>
+                <span class="conv-number">${escapeHtml(contactLabel(c))}</span>
               </span>
               <span class="conv-date" style="flex-shrink:0;">${formatLastMsgDate(c.last_msg_at || c.created_at)}</span>
             </span>
@@ -773,7 +773,7 @@
       const convTags = conversation.tags || [];
       document.getElementById('thread-header').innerHTML = `
         <div class="thread-header-top">
-          <span class="thread-phone">${escapeHtml(formatPhone(conversation.customer_id))}</span>
+          <span class="thread-phone">${escapeHtml(contactLabel(conversation))}</span>
           <span class="thread-meta">${messages.length} mensaje${messages.length !== 1 ? 's' : ''} · iniciado ${formatDate(conversation.created_at)}</span>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <div style="position:relative;display:inline-block;">
@@ -1000,6 +1000,15 @@
     }
 
     // ── Helpers ──
+    /* instagram:start */
+    // Cliente de Instagram (customer_id 'ig:…'): se muestra "Instagram · @usuario" en vez de un número.
+    function contactLabel(c) {
+      const id = c && c.customer_id;
+      if (typeof id === 'string' && id.startsWith('ig:')) return 'Instagram · ' + (c.contact_name || 'cliente');
+      return formatPhone(id);
+    }
+    /* instagram:end */
+
     function formatPhone(raw) {
       if (!raw) return 'Desconocido';
       const d = raw.replace(/\D/g, '');

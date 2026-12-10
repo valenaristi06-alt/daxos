@@ -1,9 +1,14 @@
 'use strict';
 
-const { logError, getBusinessByPhoneNumberId } = require('./db');
+const { logError, getBusinessByPhoneNumberId, getBusinessById } = require('./db');
 const { isBotMuted } = require('./pause');
 // Canal demo (demo pública): captura en memoria, nunca sale a la red. Ver src/demo-transport.js.
 const demoTransport = require('./demo-transport');
+// Canal Instagram (src/instagram.js). Un destinatario 'ig:<IGSID>' sale por Instagram, con
+// cualquier credencial del negocio. Con las credenciales del canal Instagram, un teléfono
+// (aviso al dueño) sale por el WhatsApp del negocio si tiene; si no tiene, no sale.
+// Para un negocio sin Instagram nada de esto se usa: ningún destinatario empieza con 'ig:'.
+const instagram = require('./instagram');
 
 // Chokepoint de pausa: último paso antes de Meta/Kapso/Baileys. Si el negocio está
 // pausado (bot_paused) o silenciado por admin (silent_until), NO se envía nada al
@@ -12,9 +17,10 @@ const demoTransport = require('./demo-transport');
 function _blockedByPause(creds, opts) {
   if (opts && opts.bypassPause) return false;
   const pnid = creds && creds.phoneNumberId;
-  if (!pnid) return false;
+  const bizId = creds && creds.provider === 'instagram' ? creds.businessId : null;
+  if (!pnid && !bizId) return false;
   let biz = null;
-  try { biz = getBusinessByPhoneNumberId(pnid); } catch (_) { return false; }
+  try { biz = bizId ? getBusinessById(bizId) : getBusinessByPhoneNumberId(pnid); } catch (_) { return false; }
   if (isBotMuted(biz)) {
     try { logError('send-blocked-paused', { message: `business_id=${biz && biz.id} — envío a cliente bloqueado (bot_paused/silent)`, stack: '' }); } catch (_) {}
     return true;
@@ -72,6 +78,14 @@ function getApiConfig({ provider, accessToken }) {
 
 async function sendWhatsAppMessage(to, text, creds, opts) {
   if (demoTransport.isDemoCreds(creds)) return demoTransport.deliver(to, text);
+  if (instagram.isIgCustomer(to)) {
+    if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
+    return instagram.sendText(to, text, creds);
+  }
+  if (instagram.isIgCreds(creds)) {
+    if (!creds.waFallback) return { skipped: 'no_whatsapp' };
+    return sendWhatsAppMessage(to, text, creds.waFallback, opts);
+  }
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -108,6 +122,7 @@ const VOICE_BAILEYS_MIME = 'audio/ogg; codecs=opus';
 
 async function uploadMedia(buffer, filename, mimeType, creds) {
   if (demoTransport.isDemoCreds(creds)) return null; // la demo es solo texto
+  if (instagram.isIgCreds(creds)) return instagram.stashMedia(buffer, mimeType); // Instagram lo descarga de una dirección
   if (creds.provider === 'baileys') {
     // Baileys sends directly from buffer — no separate upload step.
     // Returns a sentinel that sendWhatsApp{Audio,Document,Image} detect.
@@ -135,6 +150,8 @@ async function uploadMedia(buffer, filename, mimeType, creds) {
 
 async function sendWhatsAppAudio(to, mediaId, creds, opts) {
   if (demoTransport.isDemoCreds(creds)) return { provider: 'demo', to };
+  // En Instagram el asistente contesta siempre por escrito (no manda notas de voz).
+  if (instagram.isIgCustomer(to) || instagram.isIgCreds(creds)) return { skipped: 'instagram_no_audio' };
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -171,6 +188,11 @@ async function sendWhatsAppAudio(to, mediaId, creds, opts) {
 
 async function sendWhatsAppDocument(to, mediaId, filename, creds, opts) {
   if (demoTransport.isDemoCreds(creds)) return { provider: 'demo', to };
+  if (instagram.isIgCustomer(to) || instagram.isIgCreds(creds)) {
+    if (!instagram.isIgCustomer(to) || !instagram.isStashedMedia(mediaId)) return { skipped: 'instagram_media' };
+    if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
+    return instagram.sendAttachment(to, 'file', instagram.mediaUrl(mediaId), creds);
+  }
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -202,6 +224,15 @@ async function sendWhatsAppDocument(to, mediaId, filename, creds, opts) {
 
 async function sendWhatsAppImage(to, mediaId, caption, creds, opts) {
   if (demoTransport.isDemoCreds(creds)) return { provider: 'demo', to };
+  if (instagram.isIgCustomer(to) || instagram.isIgCreds(creds)) {
+    if (!instagram.isIgCustomer(to)) return { skipped: 'instagram_media' };
+    if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
+    // Instagram no lleva texto debajo de la foto: la foto y después el texto, aparte.
+    let res = { skipped: 'instagram_media' };
+    if (instagram.isStashedMedia(mediaId)) res = await instagram.sendAttachment(to, 'image', instagram.mediaUrl(mediaId), creds);
+    if (caption) res = await instagram.sendText(to, caption, creds);
+    return res;
+  }
   if (_blockedByPause(creds, opts)) return { skipped: 'bot_paused' };
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
@@ -231,6 +262,7 @@ async function sendWhatsAppImage(to, mediaId, caption, creds, opts) {
 
 async function markAsRead(messageId, creds) {
   if (demoTransport.isDemoCreds(creds)) return;
+  if (instagram.isIgCreds(creds)) return; // Instagram lo marca como leído al responder
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
     const remoteJid = creds.remoteJid;
@@ -252,6 +284,7 @@ async function markAsRead(messageId, creds) {
 
 async function sendTypingIndicator(to, creds) {
   if (demoTransport.isDemoCreds(creds)) return;
+  if (instagram.isIgCustomer(to) || instagram.isIgCreds(creds)) return;
   if (creds.provider === 'baileys') {
     const sock = creds.socket;
     const remoteJid = creds.remoteJid;

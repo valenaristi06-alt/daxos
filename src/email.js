@@ -241,6 +241,7 @@ async function sendAdminNotificationEmail({ adminEmail, event, data }) {
     watch_wa_down:              `🔴 WhatsApp desconectado — ${data.negocio}`,
     watch_wa_up:                `✅ WhatsApp conectado de nuevo — ${data.negocio}`,
     watch_replies:              `⚠️ Respuestas para revisar — ${data.negocio}`,
+    instagram_request:          `📸 Quiere conectar Instagram — ${data.negocio}`,
   };
   const subject = subjects[event] || `Daxos Admin: ${event}`;
 

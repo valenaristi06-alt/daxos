@@ -183,10 +183,18 @@ function strip(v) {
     .split("(b.plan === 'arranque' && !b.plan_paid_at) || isOnFreeTrial(b)").join("b.plan === 'arranque' && !b.plan_paid_at")
     .split("b.plan !== 'arranque' && !isOnFreeTrial(b) && ").join("b.plan !== 'arranque' && ")
     .split("biz.plan !== 'arranque' && !isOnFreeTrial(biz)").join("biz.plan !== 'arranque'");
+  // Intended difference (canal Instagram): la tarjeta "Instagram" del panel (oculta salvo para
+  // negocios habilitados), su script, y la etiqueta "Instagram · @usuario" en Conversaciones.
+  // Todo va entre marcas instagram:start / instagram:end. Undo exactly that.
+  const undoInstagram = (html) => String(html)
+    .replace(/[ \t]*<!-- instagram:start -->[\s\S]*?<!-- instagram:end -->\n{1,2}/g, '')
+    .replace(/[ \t]*\/\* instagram:start \*\/[\s\S]*?\/\* instagram:end \*\/\n\n/g, '')
+    .split('escapeHtml(contactLabel(c))').join('escapeHtml(formatPhone(c.customer_id))')
+    .split('escapeHtml(contactLabel(conversation))').join('escapeHtml(formatPhone(conversation.customer_id))');
   for (const pg of Object.keys(M.pages)) {
     if (pg === '/dashboard.html' || pg === '/inicio.html') {
-      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTrialPanel(undoRulesLimit(M.pages[pg])) === undoTrialPanel(undoRulesLimit(B.pages[pg])));
-    } else ok(`panel page unchanged: ${pg}`, M.pages[pg] === B.pages[pg]);
+      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTrialPanel(undoRulesLimit(undoInstagram(M.pages[pg]))) === undoTrialPanel(undoRulesLimit(undoInstagram(B.pages[pg]))));
+    } else ok(`panel page unchanged: ${pg}`, undoInstagram(M.pages[pg]) === undoInstagram(B.pages[pg]));
   }
   ok('/api/business: same fields and values', JSON.stringify(strip(M.biz)) === JSON.stringify(strip(B.biz)));
   ok('tags (panel): same as main', JSON.stringify(strip(M.tags.body)) === JSON.stringify(strip(B.tags.body)));
