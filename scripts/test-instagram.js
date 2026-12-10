@@ -148,6 +148,15 @@ async function main() {
     ok('no parte letras con tilde al medio', tildes.every(p => !p.includes('�')) && tildes.join('') === 'á'.repeat(1200));
     ok('texto corto queda igual', JSON.stringify(ig.splitText(' hola ')) === JSON.stringify(['hola']));
     ok('ids de Instagram', ig.isIgCustomer('ig:1') && !ig.isIgCustomer('59899123456') && ig.igsidOf('ig:123') === '123');
+    delete process.env.INSTAGRAM_VERIFY_TOKEN;
+    process.env.INSTAGRAM_APP_SECRET = 'secreto-a';
+    const t1 = ig.verifyToken();
+    process.env.INSTAGRAM_APP_SECRET = 'secreto-b';
+    const t2 = ig.verifyToken();
+    ok('verify token derivado del secreto (sin variable aparte)', /^dx[0-9a-f]{30}$/.test(t1) && t1 !== t2, `${t1} ${t2}`);
+    process.env.INSTAGRAM_VERIFY_TOKEN = 'fijo';
+    ok('si hay INSTAGRAM_VERIFY_TOKEN, se usa ese', ig.verifyToken() === 'fijo');
+    delete process.env.INSTAGRAM_VERIFY_TOKEN; delete process.env.INSTAGRAM_APP_SECRET;
     try { execSync(`rm -rf ${process.env.DB_DIR}`); } catch (_) {}
   }
 
@@ -162,12 +171,14 @@ async function main() {
       META_GRAPH_BASE_URL: `http://localhost:${META_PORT}`, META_APP_SECRET: META_SECRET, META_SYSTEM_TOKEN: 'sys-test',
       INSTAGRAM_GRAPH_BASE_URL: `http://localhost:${IG_PORT}`, INSTAGRAM_OAUTH_BASE_URL: `http://localhost:${IG_PORT}`,
       INSTAGRAM_APP_ID: '555000', INSTAGRAM_APP_SECRET: IG_SECRET, INSTAGRAM_VERIFY_TOKEN: VERIFY,
-      WEBHOOK_SIG_MODE: 'log', BAILEYS_ENABLED: '', RESEND_API_KEY: '',
+      WEBHOOK_SIG_MODE: 'log', BAILEYS_ENABLED: '', RESEND_API_KEY: '', ADMIN_EMAIL: 'admin@test.com', ADMIN_PHONE: '', INSTAGRAM_OPEN: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // Siempre se leen las dos salidas: si nadie las lee, el servidor se traba al llenarse.
+  srv.stdout.on('data', d => { if (process.env.DEBUG) process.stdout.write('[srv] ' + d); });
   srv.stderr.on('data', d => { if (process.env.DEBUG) process.stderr.write('[srv] ' + d); });
-  for (let i = 0; i < 40; i++) { try { const r = await req('GET', '/health'); if (r.status === 200) break; } catch (_) {} await sleep(500); }
+  for (let i = 0; i < 120; i++) { try { const r = await req('GET', '/health'); if (r.status === 200) break; } catch (_) {} await sleep(500); }
   await sleep(500);
   const Database = require('better-sqlite3');
   const db = new Database(path.join(DB_DIR, 'daxos.db'));
@@ -192,24 +203,53 @@ async function main() {
     ok('token incorrecto → 403', bad.status === 403);
   }
 
-  console.log('\nTodavía no habilitado');
+  console.log('\nTodavía no habilitado: el botón está, pero pide que lo habiliten');
   {
     r = await req('GET', '/api/instagram', null, { cookie });
-    ok('panel: Instagram no disponible', r.status === 200 && r.body.available === false, JSON.stringify(r.body));
+    ok('panel: la tarjeta se ve (Instagram configurado)', r.status === 200 && r.body.available === true, JSON.stringify(r.body));
+    ok('panel: todavía no puede conectar', r.body.can_connect === false && r.body.connected === false && r.body.requested === false);
     r = await req('GET', '/auth/instagram/start', null, { cookie });
     ok('conectar sin habilitar → vuelve con no-disponible', r.status === 302 && /instagram=no-disponible/.test(r.headers.location), r.headers.location);
+    r = await req('POST', '/api/instagram/request', { username: '@fragmentouy' }, { cookie });
+    ok('"Quiero conectar Instagram" → queda pedido', r.status === 200 && r.body.requested === true);
+    const reqAt = get('SELECT ig_requested_at FROM businesses WHERE id = ?', bizId).ig_requested_at;
+    ok('se guarda la fecha del pedido', !!reqAt);
+    await sleep(20);
+    await req('POST', '/api/instagram/request', {}, { cookie });
+    ok('pedirlo dos veces no cambia nada (un solo aviso)', get('SELECT ig_requested_at FROM businesses WHERE id = ?', bizId).ig_requested_at === reqAt);
+    r = await req('GET', '/api/instagram', null, { cookie });
+    ok('panel: muestra "pedido enviado"', r.body.requested === true && r.body.can_connect === false);
     r = await req('POST', '/admin/set-instagram', { email, enabled: true }, { bearer: 'otro' });
     ok('habilitar con token equivocado → 403', r.status === 403);
     r = await req('GET', '/api/business', null, { cookie });
     ok('/api/business no trae nada de Instagram', !Object.keys(r.body || {}).some(k => k.startsWith('ig_') || k === 'instagram'), Object.keys(r.body || {}).filter(k => /ig_|instagram/.test(k)).join(','));
   }
 
+  console.log('\nPanel de administración');
+  let adminCookie;
+  {
+    const ra = await req('POST', '/auth/register', { email: 'admin@test.com', password: 'Passw0rd!admin' });
+    ok('admin registrado', ra.status === 200);
+    const la = await req('POST', '/admin/auth/login', { email: 'admin@test.com', password: 'Passw0rd!admin' });
+    adminCookie = (la.headers['set-cookie'] || [])[0] ? la.headers['set-cookie'][0].split(';')[0] : null;
+    ok('admin entra', la.status === 200 && !!adminCookie, JSON.stringify(la.body));
+    r = await req('GET', '/admin/api/instagram', null, { cookie });
+    ok('un dueño no ve la configuración de admin', r.status === 403);
+    r = await req('GET', '/admin/api/instagram', null, { cookie: adminCookie });
+    ok('admin ve lo que hay que copiar en Meta', r.status === 200 && r.body.webhook_url === `http://localhost:${PORT}/webhook/instagram` && r.body.verify_token === VERIFY && r.body.redirect_uri === `http://localhost:${PORT}/auth/instagram/callback`, JSON.stringify(r.body));
+    ok('admin ve que las variables están', r.body.app_id_set === true && r.body.secret_set === true && r.body.configured === true);
+    const row = (r.body.businesses || []).find(b => b.id === bizId);
+    ok('admin ve el pedido de Fragmento', row && row.requested_at && row.enabled === false && row.connected === false, JSON.stringify(r.body.businesses));
+  }
+
   console.log('\nHabilitar y conectar');
   {
+    r = await req('POST', `/admin/api/instagram/${bizId}`, { enabled: true }, { cookie: adminCookie });
+    ok('admin habilita Instagram desde el panel de admin', r.status === 200 && r.body.ig_enabled === true);
     r = await req('POST', '/admin/set-instagram', { email, enabled: true }, { bearer: ADMIN_TOK });
-    ok('admin habilita Instagram', r.status === 200 && r.body.ig_enabled === true);
+    ok('también se puede habilitar con el token de admin', r.status === 200 && r.body.ig_enabled === true);
     r = await req('GET', '/api/instagram', null, { cookie });
-    ok('panel: disponible y sin conectar', r.body.available === true && r.body.connected === false, JSON.stringify(r.body));
+    ok('panel: ya puede conectar', r.body.available === true && r.body.can_connect === true && r.body.connected === false, JSON.stringify(r.body));
 
     r = await req('GET', '/auth/instagram/start', null, { cookie });
     const loc = r.headers.location || '';
@@ -242,6 +282,8 @@ async function main() {
     r = await req('GET', '/api/instagram', null, { cookie });
     ok('panel: conectado como @fragmentouy', r.body.connected === true && r.body.username === 'fragmentouy', JSON.stringify(r.body));
     ok('/api/instagram nunca devuelve el token', !/TOKEN/.test(r.raw));
+    const ad = await req('GET', `/admin/api/business/${bizId}`, null, { cookie: adminCookie });
+    ok('la ficha de admin no trae el token de Instagram', ad.status === 200 && !('ig_access_token' in ad.body) && ad.body.ig_connected === true && !/LONG-TOKEN/.test(ad.raw));
   }
 
   console.log('\nFirma del webhook');
@@ -420,7 +462,7 @@ async function main() {
     await sleep(800);
     ok('desconectado: ya no contesta', igSent.length === n);
     r = await req('GET', '/api/instagram', null, { cookie });
-    ok('panel: disponible para volver a conectar', r.body.available === true && r.body.connected === false);
+    ok('panel: disponible para volver a conectar', r.body.available === true && r.body.can_connect === true && r.body.connected === false);
   }
 
   console.log(`\n${passed + failed} tests — ${passed} passed, ${failed} failed`);

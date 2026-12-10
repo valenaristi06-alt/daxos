@@ -304,7 +304,9 @@
             <span class="field-hint">Tu asistente contesta los mensajes directos de Instagram con la misma información que usa en WhatsApp. La cuenta de Instagram tiene que ser profesional (de empresa o de creador).</span>
             <p id="ig-status" style="font-size:13px; margin-top:8px; color:#888;"></p>
             <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
-              <a id="btn-ig-connect" class="btn-wa-connect" href="/auth/instagram/start" style="background:#C13584; text-decoration:none;">Conectar Instagram</a>
+              <a id="btn-ig-connect" class="btn-wa-connect" href="/auth/instagram/start" style="background:#C13584; text-decoration:none;" hidden>Conectar Instagram</a>
+              <input id="ig-request-user" type="text" placeholder="@tu_cuenta (opcional)" aria-label="Tu usuario de Instagram (opcional)" maxlength="31" autocomplete="off" hidden style="padding:8px 10px; border-radius:6px; border:1px solid #333; background:#111; color:inherit; font-size:13px;">
+              <button id="btn-ig-request" type="button" class="btn-wa-connect" style="background:#C13584;" hidden>Quiero conectar Instagram</button>
               <button id="btn-ig-disconnect" type="button" class="btn-dialog-keep" hidden>Desconectar Instagram</button>
             </div>
             <p id="ig-msg" role="status" style="display:none; font-size:13px; margin-top:8px;"></p>

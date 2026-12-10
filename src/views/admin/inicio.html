@@ -290,6 +290,16 @@
       </a>
     </div>
 
+    <!-- Instagram: datos para Meta y negocios que lo pidieron / lo tienen -->
+    <p class="section-title">Instagram</p>
+    <div style="background:var(--surface);border:1px solid var(--border);padding:14px 16px;margin-bottom:24px;font-size:13px;line-height:1.7;">
+      <div id="ig-config">Cargando…</div>
+      <table class="biz-table" style="margin-top:12px;">
+        <thead><tr><th>Negocio</th><th>Owner</th><th>Pidió</th><th>Habilitado</th><th>Conectado</th></tr></thead>
+        <tbody id="ig-body"><tr><td colspan="5" class="muted-text" style="padding:12px;">Cargando…</td></tr></tbody>
+      </table>
+    </div>
+
     <!-- Business table -->
     <p class="section-title">Negocios registrados</p>
     <div style="background:var(--surface);border:1px solid var(--border);overflow-x:auto;">
@@ -484,6 +494,31 @@
   });
 
   load();
+
+  // Instagram: lo que hay que copiar en la app de Meta y quién lo pidió.
+  async function loadInstagram() {
+    const cfgEl = document.getElementById('ig-config');
+    const body = document.getElementById('ig-body');
+    let d;
+    try { const r = await fetch('/admin/api/instagram'); if (!r.ok) throw new Error(); d = await r.json(); }
+    catch (_) { cfgEl.textContent = 'No se pudo cargar.'; body.innerHTML = ''; return; }
+    const ok = (v) => v ? '<span style="color:#22c55e">✓</span>' : '<span style="color:#ef4444">✗ falta</span>';
+    const code = (v) => v ? `<code style="font-family:var(--mono);user-select:all">${escHtml(v)}</code>` : '—';
+    cfgEl.innerHTML =
+      `Instagram App ID en Railway (INSTAGRAM_APP_ID): ${ok(d.app_id_set)} · Instagram App Secret (INSTAGRAM_APP_SECRET): ${ok(d.secret_set)}` +
+      (d.open_to_all ? ' · <strong>abierto a todos</strong>' : ' · solo negocios habilitados') +
+      `<br>En Meta → Instagram → Webhooks — Callback URL: ${code(d.webhook_url)} · Verify token: ${code(d.verify_token)}` +
+      `<br>En Meta → Instagram → Business login — Redirect URL: ${code(d.redirect_uri)}`;
+    if (!d.businesses.length) { body.innerHTML = '<tr><td colspan="5" class="muted-text" style="padding:12px;">Nadie lo pidió todavía.</td></tr>'; return; }
+    body.innerHTML = d.businesses.map(b => `<tr>
+      <td><a href="/admin/negocio/${b.id}" style="color:inherit">${escHtml(b.name || '#' + b.id)}</a></td>
+      <td>${escHtml(b.owner_email || '—')}</td>
+      <td>${b.requested_at ? fmt(b.requested_at) : '—'}</td>
+      <td>${b.enabled ? 'sí' : 'no'}</td>
+      <td>${b.connected ? ('@' + escHtml(b.username || '') + (b.token_status === 'expired' ? ' (venció)' : '')) : '—'}</td>
+    </tr>`).join('');
+  }
+  loadInstagram();
 </script>
 </body>
 </html>

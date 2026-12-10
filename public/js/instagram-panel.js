@@ -29,6 +29,27 @@
 
   function render(st) {
     var sum = $('sum-instagram'), status = $('ig-status'), connect = $('btn-ig-connect'), disc = $('btn-ig-disconnect');
+    var reqBtn = $('btn-ig-request'), reqUser = $('ig-request-user');
+    reqBtn.hidden = true;
+    reqUser.hidden = true;
+    if (!st.connected && !st.can_connect) {
+      // Todavía no habilitado para este negocio: pedirlo (le avisa a Daxos).
+      connect.hidden = true;
+      disc.hidden = true;
+      sum.classList.add('cfg-card-summary--error');
+      if (st.requested) {
+        sum.textContent = 'Pedido enviado';
+        status.textContent = 'Ya nos llegó tu pedido. Te avisamos cuando puedas conectar tu Instagram.';
+        status.style.color = '#888';
+      } else {
+        sum.textContent = 'Sin conectar';
+        status.textContent = 'Pedinos que te lo habilitemos y te avisamos cuando puedas conectarlo.';
+        status.style.color = '#888';
+        reqBtn.hidden = false;
+        reqUser.hidden = false;
+      }
+      return;
+    }
     if (st.connected && !st.needs_reconnect) {
       sum.textContent = st.username ? 'Conectado: @' + st.username : 'Conectado';
       sum.classList.remove('cfg-card-summary--error');
@@ -63,6 +84,22 @@
       })
       .catch(function () {});
   }
+
+  $('btn-ig-request').addEventListener('click', function () {
+    var btn = $('btn-ig-request');
+    btn.disabled = true;
+    fetch('/api/instagram/request', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: ($('ig-request-user').value || '').replace(/^@/, '').trim() }),
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('fail');
+        showMsg('ok', 'Listo, te avisamos cuando puedas conectar tu Instagram.');
+        return load();
+      })
+      .catch(function () { showMsg('err', 'No se pudo enviar el pedido. Probá de nuevo.'); })
+      .then(function () { btn.disabled = false; });
+  });
 
   $('btn-ig-disconnect').addEventListener('click', function () {
     var ok = window.confirm('Vas a desconectar Instagram. El asistente deja de contestar los mensajes directos hasta que lo vuelvas a conectar. Las conversaciones quedan guardadas. ¿Seguimos?');

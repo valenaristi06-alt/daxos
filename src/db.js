@@ -1280,6 +1280,7 @@ db.exec(`
       add('ig_token_refreshed_at', 'TEXT'); // ISO UTC
       add('ig_token_status', 'TEXT');       // 'ok' | 'expired'
       add('ig_connected_at', 'TEXT');
+      add('ig_requested_at', 'TEXT');       // el dueño tocó "Quiero conectar Instagram"
       db.exec('CREATE INDEX IF NOT EXISTS idx_biz_ig_user_id ON businesses (ig_user_id)');
       db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('047_instagram');
       console.log('[migration 047] instagram channel columns ready');
@@ -1891,6 +1892,23 @@ function clearInstagramConnection(businessId) {
 
 function setInstagramEnabled(businessId, enabled) {
   db.prepare('UPDATE businesses SET ig_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, businessId);
+}
+
+// Devuelve true solo la primera vez que el negocio lo pide (para avisar al administrador una vez).
+function markInstagramRequested(businessId) {
+  return db.prepare('UPDATE businesses SET ig_requested_at = ? WHERE id = ? AND ig_requested_at IS NULL')
+    .run(new Date().toISOString(), businessId).changes > 0;
+}
+
+// Para el panel de administración: negocios que pidieron, tienen habilitado o conectaron Instagram.
+function getInstagramAdminList() {
+  return db.prepare(`
+    SELECT b.id, b.name, b.ig_enabled, b.ig_username, b.ig_connected_at, b.ig_requested_at, b.ig_token_status,
+           b.ig_token_expires_at, (b.ig_access_token IS NOT NULL) AS ig_connected, u.email AS owner_email
+    FROM businesses b LEFT JOIN users u ON u.business_id = b.id
+    WHERE b.ig_enabled = 1 OR b.ig_requested_at IS NOT NULL OR b.ig_access_token IS NOT NULL
+    ORDER BY COALESCE(b.ig_requested_at, b.ig_connected_at) DESC
+  `).all();
 }
 
 // Negocios con Instagram conectado y token vigente (para renovar el token antes de que venza).
@@ -3356,6 +3374,7 @@ module.exports = {
   getBusinessByPhoneNumberId, getBusinessByWabaId,
   getBusinessByIgUserId, getInstagramToken, saveInstagramConnection, updateInstagramToken,
   setInstagramTokenStatus, clearInstagramConnection, setInstagramEnabled, getInstagramConnectedBusinesses,
+  markInstagramRequested, getInstagramAdminList,
   getBusinessByUserId,
   setUserBusiness,
   ensureBusinessForUser,

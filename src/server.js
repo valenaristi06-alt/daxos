@@ -423,6 +423,7 @@ const instagram = require('./instagram');
 const {
   getBusinessByIgUserId, saveInstagramConnection, updateInstagramToken, setInstagramTokenStatus,
   clearInstagramConnection, setInstagramEnabled, getInstagramConnectedBusinesses, getInstagramToken,
+  markInstagramRequested, getInstagramAdminList,
 } = require('./db');
 
 // "120" → "2 horas", "90" → "1 hora 30 min", "45" → "45 min"
@@ -3547,6 +3548,7 @@ async function notifyAdmin(event, data) {
       watch_wa_down:              `ALERTA ${data.negocio}: WhatsApp desconectado (${data.estado}). ${data.que_hacer}`,
       watch_wa_up:                `${data.negocio}: WhatsApp conectado de nuevo.`,
       watch_replies:              `ALERTA ${data.negocio}: ${data.resumen}`,
+      instagram_request:          `${data.negocio} (${data.email}) quiere conectar Instagram${data.usuario ? ' (' + data.usuario + ')' : ''}. Habilitalo en el panel de admin.`,
     };
     const text = waTexts[event] || `Admin event=${event}`;
     sendWhatsAppMessage(adminPhone, text, { phoneNumberId: adminPhoneNumberId, provider: 'kapso' }, { bypassPause: true })
@@ -5523,13 +5525,19 @@ app.get('/ig-media/:token', (req, res) => {
 });
 
 // ── Conectar Instagram desde el panel ──
-// Mientras Meta no apruebe la app para cualquier cuenta, solo los negocios habilitados por el
-// administrador (ig_enabled) ven el botón y pueden conectar.
+// La tarjeta se ve en todos los paneles en cuanto Instagram está configurado en el servidor.
+// Mientras Meta no apruebe la app para cualquier cuenta, solo conectan los negocios que el
+// administrador habilita (ig_enabled); el resto ve "Quiero conectar Instagram", que le avisa
+// al administrador. Con INSTAGRAM_OPEN=1 conecta cualquiera.
+function _igCanConnect(business) {
+  return instagram.isConfigured() && (Number(business.ig_enabled) === 1 || instagram.isOpenToAll());
+}
 function _igPanelState(business) {
-  const enabled = Number(business.ig_enabled) === 1 && instagram.isConfigured();
   const connected = !!business.ig_user_id && !!getInstagramToken(business.id);
   return {
-    available: enabled || connected,
+    available: instagram.isConfigured() || connected,
+    can_connect: _igCanConnect(business),
+    requested: !!business.ig_requested_at,
     connected,
     username: connected ? business.ig_username || null : null,
     needs_reconnect: connected && business.ig_token_status === 'expired',
@@ -5546,7 +5554,7 @@ app.get('/api/instagram', requireAuth, (req, res) => {
 app.get('/auth/instagram/start', requireAuth, (req, res) => {
   const user = getUserById(reqUserId(req));
   const business = user?.business_id ? getBusinessById(user.business_id) : null;
-  if (!business || Number(business.ig_enabled) !== 1 || !instagram.isConfigured()) {
+  if (!business || !_igCanConnect(business)) {
     return res.redirect('/dashboard.html?instagram=no-disponible#instagram');
   }
   const state = crypto.randomBytes(16).toString('hex');
@@ -5585,12 +5593,52 @@ app.get('/auth/instagram/callback', requireAuth, async (req, res) => {
   }
 });
 
+// "Quiero conectar Instagram": queda anotado y se le avisa al administrador (una sola vez).
+app.post('/api/instagram/request', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  const business = user?.business_id ? getBusinessById(user.business_id) : null;
+  if (!business) return res.status(400).json({ error: 'Sin negocio.' });
+  const usuario = String((req.body && req.body.username) || '').replace(/[^A-Za-z0-9._]/g, '').slice(0, 30);
+  const first = markInstagramRequested(business.id);
+  if (first) {
+    notifyAdmin('instagram_request', { negocio: business.name || `#${business.id}`, email: user.email, usuario: usuario ? '@' + usuario : '' });
+    instagram.logIg(`requested biz=${business.id}`);
+  }
+  res.json({ ok: true, requested: true });
+});
+
 app.post('/api/instagram/disconnect', requireAuth, (req, res) => {
   const user = getUserById(reqUserId(req));
   if (!user?.business_id) return res.status(400).json({ error: 'Sin negocio.' });
   clearInstagramConnection(user.business_id);
   instagram.logIg(`disconnected biz=${user.business_id}`);
   res.json({ ok: true });
+});
+
+// Panel de administración (sesión de admin): datos para configurar Meta y negocios con Instagram.
+app.get('/admin/api/instagram', requireAdmin, (_req, res) => {
+  res.json({
+    configured: instagram.isConfigured(),
+    app_id_set: !!process.env.INSTAGRAM_APP_ID,
+    secret_set: !!process.env.INSTAGRAM_APP_SECRET,
+    open_to_all: instagram.isOpenToAll(),
+    webhook_url: instagram.webhookUrl(),
+    verify_token: instagram.verifyToken() || null,
+    redirect_uri: instagram.redirectUri(),
+    businesses: getInstagramAdminList().map(b => ({
+      id: b.id, name: b.name, owner_email: b.owner_email, enabled: Number(b.ig_enabled) === 1,
+      connected: !!b.ig_connected, username: b.ig_username, requested_at: b.ig_requested_at,
+      connected_at: b.ig_connected_at, token_status: b.ig_token_status, token_expires_at: b.ig_token_expires_at,
+    })),
+  });
+});
+
+app.post('/admin/api/instagram/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id) || !getBusinessById(id)) return res.status(404).json({ error: 'Negocio no encontrado' });
+  if (typeof (req.body && req.body.enabled) !== 'boolean') return res.status(400).json({ error: 'enabled (true/false) requerido' });
+  setInstagramEnabled(id, req.body.enabled);
+  res.json({ ok: true, id, ig_enabled: req.body.enabled });
 });
 
 // Habilitar (o no) el botón de Instagram para un negocio. Mismo token que /admin/set-plan.
@@ -7022,8 +7070,8 @@ app.get('/admin/api/business/:id', requireAdmin, (req, res) => {
   const owner = getUserByBusinessId(id);
 
   // Strip sensitive/large fields — never expose conversation content or internal keys
-  const { sales_examples, survey_answers, style_profile, document_path, ...safeFields } = business;
-  res.json({ ...safeFields, metrics, owner_email: owner?.email || null });
+  const { sales_examples, survey_answers, style_profile, document_path, ig_access_token, ...safeFields } = business;
+  res.json({ ...safeFields, ig_connected: !!ig_access_token, metrics, owner_email: owner?.email || null });
 });
 
 app.post('/admin/api/silent/:id', requireAdmin, (req, res) => {

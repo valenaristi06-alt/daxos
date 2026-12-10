@@ -243,6 +243,14 @@
       </div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Instagram</div>
+      <div class="action-status" id="ig-admin-status">Cargando…</div>
+      <div class="action-row">
+        <button class="btn-action" id="btn-ig-enable" onclick="setIgEnabled(true)" style="display:none">Habilitar Instagram</button>
+        <button class="btn-action-ghost" id="btn-ig-disable" onclick="setIgEnabled(false)" style="display:none">Quitar habilitación</button>
+      </div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Ventana de silencio</div>
       <div class="action-status" id="silence-status">Cargando…</div>
       <div class="action-row">
@@ -354,6 +362,30 @@
     if (br.ok) renderWaStatus(await br.json());
   }
 
+  // Instagram: habilitar el botón "Conectar Instagram" en el panel de este negocio.
+  function renderIgAdmin(d) {
+    const st = document.getElementById('ig-admin-status');
+    const parts = [];
+    if (d.ig_connected) parts.push(`● conectado${d.ig_username ? ' como @' + escHtml(d.ig_username) : ''}${d.ig_token_status === 'expired' ? ' — venció, tiene que reconectar' : ''}`);
+    else if (Number(d.ig_enabled) === 1) parts.push('habilitado — todavía no conectó');
+    else parts.push('no habilitado');
+    if (d.ig_requested_at) parts.push(`pidió Instagram el ${fmt(d.ig_requested_at)}`);
+    st.innerHTML = parts.join(' · ');
+    document.getElementById('btn-ig-enable').style.display = Number(d.ig_enabled) === 1 ? 'none' : '';
+    document.getElementById('btn-ig-disable').style.display = Number(d.ig_enabled) === 1 ? '' : 'none';
+  }
+
+  async function setIgEnabled(enabled) {
+    const msg = enabled
+      ? 'Este negocio va a ver el botón "Conectar Instagram". Antes, su cuenta de Instagram tiene que estar agregada como evaluadora en la app de Meta (hasta que Meta apruebe la app).'
+      : 'Este negocio deja de ver el botón para conectar. Si ya conectó, sigue funcionando hasta que se desconecte.';
+    if (!confirm(msg)) return;
+    const r = await fetch(`/admin/api/instagram/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) });
+    if (!r.ok) { alert('No se pudo guardar.'); return; }
+    const br = await fetch(`/admin/api/business/${_bizId}`);
+    if (br.ok) renderIgAdmin(await br.json());
+  }
+
   async function load() {
     const me = await fetch('/admin/auth/me');
     if (!me.ok) { window.location.href = '/admin/login'; return; }
@@ -398,6 +430,7 @@
 
     // WhatsApp status
     renderWaStatus(d);
+    renderIgAdmin(d);
 
     // Silence status
     renderSilenceStatus(d.silent_until || null);

@@ -34,8 +34,18 @@ function appUrl() { return process.env.APP_URL || 'https://daxos.lat'; }
 function appId() { return process.env.INSTAGRAM_APP_ID || ''; }
 function appSecret() { return process.env.INSTAGRAM_APP_SECRET || ''; }
 function redirectUri() { return process.env.INSTAGRAM_REDIRECT_URI || `${appUrl()}/auth/instagram/callback`; }
-function verifyToken() { return process.env.INSTAGRAM_VERIFY_TOKEN || process.env.META_WEBHOOK_VERIFY_TOKEN || ''; }
+// Token para que Meta verifique el webhook. Si no se configura uno, se deriva del secreto
+// de la app (así no hace falta otra variable); el administrador lo ve en /admin/inicio.
+function verifyToken() {
+  if (process.env.INSTAGRAM_VERIFY_TOKEN) return process.env.INSTAGRAM_VERIFY_TOKEN;
+  if (!appSecret()) return '';
+  return 'dx' + crypto.createHmac('sha256', appSecret()).update('daxos-instagram-webhook').digest('hex').slice(0, 30);
+}
 function isConfigured() { return !!(appId() && appSecret()); }
+// Cuando Meta apruebe la app para cualquier cuenta: INSTAGRAM_OPEN=1 y cualquier negocio
+// puede conectar sin que el administrador lo habilite uno por uno.
+function isOpenToAll() { return process.env.INSTAGRAM_OPEN === '1'; }
+function webhookUrl() { return `${appUrl()}/webhook/instagram`; }
 
 // ── Identificadores ─────────────────────────────────────────────────────────
 function isIgCustomer(id) { return typeof id === 'string' && id.startsWith(IG_PREFIX); }
@@ -352,7 +362,7 @@ function logIg(message) {
 }
 
 module.exports = {
-  isConfigured, verifyToken, redirectUri,
+  isConfigured, isOpenToAll, verifyToken, redirectUri, webhookUrl,
   isIgCustomer, customerIdFor, igsidOf, isIgCreds, credsFor, businessOf,
   splitText, sendText, sendAttachment, wasSentByAssistant,
   stashMedia, isStashedMedia, mediaUrl, takeMedia,
