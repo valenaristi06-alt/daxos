@@ -195,6 +195,9 @@ function buildSources({ business = {}, runtimeCtx = null, bookingState = null, h
     userQuantities: quantitiesIn(norm((userTexts || []).filter(Boolean).join('\n'))),
   };
 
+  // Nombres con guion o apóstrofo ("T-Wolf", "Wi-Fi", "O'Neill"): el revisor de nombres los
+  // junta ("twolf"), así que también van juntos acá.
+  for (const w of ntext.match(/[a-z0-9]+(?:['’-][a-z0-9]+)+/g) || []) src.words.add(w.replace(/[^a-z0-9]/g, ''));
   collect(NUM_TOKEN_RE, ntext, m => { for (const v of numVariants(m[0])) src.numbers.add(v); });
   // Amounts written as prices in the sources — the only base for derived totals.
   for (const p of findPrices(ntext)) { if (src.amounts.size < 400) src.amounts.add(p.value); }

@@ -77,6 +77,14 @@ const types = vs => vs.map(v => v.type);
     ok('invented percentage flagged', types(v('Tenés 35% off.')).includes('porcentaje'));
     ok('invented product name flagged', types(v('También tenemos el Plan Platino.')).includes('nombre'));
     ok('loaded product name passes', v('Te recomiendo el Plan Pro.').length === 0);
+    {
+      // Visto en vivo (demo Copymas): "T-Wolf" cargado se marcaba como nombre inventado.
+      const s2 = buildSources({ business: { pricing_info: 'Mouse Gamer T-Wolf V6 | $U 799\nKit Teclado Y Mouse Gamer T-wolf TF200 | $U 1.599\nRouter Wi-Fi 6 | USD 40' } });
+      const v2 = t => findUngrounded(t, s2);
+      ok('loaded hyphenated name passes (T-Wolf)', v2('El más barato es el Mouse Gamer T-Wolf V6 a $U 799.').length === 0);
+      ok('hyphenated name passes with other casing (T-wolf / Wi-Fi)', v2('Tenemos el Kit T-Wolf TF200 a $U 1.599 y el Router Wi-Fi 6 a USD 40.').length === 0);
+      ok('invented hyphenated name still flagged', types(v2('También está el X-Men a $U 799.')).includes('nombre'));
+    }
     ok('sentence-initial capital is not a name', v('Perfecto. Gracias por escribir. Cualquier cosa avisame.').length === 0);
     ok('markers are ignored', v('[NEEDS_HUMAN]\nEso lo confirma el equipo. [BOOK_SLOT:T12]').length === 0);
     ok('image: only prices and contact data are checked',
