@@ -113,7 +113,7 @@
 
     <div class="legal-section">
       <h2>2. Daxos como encargado del tratamiento</h2>
-      <p>Daxos es un servicio de asistente automático para negocios. Los negocios que contratan Daxos son los <strong style="color:var(--text)">responsables del tratamiento</strong> de los datos de sus propios clientes finales (las personas que escriben por WhatsApp). Daxos actúa como <strong style="color:var(--text)">encargado del tratamiento</strong>: procesa esos datos únicamente para prestar el servicio contratado por el negocio y siguiendo sus instrucciones de configuración.</p>
+      <p>Daxos es un servicio de asistente automático para negocios. Los negocios que contratan Daxos son los <strong style="color:var(--text)">responsables del tratamiento</strong> de los datos de sus propios clientes finales (las personas que escriben por WhatsApp o por mensaje directo de Instagram). Daxos actúa como <strong style="color:var(--text)">encargado del tratamiento</strong>: procesa esos datos únicamente para prestar el servicio contratado por el negocio y siguiendo sus instrucciones de configuración.</p>
     </div>
 
     <div class="legal-section">
@@ -123,12 +123,14 @@
         <li><strong style="color:var(--text)">Cuenta:</strong> email y contraseña (almacenada con hash bcrypt, nunca en texto plano), número de teléfono celular opcional.</li>
         <li><strong style="color:var(--text)">Negocio:</strong> nombre del negocio, número de WhatsApp Business, URL del sitio web, descripción de qué vendés, precios, horarios de atención, documentos o PDFs de catálogo que subís vos.</li>
         <li><strong style="color:var(--text)">Credenciales de WhatsApp:</strong> token de acceso de Meta/Kapso (almacenado cifrado), ID de número y cuenta de WhatsApp Business.</li>
+        <li><strong style="color:var(--text)">Credenciales de Instagram (solo si conectás Instagram):</strong> token de acceso de Instagram (almacenado cifrado), ID y nombre de usuario de la cuenta profesional de Instagram. Al desconectar Instagram desde el panel, el token se borra.</li>
         <li><strong style="color:var(--text)">Voz (opcional):</strong> archivo de audio de muestra si activás la función de clonación de voz. Se envía a ElevenLabs para crear tu voz sintética; el archivo original no se almacena en Daxos. El consentimiento queda registrado con fecha, texto y responsable.</li>
         <li><strong style="color:var(--text)">Pagos:</strong> Daxos recibe del webhook de MercadoPago el email del pagador, importe, moneda, fecha y el JSON completo de la notificación. Nunca recibimos ni almacenamos números de tarjeta ni datos financieros sensibles.</li>
       </ul>
-      <p style="margin-top:16px; margin-bottom:12px;"><strong style="color:var(--text)">Datos de los clientes finales (quienes escriben al número de WhatsApp del negocio):</strong></p>
+      <p style="margin-top:16px; margin-bottom:12px;"><strong style="color:var(--text)">Datos de los clientes finales (quienes escriben al WhatsApp del negocio o, si el negocio conectó Instagram, a su cuenta de Instagram por mensaje directo):</strong></p>
       <ul>
         <li><strong style="color:var(--text)">Número de teléfono:</strong> identificador único del cliente en cada conversación.</li>
+        <li><strong style="color:var(--text)">Usuario de Instagram:</strong> si el cliente escribe por Instagram, su identificador de Instagram para ese negocio y su nombre de usuario, que se muestran al dueño del negocio en el panel para saber con quién habla.</li>
         <li><strong style="color:var(--text)">Contenido de los mensajes:</strong> texto completo de los mensajes enviados y recibidos.</li>
         <li><strong style="color:var(--text)">Transcripciones de audio:</strong> si el cliente envía un mensaje de voz, Kapso lo transcribe a texto y Daxos almacena únicamente esa transcripción. El archivo de audio no se descarga ni almacena.</li>
         <li><strong style="color:var(--text)">Imágenes:</strong> Las imágenes que envían los clientes se procesan temporalmente en memoria y se analizan con inteligencia artificial (Anthropic) para poder responder. No se guardan: solo se registra el texto &quot;[el cliente envió una imagen]&quot; y el pie de foto, si lo hay.</li>
@@ -154,6 +156,7 @@
         <li><strong style="color:var(--text)">Anthropic</strong> (EE.UU.) — motor de IA. Recibe el historial de cada conversación, el contexto del negocio y las imágenes que envían los clientes para generar respuestas.</li>
         <li><strong style="color:var(--text)">Kapso</strong> (servidores ubicados fuera de Uruguay) — intermediario de WhatsApp Business API. Todos los mensajes entrantes y salientes pasan por sus servidores. Transcribe audios entrantes a texto.</li>
         <li><strong style="color:var(--text)">Meta (WhatsApp / Graph API)</strong> (EE.UU.) — infraestructura de WhatsApp. Para negocios conectados directamente a la Graph API de Meta (caso legacy), los mensajes pasan por los servidores de Meta.</li>
+        <li><strong style="color:var(--text)">Meta (Instagram)</strong> (EE.UU.) — mensajes directos de Instagram. Solo para negocios que conectan su cuenta de Instagram: los mensajes entrantes y salientes, y las fotos o audios que envían los clientes, pasan por los servidores de Meta.</li>
         <li><strong style="color:var(--text)">ElevenLabs</strong> (servidores ubicados fuera de Uruguay) — síntesis y clonación de voz. Solo recibe datos si el negocio activa la función de voz: el audio de muestra del dueño y el texto de cada respuesta de voz.</li>
         <li><strong style="color:var(--text)">MercadoPago</strong> (Argentina y otros países de la región donde opera) — procesamiento de pagos. Procesa el cobro de suscripciones y notifica el resultado a Daxos.</li>
         <li><strong style="color:var(--text)">Resend</strong> (servidores ubicados fuera de Uruguay) — envío de emails. Recibe el email del destinatario, nombre del negocio y número de teléfono del negocio para notificaciones operativas.</li>
@@ -190,7 +193,7 @@
 
     <div class="legal-section">
       <h2>8. Seguridad</h2>
-      <p>Las contraseñas se almacenan con hash bcrypt. Los tokens de acceso de WhatsApp se almacenan cifrados. Las credenciales de servicios externos se mantienen en variables de entorno protegidas, fuera del código fuente. El acceso a los datos de cada negocio está restringido al usuario titular de esa cuenta.</p>
+      <p>Las contraseñas se almacenan con hash bcrypt. Los tokens de acceso de WhatsApp e Instagram se almacenan cifrados. Las credenciales de servicios externos se mantienen en variables de entorno protegidas, fuera del código fuente. El acceso a los datos de cada negocio está restringido al usuario titular de esa cuenta.</p>
     </div>
 
     <div class="legal-section">
