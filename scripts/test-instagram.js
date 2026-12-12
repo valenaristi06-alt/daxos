@@ -529,6 +529,31 @@ async function main() {
     ok('un dueño no usa la ruta de admin', r.status === 401 || r.status === 403);
   }
 
+  console.log('\nAdmin: mail y celular del dueño (a donde llegan los avisos)');
+  {
+    let r = await req('GET', `/admin/api/business/${bizId}`, null, { cookie: adminCookie });
+    ok('la ficha de admin muestra mail y celular del dueño', r.status === 200 && r.body.owner_email === email && 'owner_phone' in r.body, JSON.stringify({ e: r.body.owner_email, p: r.body.owner_phone }));
+    r = await req('POST', `/admin/api/owner-contact/${bizId}`, { email: 'cliente@fragmento.test' }, { cookie });
+    ok('un dueño no puede usar la acción de admin', r.status === 401 || r.status === 403);
+    r = await req('POST', `/admin/api/owner-contact/${bizId}`, { email: 'no-es-un-mail' }, { cookie: adminCookie });
+    ok('mail inválido → explica', r.status === 400 && /no es válido/.test(r.body.error || ''));
+    r = await req('POST', `/admin/api/owner-contact/${bizId}`, { email: 'Admin@Test.com' }, { cookie: adminCookie });
+    ok('mail de otra cuenta → no lo pisa', r.status === 409 && /otra cuenta/.test(r.body.error || ''));
+    r = await req('POST', `/admin/api/owner-contact/${bizId}`, { phone: '12' }, { cookie: adminCookie });
+    ok('celular inválido → explica', r.status === 400 && /celular/.test(r.body.error || ''));
+    r = await req('POST', `/admin/api/owner-contact/${bizId}`, { email: ' Cliente@Fragmento.test ', phone: '+598 99 123 456' }, { cookie: adminCookie });
+    ok('cambia mail y celular del dueño', r.status === 200 && r.body.owner_email === 'cliente@fragmento.test' && r.body.owner_phone === '59899123456', JSON.stringify(r.body));
+    r = await req('POST', '/auth/login', { email, password: 'Passw0rd!test' });
+    ok('el mail viejo ya no entra', r.status !== 200);
+    r = await req('POST', '/auth/login', { email: 'cliente@fragmento.test', password: 'Passw0rd!test' });
+    ok('el mail nuevo entra con la misma contraseña', r.status === 200, JSON.stringify(r.body));
+    const nc = (r.headers['set-cookie'] || [])[0] ? r.headers['set-cookie'][0].split(';')[0] : null;
+    r = await req('GET', '/api/instagram', null, { cookie: nc });
+    ok('y ve su mismo negocio', r.status === 200 && r.body.connected === true);
+    r = await req('POST', `/admin/api/owner-contact/${bizId}`, { phone: '' }, { cookie: adminCookie });
+    ok('se puede borrar el celular', r.status === 200 && r.body.owner_phone === null && r.body.owner_email === 'cliente@fragmento.test');
+  }
+
   console.log(`\n${passed + failed} tests — ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

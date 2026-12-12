@@ -7199,7 +7199,35 @@ app.get('/admin/api/business/:id', requireAdmin, (req, res) => {
 
   // Strip sensitive/large fields — never expose conversation content or internal keys
   const { sales_examples, survey_answers, style_profile, document_path, ig_access_token, ...safeFields } = business;
-  res.json({ ...safeFields, ig_connected: !!ig_access_token, metrics, owner_email: owner?.email || null });
+  res.json({ ...safeFields, ig_connected: !!ig_access_token, metrics, owner_email: owner?.email || null, owner_phone: owner?.phone || null });
+});
+
+// Admin: mail y celular del dueño (a donde llegan los avisos). Sirve cuando la cuenta la armó
+// Daxos con un mail nuestro y los avisos tienen que llegarle al cliente. El mail también es el
+// que se usa para entrar al panel; la contraseña no cambia.
+app.post('/admin/api/owner-contact/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  const owner = business ? getUserByBusinessId(id) : null;
+  if (!business || !owner) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const body = req.body || {};
+  let email = owner.email, phone = owner.phone || null;
+  if (body.email !== undefined) {
+    email = String(body.email || '').trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Ese mail no es válido.' });
+    const other = getUserByEmail(email);
+    if (other && other.id !== owner.id) return res.status(409).json({ error: 'Ese mail ya lo usa otra cuenta de Daxos.' });
+  }
+  if (body.phone !== undefined) {
+    const digits = String(body.phone || '').replace(/\D/g, '');
+    if (digits && (digits.length < 8 || digits.length > 15)) return res.status(400).json({ error: 'Ese celular no es válido. Escribilo con código de país, por ejemplo 59899123456.' });
+    phone = digits || null;
+  }
+  if (email !== owner.email) changeUserEmail(owner.email, email);
+  if (phone !== (owner.phone || null)) setUserPhone(owner.id, phone);
+  console.log(`[admin] owner-contact biz=${id} email=${email !== owner.email ? 'cambiado' : 'igual'} phone=${phone !== (owner.phone || null) ? 'cambiado' : 'igual'}`);
+  const fresh = getUserById(owner.id);
+  res.json({ ok: true, owner_email: fresh.email, owner_phone: fresh.phone || null });
 });
 
 app.post('/admin/api/silent/:id', requireAdmin, (req, res) => {

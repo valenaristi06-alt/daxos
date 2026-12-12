@@ -243,6 +243,15 @@
       </div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Avisos al dueño</div>
+      <div class="action-status" id="owner-contact-status">Cargando…</div>
+      <div class="action-row" style="flex-wrap:wrap">
+        <input class="action-input" type="email" id="owner-email" placeholder="mail del dueño" style="width:260px" maxlength="254">
+        <input class="action-input" type="tel" id="owner-phone" placeholder="celular (59899123456)" style="width:200px" maxlength="20">
+        <button class="btn-action" onclick="saveOwnerContact()">Guardar</button>
+      </div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Instagram</div>
       <div class="action-status" id="ig-admin-status">Cargando…</div>
       <div class="action-row">
@@ -362,6 +371,24 @@
     if (br.ok) renderWaStatus(await br.json());
   }
 
+  // Mail y celular del dueño: a donde le llegan los avisos de Daxos.
+  function renderOwnerContact(d) {
+    document.getElementById('owner-contact-status').textContent =
+      `Mail: ${d.owner_email || '—'} · Celular: ${d.owner_phone || '—'}. El mail también es el que usa para entrar al panel.`;
+    document.getElementById('owner-email').value = d.owner_email || '';
+    document.getElementById('owner-phone').value = d.owner_phone || '';
+  }
+
+  async function saveOwnerContact() {
+    const email = document.getElementById('owner-email').value.trim();
+    const phone = document.getElementById('owner-phone').value.trim();
+    if (!confirm(`Los avisos de Daxos de este negocio van a llegar a ${email}${phone ? ' y al celular ' + phone : ''}. Para entrar al panel se usa ese mail (la contraseña no cambia).`)) return;
+    const r = await fetch(`/admin/api/owner-contact/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, phone }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { alert(j.error || 'No se pudo guardar.'); return; }
+    renderOwnerContact(j);
+  }
+
   // Instagram: habilitar el botón "Conectar Instagram" en el panel de este negocio.
   function renderIgAdmin(d) {
     const st = document.getElementById('ig-admin-status');
@@ -431,6 +458,7 @@
     // WhatsApp status
     renderWaStatus(d);
     renderIgAdmin(d);
+    renderOwnerContact(d);
 
     // Silence status
     renderSilenceStatus(d.silent_until || null);
