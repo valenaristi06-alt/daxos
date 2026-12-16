@@ -248,7 +248,7 @@
       <div class="action-row" style="flex-wrap:wrap">
         <input class="action-input" type="email" id="owner-email" placeholder="mail del dueño" style="width:260px" maxlength="254">
         <input class="action-input" type="tel" id="owner-phone" placeholder="celular (59899123456)" style="width:200px" maxlength="20">
-        <button class="btn-action" onclick="saveOwnerContact()">Guardar</button>
+        <button class="btn-action" id="owner-contact-save" onclick="saveOwnerContact()">Guardar</button>
       </div>
     </div>
     <div class="action-card">
@@ -379,14 +379,26 @@
     document.getElementById('owner-phone').value = d.owner_phone || '';
   }
 
+  // Sin ventanas del navegador (confirm/alert): primer toque pregunta en la tarjeta, el segundo guarda.
+  let _ownerContactArmed = false;
   async function saveOwnerContact() {
     const email = document.getElementById('owner-email').value.trim();
     const phone = document.getElementById('owner-phone').value.trim();
-    if (!confirm(`Los avisos de Daxos de este negocio van a llegar a ${email}${phone ? ' y al celular ' + phone : ''}. Para entrar al panel se usa ese mail (la contraseña no cambia).`)) return;
+    const btn = document.getElementById('owner-contact-save');
+    const status = document.getElementById('owner-contact-status');
+    if (!_ownerContactArmed) {
+      _ownerContactArmed = true;
+      btn.textContent = 'Sí, guardar';
+      status.textContent = `Los avisos de este negocio van a llegar a ${email}${phone ? ' y al celular ' + phone : ''}. Para entrar al panel se usa ese mail (la contraseña no cambia). Tocá "Sí, guardar" para confirmar.`;
+      return;
+    }
+    _ownerContactArmed = false;
+    btn.textContent = 'Guardar';
     const r = await fetch(`/admin/api/owner-contact/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, phone }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { alert(j.error || 'No se pudo guardar.'); return; }
+    if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
     renderOwnerContact(j);
+    status.textContent = 'Guardado. ' + status.textContent;
   }
 
   // Instagram: habilitar el botón "Conectar Instagram" en el panel de este negocio.
