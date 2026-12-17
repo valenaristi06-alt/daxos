@@ -827,4 +827,26 @@ async function checkReplyRelevance({ business, context, userText, reply, ownerRu
   return tool.input;
 }
 
-module.exports = { checkReplyRelevance, initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };
+// ── Chat de la agenda (panel del dueño) ───────────────────────────────────────
+// Lee el pedido del dueño y devuelve los datos sueltos (src/agenda-chat.js). No escribe texto
+// para nadie: modelo chico, temperatura 0, herramienta forzada y respuesta corta.
+const AGENDA_CHAT_MODEL = 'claude-haiku-4-5-20251001';
+const AGENDA_CHAT_TIMEOUT_MS = 12000;
+async function readAgendaRequest(system, userMessage, tool) {
+  const call = getClient().messages.create({
+    model: AGENDA_CHAT_MODEL,
+    max_tokens: 300,
+    temperature: 0,
+    system,
+    tools: [tool],
+    tool_choice: { type: 'tool', name: tool.name },
+    messages: [{ role: 'user', content: userMessage }],
+  });
+  let timer;
+  const response = await Promise.race([call, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('agenda-chat timeout')), AGENDA_CHAT_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+  const t = (response.content || []).find((c) => c.type === 'tool_use');
+  if (!t || !t.input) throw new Error('agenda-chat: sin lectura');
+  return { input: t.input, usage: response.usage || {} };
+}
+
+module.exports = { readAgendaRequest, checkReplyRelevance, initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };

@@ -196,7 +196,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   getAgendaBlocksInRange, createAgendaBlock, deleteAgendaBlock, applyAgendaActivationDefaults,
   setAgendaAutoConfirm, setAgendaCapacity, setAgendaServiceDuration, getPendingBookingsByBusiness, getBookingById,
   deactivateAgendaService, createAgendaService,
-  getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById,
+  getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
   createAppointment, cancelAppointment, rescheduleAppointment,
   rescheduleAppointmentByOwner, setAgendaEnabled, setAgendaCancelMinBefore,
   updateAppointmentNotification,
@@ -251,7 +251,7 @@ if (_apiKey) {
   try { setRuntimeConfig('ANTHROPIC_API_KEY', _apiKey); } catch (_) {}
   console.log('[startup] PID=' + process.pid + ' key saved to DB');
 }
-const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, checkUnloadedClaims, checkReplyRelevance, interpretVoiceInstructions } = require('./claude');
+const { generateReply, analyzeStyle, summarizeWebsite, initAnthropicKey, getLastClaudeUsageId, checkOwnerRulesConflict, checkUnloadedClaims, checkReplyRelevance, interpretVoiceInstructions, readAgendaRequest } = require('./claude');
 const relevance = require('./relevance');
 initAnthropicKey(_apiKey);
 const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking, resolveBooking } = require('./bookings');
@@ -414,6 +414,7 @@ const fs = require('fs');
 const { sendWhatsAppMessage, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, parseSplitParts, splitAndSend, sanitizeForClient } = require('./whatsapp');
 const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getAllSlotsForDate } = require('./agenda');
 const agendaFlow = require('./agenda-flow');
+const agendaChat = require('./agenda-chat');
 const { generateAudioBuffer, transcribeAudio, getSubscriptionUsage, generateNaturalAudio, usesNaturalRecipe, getCreditState, planTakes, onCreditsExhausted } = require('./elevenlabs');
 const { convertToOgg, analyzeVoiceNote } = require('./audio');
 const { mediaReply, mediaPlaceholder, readIncomingDocument, IMAGE_MAX_BYTES, DOC_MAX_BYTES } = require('./incoming-media');
@@ -2260,6 +2261,47 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
     client_notice = await notifyClientOfAgendaChange(biz, newApt.id, oldApt.customer_phone, clientMsg, 'reschedule');
   }
   res.json({ ...newApt, client_notice });
+});
+
+// ── Chat de la agenda: el dueño escribe "agendá a Juan el martes a las 10" ────────────
+// Por mensaje, una lectura corta con el modelo chico; las respuestas las escribe el código
+// (src/agenda-chat.js). Esta ruta no guarda nada: lo que haya que guardar vuelve como tarjeta y
+// el panel lo guarda por las rutas de arriba (las mismas del formulario) cuando el dueño confirma.
+// Tope de gasto: 150 mensajes por día por negocio (y 30 cada 5 minutos por usuario).
+const AGENDA_CHAT_DAILY_MAX = 150;
+const _agendaChatCount = new Map(); // business_id → { day, n }
+function _agendaChatAllow(businessId) {
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date());
+  const c = _agendaChatCount.get(businessId);
+  if (!c || c.day !== day) { _agendaChatCount.set(businessId, { day, n: 1 }); return true; }
+  if (c.n >= AGENDA_CHAT_DAILY_MAX) return false;
+  c.n++;
+  return true;
+}
+
+app.post('/api/agenda/chat', requireAuth, rateLimitWith(30, 5 * 60 * 1000, req => `agenda-chat:user:${reqUserId(req)}`), async (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  if (!biz.agenda_enabled) return res.status(403).json({ error: 'La agenda está apagada.' });
+  const message = typeof req.body?.message === 'string' ? req.body.message : '';
+  if (!message.trim()) return res.status(400).json({ error: 'Escribí qué querés hacer.' });
+  if (!_agendaChatAllow(biz.id)) {
+    return res.json({ reply: { text: 'Por hoy llegaste al máximo de mensajes de este chat. Mañana vuelve a andar; mientras tanto podés cargar turnos con «+ Agregar turno».' } });
+  }
+  try {
+    const r = await agendaChat.handleMessage({
+      business: biz, services: getAgendaServices(biz.id), history: req.body?.history, message,
+      read: readAgendaRequest, deps: { getAppointmentsForBusiness, getAgendaKnownClients },
+    });
+    const u = r.usage || {};
+    console.log(`[agenda-chat] biz=${biz.id} accion=${r.accion || '-'} in=${u.input_tokens ?? 0} out=${u.output_tokens ?? 0}${r.error ? ' lectura=fallo' : ''}`);
+    res.json({ reply: r.reply });
+  } catch (err) {
+    logError('agenda-chat', { message: err.message, stack: err.stack || '' });
+    res.json({ reply: { text: agendaChat.MODEL_ERROR_TEXT } });
+  }
 });
 
 // Exact consent text — stored verbatim for legal record

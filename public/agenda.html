@@ -431,6 +431,46 @@
     .day-block-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border: 1px dashed var(--border-2); border-radius: 8px; color: var(--text-secondary, var(--muted-2)); }
     .day-block-chip button { border: 0; background: transparent; color: var(--muted-2); cursor: pointer; font-size: 12px; text-decoration: underline; padding: 2px 4px; }
     .modal .field-row { display: flex; gap: 10px; }
+
+    /* ── Chat "Agendá escribiendo" (public/js/agenda-chat.js) ─────────────── */
+    .achat { margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--border-2); border-radius: 10px; background: var(--surface); }
+    .achat [hidden] { display: none !important; }
+    .achat-head { display: flex; align-items: baseline; gap: 12px; }
+    .achat-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; margin: 0; }
+    .achat-sub { font-size: 13px; color: var(--muted-2); margin: 3px 0 0; line-height: 1.45; max-width: 62ch; }
+    .achat-head-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .achat-link { background: none; border: 0; color: var(--muted-2); font-family: var(--sans); font-size: 13px; cursor: pointer; padding: 6px 4px; text-decoration: underline; }
+    .achat-link:hover { color: var(--text); }
+    .achat.collapsed .achat-body, .achat.collapsed .achat-sub, .achat.collapsed #achat-clear { display: none; }
+    .achat-log { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; margin-top: 12px; padding-right: 2px; }
+    .achat-log:empty { display: none; }
+    .achat-msg { max-width: 88%; padding: 9px 12px; border-radius: 10px; font-size: 15px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+    .achat-msg.owner { align-self: flex-end; background: var(--accent-dim); border: 1px solid rgba(196,92,26,.35); }
+    .achat-msg.bot { align-self: flex-start; border: 1px solid var(--border-2); }
+    .achat-msg.wait { color: var(--muted-2); }
+    .achat-opts { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; max-width: 100%; }
+    .achat-opt, .achat-chip { min-height: 36px; padding: 6px 13px; border-radius: 100px; border: 1px solid var(--border-2); background: transparent; color: var(--text); font-family: var(--sans); font-size: 14px; cursor: pointer; }
+    .achat-opt:hover, .achat-chip:hover { border-color: var(--accent); }
+    .achat-opt:disabled { opacity: .45; cursor: default; border-color: var(--border-2); }
+    .achat-card { align-self: flex-start; width: min(100%, 440px); padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px; }
+    .achat-card h4 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+    .achat-card ul { list-style: none; margin: 0 0 6px; padding: 0; font-size: 15px; line-height: 1.5; }
+    .achat-card .achat-note { font-size: 13px; color: var(--muted-2); margin: 0 0 10px; }
+    .achat-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .achat-card-actions .btn-detail { flex: 0 1 auto; min-width: 110px; min-height: 42px; }
+    .achat-card-actions .achat-yes { background: var(--accent); border: 1px solid var(--accent); color: #fff; font-weight: 600; }
+    .achat-card-actions .achat-yes:hover { opacity: .88; }
+    .achat-card-actions .achat-yes:disabled { opacity: .6; }
+    .achat-card .achat-state { font-size: 14px; font-weight: 600; margin: 4px 0 0; }
+    .achat-card.closed { border-color: var(--border-2); }
+    .achat-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .achat-chip { font-size: 13px; }
+    .achat-form { display: flex; gap: 8px; margin-top: 12px; }
+    .achat-form input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1px solid var(--border-2); border-radius: 8px; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 16px; }
+    .achat-form input:focus { border-color: var(--accent); }
+    .achat-form .btn-agenda-add { height: 44px; flex-shrink: 0; }
+    .achat-form .btn-agenda-add:disabled { opacity: .5; cursor: default; }
+    .achat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .modal .field-row .field { flex: 1; }
     .apt-block.compact .ab-svc { display: none; }
     .apt-block .ab-time { font-size: 10px; color: var(--muted-2); font-family: var(--mono); }
@@ -1211,6 +1251,34 @@
       <!-- Subtitle -->
       <p id="agenda-subtitle" class="agenda-subtitle-bar">Cargando...</p>
 
+      <!-- Chat "Agendá escribiendo": el dueño escribe lo que quiere y el chat arma el turno.
+           Nada se guarda sin tocar "Sí" en la tarjeta. Lógica: public/js/agenda-chat.js -->
+      <section id="achat" class="achat" aria-labelledby="achat-title" hidden>
+        <div class="achat-head">
+          <h3 id="achat-title" class="achat-title">Agendá escribiendo</h3>
+          <div class="achat-head-actions">
+            <button type="button" class="achat-link" id="achat-clear" hidden>Empezar de nuevo</button>
+            <button type="button" class="achat-link" id="achat-toggle" aria-expanded="true" aria-controls="achat-body">Ocultar</button>
+          </div>
+        </div>
+        <p class="achat-sub">Escribí lo que querés hacer con tus turnos y lo cargo yo. Antes de guardar te muestro cómo queda para que confirmes. Sirve solo para tu agenda.</p>
+        <div id="achat-body" class="achat-body">
+          <div id="achat-log" class="achat-log"></div>
+          <p id="achat-status" class="achat-sr" aria-live="polite"></p>
+          <div id="achat-examples" class="achat-examples">
+            <button type="button" class="achat-chip" data-fill="Agendá a ">Agendar a alguien</button>
+            <button type="button" class="achat-chip" data-send="¿Qué tengo mañana?">¿Qué tengo mañana?</button>
+            <button type="button" class="achat-chip" data-send="¿Qué horarios libres tengo?">Horarios libres</button>
+            <button type="button" class="achat-chip" data-send="¿Qué podés hacer?">¿Qué más podés hacer?</button>
+          </div>
+          <form id="achat-form" class="achat-form" autocomplete="off">
+            <label for="achat-input" class="achat-sr">Qué querés hacer con tu agenda</label>
+            <input id="achat-input" type="text" maxlength="400" placeholder="Ej: Agendá a Juan el martes a las 10" enterkeyhint="send">
+            <button type="submit" id="achat-send" class="btn-agenda-add">Enviar</button>
+          </form>
+        </div>
+      </section>
+
       <!-- Pedidos de turno que el asistente no confirmó solo: los confirma el dueño -->
       <div id="agenda-requests" class="agenda-requests" style="display:none"></div>
 
@@ -1424,6 +1492,7 @@
   </div>
 </div>
 
+<script src="/js/agenda-chat.js"></script>
 <script>
 'use strict';
 document.getElementById('btn-retry').addEventListener('click', () => window.location.reload());
@@ -2753,6 +2822,9 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         </div>
       `).join('');
   }
+
+  // ── Chat "Agendá escribiendo" ─────────────────────────────────────────────
+  if (window.AgendaChat) window.AgendaChat.init({ navigateTo, updateSubtitle, showClientNoticeFailed });
 
   // ── Link del aviso al dueño: /agenda.html?turno=ID&accion=cancelar|mover ────
   // Abrir el link NUNCA cambia nada por sí solo (WhatsApp abre los links para armar la vista

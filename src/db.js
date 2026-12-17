@@ -3026,6 +3026,27 @@ function getAppointmentsForBusiness(businessId, fromUtc, toUtc) {
   `).all(businessId, fromUtc, toUtc);
 }
 
+// Clientes que el negocio ya conoce, para que el chat de la agenda encuentre el celular por el
+// nombre: los de turnos anteriores y los contactos de las conversaciones. Más reciente primero.
+function getAgendaKnownClients(businessId) {
+  return db.prepare(`
+    SELECT name, phone, MAX(last) AS last FROM (
+      SELECT client_name AS name, customer_phone AS phone, MAX(starts_at) AS last
+      FROM agenda_appointments
+      WHERE business_id = ? AND client_name IS NOT NULL AND TRIM(client_name) != ''
+      GROUP BY client_name, customer_phone
+      UNION ALL
+      SELECT contact_name AS name, customer_id AS phone, MAX(created_at) AS last
+      FROM conversations
+      WHERE business_id = ? AND contact_name IS NOT NULL AND TRIM(contact_name) != '' AND deleted_at IS NULL
+      GROUP BY contact_name, customer_id
+    )
+    GROUP BY name, phone
+    ORDER BY last DESC
+    LIMIT 3000
+  `).all(businessId, businessId);
+}
+
 const createAppointment = db.transaction(({
   businessId, conversationId, serviceId, customerPhone,
   clientName, notes, startsAt, endsAt, confirmedBy = null,
@@ -3515,6 +3536,7 @@ module.exports = {
   getUpcomingAppointmentsForPhone,
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
+  getAgendaKnownClients,
   createAppointment,
   cancelAppointment,
   rescheduleAppointment,
