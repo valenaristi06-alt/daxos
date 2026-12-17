@@ -829,24 +829,45 @@ async function checkReplyRelevance({ business, context, userText, reply, ownerRu
 
 // ── Chat de la agenda (panel del dueño) ───────────────────────────────────────
 // Lee el pedido del dueño y devuelve los datos sueltos (src/agenda-chat.js). No escribe texto
-// para nadie: modelo chico, temperatura 0, herramienta forzada y respuesta corta.
-const AGENDA_CHAT_MODEL = 'claude-haiku-4-5-20251001';
-const AGENDA_CHAT_TIMEOUT_MS = 12000;
+// para nadie: herramienta forzada y respuesta corta.
+// Primero Haiku 5.5 (la décima parte del precio): sin "pensar", esfuerzo bajo y sin temperatura
+// (ese modelo rechaza temperatura distinta de 1). Si falla, se lee con Haiku 4.5 como antes; si
+// el rechazo es de la API (4xx), 5.5 queda apagado una hora para no pagar dos lecturas seguidas.
+const AGENDA_CHAT_MODEL = 'claude-haiku-5-5';
+const AGENDA_CHAT_FALLBACK_MODEL = 'claude-haiku-4-5-20251001';
+const AGENDA_CHAT_TIMEOUT_MS = 8000;
+const AGENDA_CHAT_FALLBACK_TIMEOUT_MS = 10000;
+const AGENDA_CHAT_PAUSE_MS = 60 * 60 * 1000;
+let _agendaChatModelOffUntil = 0;
+
+async function _agendaRead(params, timeoutMs) {
+  let timer;
+  const call = getClient().messages.create(params);
+  const response = await Promise.race([call, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('agenda-chat timeout')), timeoutMs); })]).finally(() => clearTimeout(timer));
+  const t = (response.content || []).find((c) => c.type === 'tool_use');
+  if (!t || !t.input) throw new Error(`agenda-chat: sin lectura (stop=${response.stop_reason || '-'})`);
+  return { input: t.input, usage: response.usage || {}, model: response.model || params.model };
+}
+
 async function readAgendaRequest(system, userMessage, tool) {
-  const call = getClient().messages.create({
-    model: AGENDA_CHAT_MODEL,
+  const base = {
     max_tokens: 300,
-    temperature: 0,
     system,
     tools: [tool],
     tool_choice: { type: 'tool', name: tool.name },
     messages: [{ role: 'user', content: userMessage }],
-  });
-  let timer;
-  const response = await Promise.race([call, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('agenda-chat timeout')), AGENDA_CHAT_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
-  const t = (response.content || []).find((c) => c.type === 'tool_use');
-  if (!t || !t.input) throw new Error('agenda-chat: sin lectura');
-  return { input: t.input, usage: response.usage || {} };
+  };
+  if (Date.now() >= _agendaChatModelOffUntil) {
+    try {
+      return await _agendaRead({ ...base, model: AGENDA_CHAT_MODEL, thinking: { type: 'disabled' }, output_config: { effort: 'low' } }, AGENDA_CHAT_TIMEOUT_MS);
+    } catch (err) {
+      const status = err && err.status;
+      if (status >= 400 && status < 500 && status !== 429) _agendaChatModelOffUntil = Date.now() + AGENDA_CHAT_PAUSE_MS;
+      logError('agenda-chat-modelo', { message: `${AGENDA_CHAT_MODEL} falló (${status || err.message}); se usa ${AGENDA_CHAT_FALLBACK_MODEL}${_agendaChatModelOffUntil > Date.now() ? ' por una hora' : ''}`, stack: '' });
+    }
+  }
+  return _agendaRead({ ...base, model: AGENDA_CHAT_FALLBACK_MODEL, temperature: 0 }, AGENDA_CHAT_FALLBACK_TIMEOUT_MS);
 }
+function _resetAgendaChatModel() { _agendaChatModelOffUntil = 0; } // para las pruebas
 
-module.exports = { readAgendaRequest, checkReplyRelevance, initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };
+module.exports = { readAgendaRequest, _resetAgendaChatModel, checkReplyRelevance, initAnthropicKey, generateReply, analyzeStyle, summarizeWebsite, getLastClaudeUsageId, buildSystemPrompt, _pushTestMockReply, buildOwnerRulesConflictPrompt, checkOwnerRulesConflict, checkUnloadedClaims, interpretVoiceInstructions, parseVoiceInstructionsResult, buildVoiceInstructionsPrompt };

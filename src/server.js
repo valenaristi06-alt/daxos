@@ -2296,7 +2296,7 @@ app.post('/api/agenda/chat', requireAuth, rateLimitWith(30, 5 * 60 * 1000, req =
       read: readAgendaRequest, deps: { getAppointmentsForBusiness, getAgendaKnownClients },
     });
     const u = r.usage || {};
-    console.log(`[agenda-chat] biz=${biz.id} accion=${r.accion || '-'} in=${u.input_tokens ?? 0} out=${u.output_tokens ?? 0}${r.error ? ' lectura=fallo' : ''}`);
+    console.log(`[agenda-chat] biz=${biz.id} accion=${r.accion || '-'} modelo=${r.model || '-'} in=${u.input_tokens ?? 0} out=${u.output_tokens ?? 0}${r.error ? ' lectura=fallo' : ''}`);
     res.json({ reply: r.reply });
   } catch (err) {
     logError('agenda-chat', { message: err.message, stack: err.stack || '' });

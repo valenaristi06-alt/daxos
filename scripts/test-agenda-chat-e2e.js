@@ -115,7 +115,7 @@ function startModel() {
   ok('agendar por la ruta → tarjeta, sin guardar', book.status === 200 && book.body.reply?.card?.kind === 'create', JSON.stringify(book.body));
   const call = modelCalls[n0] || {};
   ok('una sola lectura por mensaje', modelCalls.length === n0 + 1, modelCalls.length - n0);
-  ok('modelo chico, temperatura 0, respuesta corta', /haiku/.test(call.model || '') && call.temperature === 0 && call.max_tokens <= 300, JSON.stringify({ m: call.model, t: call.temperature, mt: call.max_tokens }));
+  ok('modelo chico (Haiku 5.5), sin "pensar", esfuerzo bajo, respuesta corta', call.model === 'claude-haiku-5-5' && call.thinking?.type === 'disabled' && call.output_config?.effort === 'low' && !('temperature' in call) && call.max_tokens <= 300, JSON.stringify({ m: call.model, t: call.temperature, mt: call.max_tokens }));
   ok('herramienta forzada (no escribe texto libre)', call.tool_choice?.type === 'tool' && call.tool_choice?.name === 'leer_pedido');
   ok('lo que lee el modelo es corto', JSON.stringify(call).length < 9000, JSON.stringify(call).length);
 

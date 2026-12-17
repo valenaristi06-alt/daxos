@@ -682,17 +682,18 @@ async function handleMessage({ business, services, history, message, nowMs = Dat
     const reply = respond({ business, services, reading: cleanReading(quick), ownerTexts: [text], nowMs, deps });
     return { reply, accion: `${quick.accion} (atajo)`, usage: null };
   }
-  let reading, usage = null;
+  let reading, usage = null, model = null;
   try {
     const res = await read(readerSystem(business, services, nowMs), readerUserMessage(hist, text), READ_TOOL);
     reading = cleanReading(res && res.input);
     usage = res && res.usage;
+    model = res && res.model;
   } catch (_) {
     return { reply: { text: MODEL_ERROR_TEXT }, accion: null, usage: null, error: true };
   }
   const ownerTexts = [...hist.filter((m) => m.role === 'owner').map((m) => m.text.slice(0, MAX_MESSAGE_CHARS)).slice(-4), text];
   const reply = respond({ business, services, reading, ownerTexts, nowMs, deps });
-  return { reply, accion: reading.accion, usage };
+  return { reply, accion: reading.accion, usage, model };
 }
 
 module.exports = {
