@@ -243,6 +243,19 @@
       </div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Plan pagado por transferencia</div>
+      <div class="action-status" id="plan-transfer-status">Activa el plan por un mes (30 días), sumado al vencimiento si todavía no venció. El monto es opcional: ponelo cuando te llegue la plata.</div>
+      <div class="action-row" style="flex-wrap:wrap">
+        <select class="action-input" id="plan-transfer-plan" style="width:190px" onchange="planTransferReset()">
+          <option value="arranque">Arranque ($2.990)</option>
+          <option value="crecimiento" selected>Crecimiento ($5.990)</option>
+          <option value="a_medida">A medida</option>
+        </select>
+        <input class="action-input" type="text" inputmode="numeric" id="plan-transfer-amount" placeholder="monto recibido (opcional)" style="width:200px" maxlength="9" oninput="planTransferReset()">
+        <button class="btn-action" id="plan-transfer-save" onclick="savePlanTransfer()">Activar 1 mes</button>
+      </div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Avisos al dueño</div>
       <div class="action-status" id="owner-contact-status">Cargando…</div>
       <div class="action-row" style="flex-wrap:wrap">
@@ -401,6 +414,50 @@
     status.textContent = 'Guardado. ' + status.textContent;
   }
 
+  // Plan por transferencia: primer toque explica en la tarjeta, el segundo ("Sí, activar") guarda.
+  let _planTransferArmed = false;
+  function planTransferReset() {
+    if (!_planTransferArmed) return;
+    _planTransferArmed = false;
+    document.getElementById('plan-transfer-save').textContent = 'Activar 1 mes';
+  }
+  async function savePlanTransfer() {
+    const sel = document.getElementById('plan-transfer-plan');
+    const plan = sel.value;
+    const planLabel = sel.options[sel.selectedIndex].text.replace(/ \(.*\)$/, '');
+    const amount = document.getElementById('plan-transfer-amount').value.trim();
+    const btn = document.getElementById('plan-transfer-save');
+    const status = document.getElementById('plan-transfer-status');
+    if (!_planTransferArmed) {
+      _planTransferArmed = true;
+      btn.textContent = 'Sí, activar';
+      status.textContent = `Este negocio queda en ${planLabel}, pago, por un mes más.${amount ? ` Se anota un pago por transferencia de $${amount}.` : ' No se anota ningún pago (sin monto).'} Tocá "Sí, activar" para confirmar.`;
+      return;
+    }
+    _planTransferArmed = false;
+    btn.textContent = 'Activar 1 mes';
+    btn.disabled = true;
+    const r = await fetch(`/admin/api/plan-transfer/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan, months: 1, amount: amount || null }) });
+    const j = await r.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!r.ok) { status.textContent = j.error || 'No se pudo activar.'; return; }
+    document.getElementById('plan-transfer-amount').value = '';
+    status.textContent = `Activado: ${planLabel} hasta el ${fmt(j.plan_expires_at)}.${j.amount ? ` Pago anotado: $${j.amount}.` : ''}`;
+    const br = await fetch(`/admin/api/business/${_bizId}`);
+    if (br.ok) renderPlan(await br.json());
+  }
+
+  function renderPlan(d) {
+    const isPaying = d.plan && d.plan !== 'arranque';
+    let pl = '';
+    pl += row('Plan', `<span class="plan-pill ${isPaying ? 'paying' : ''}">${escHtml(d.plan || 'arranque')}</span>`, false);
+    pl += row('Estado suscripción', escHtml(d.subscription_status || '—'), true);
+    pl += row('Trial vence', fmt(d.trial_ends_at), true);
+    pl += row('Plan pagado', fmt(d.plan_paid_at), true);
+    pl += row('Plan vence', fmt(d.plan_expires_at), true);
+    document.getElementById('config-plan').innerHTML = pl;
+  }
+
   // Instagram: habilitar el botón "Conectar Instagram" en el panel de este negocio.
   function renderIgAdmin(d) {
     const st = document.getElementById('ig-admin-status');
@@ -458,14 +515,8 @@
     document.getElementById('config-general').innerHTML = gen;
 
     // Config — plan / status
-    const isPaying = d.plan && d.plan !== 'arranque';
-    let pl = '';
-    pl += row('Plan', `<span class="plan-pill ${isPaying ? 'paying' : ''}">${escHtml(d.plan || 'arranque')}</span>`, false);
-    pl += row('Estado suscripción', escHtml(d.subscription_status || '—'), true);
-    pl += row('Trial vence', fmt(d.trial_ends_at), true);
-    pl += row('Plan pagado', fmt(d.plan_paid_at), true);
-    pl += row('Plan vence', fmt(d.plan_expires_at), true);
-    document.getElementById('config-plan').innerHTML = pl;
+    renderPlan(d);
+    if (d.plan && document.querySelector(`#plan-transfer-plan option[value="${d.plan}"]`)) document.getElementById('plan-transfer-plan').value = d.plan;
 
     // WhatsApp status
     renderWaStatus(d);

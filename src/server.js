@@ -7272,6 +7272,42 @@ app.post('/admin/api/owner-contact/:id', requireAdmin, (req, res) => {
   res.json({ ok: true, owner_email: fresh.email, owner_phone: fresh.phone || null });
 });
 
+// Admin: activar un plan pagado por transferencia (sin Mercado Pago). Deja el plan pago y activo
+// por N meses (30 días cada uno, como un pago de Mercado Pago), sumados al vencimiento actual si
+// todavía no venció. Si se pone el monto recibido, queda anotado como pago (cuenta en "Pagando" y
+// en el revenue del mes). Reactiva las conversaciones pausadas por fin de prueba.
+const TRANSFER_PLANS = { arranque: 'Arranque', crecimiento: 'Crecimiento', a_medida: 'A medida' };
+app.post('/admin/api/plan-transfer/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const body = req.body || {};
+  const plan = String(body.plan || '');
+  if (!TRANSFER_PLANS[plan]) return res.status(400).json({ error: 'Elegí un plan.' });
+  const months = Number(body.months ?? 1);
+  if (!Number.isInteger(months) || months < 1 || months > 12) return res.status(400).json({ error: 'Los meses van de 1 a 12.' });
+  let amount = null;
+  if (body.amount !== undefined && body.amount !== null && String(body.amount).trim() !== '') {
+    amount = Number(String(body.amount).replace(/[.\s]/g, '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) return res.status(400).json({ error: 'El monto no es válido. Escribilo en pesos, por ejemplo 5990.' });
+  }
+  const now = Date.now();
+  const current = business.plan_expires_at ? parseSqliteUtc(business.plan_expires_at) : 0;
+  const from = Number.isFinite(current) && current > now ? current : now;
+  const paidAt = new Date(now).toISOString();
+  const expiresAt = new Date(from + months * 30 * 24 * 60 * 60 * 1000).toISOString();
+  upgradePlan(id, plan, paidAt, expiresAt);
+  if (amount !== null) {
+    savePayment({
+      businessId: id, mpPaymentId: `transferencia-${id}-${now}`, amount, currency: 'UYU', paidAt,
+      rawJson: JSON.stringify({ via: 'transferencia', plan, months, registrado_por: 'admin' }),
+    });
+  }
+  console.log(`[admin] plan-transfer biz=${id} plan=${plan} meses=${months} monto=${amount ?? '-'} vence=${expiresAt.slice(0, 10)}`);
+  const fresh = getBusinessById(id);
+  res.json({ ok: true, plan: fresh.plan, plan_paid_at: fresh.plan_paid_at, plan_expires_at: fresh.plan_expires_at, subscription_status: fresh.subscription_status, amount });
+});
+
 app.post('/admin/api/silent/:id', requireAdmin, (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) return res.status(400).json({ error: 'ID inválido' });
