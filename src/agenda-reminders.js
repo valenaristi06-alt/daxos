@@ -16,7 +16,7 @@
 const agenda = require('./agenda');
 
 const TZ = agenda.TZ;
-const TEMPLATE_NAME = 'recordatorio_de_turno';
+const TEMPLATE_NAME = 'recordatorio_de_turno_v2'; // v2: texto más cercano (la v1 quedó sin usar)
 const TEMPLATE_LANG = 'es';
 const SEND_FROM_HOUR = 10;
 const SEND_TO_HOUR = 20;
@@ -26,7 +26,7 @@ const FRESH_MS = 3 * 3600 * 1000; // el cliente lo acaba de agendar por chat: to
 const DOW = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
 // Texto de la plantilla. {{1}} negocio · {{2}} a nombre de quién · {{3}} día · {{4}} hora.
-const TEMPLATE_BODY = 'Hola. Este es un mensaje automático de recordatorio de {{1}}.\n\nTurno a nombre de {{2}}: {{3}} a las {{4}}.\n\nSi no podés venir, respondé este mensaje para avisarnos.';
+const TEMPLATE_BODY = '¡Hola! 😊 Te escribimos de {{1}} para recordarte el turno a nombre de {{2}}: {{3}} a las {{4}}.\n\nSi no podés venir, avisanos respondiendo este mensaje. ¡Te esperamos!\n\nEste es un mensaje automático de recordatorio.';
 function templateDefinition() {
   return {
     name: TEMPLATE_NAME, language: TEMPLATE_LANG, category: 'UTILITY',

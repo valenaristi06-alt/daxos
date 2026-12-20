@@ -53,7 +53,7 @@ meta = http.createServer((q, s) => {
     const json = (code, o) => { s.writeHead(code, { 'Content-Type': 'application/json' }); s.end(JSON.stringify(o)); };
     if (q.url.includes('/message_templates')) {
       if (q.method === 'POST') { templateCreated = JSON.parse(b); templateStatus = 'PENDING'; return json(200, { id: '1', status: 'PENDING', category: 'UTILITY' }); }
-      return json(200, { data: templateStatus ? [{ name: 'recordatorio_de_turno', status: templateStatus, category: 'UTILITY', language: 'es' }] : [] });
+      return json(200, { data: templateStatus ? [{ name: 'recordatorio_de_turno_v2', status: templateStatus, category: 'UTILITY', language: 'es' }] : [] });
     }
     if (q.url.endsWith('/messages')) {
       const m = JSON.parse(b);
@@ -172,7 +172,7 @@ const TSV = [
     && sent.find((m) => m.to === '59893499619').template.components[0].parameters[3].text === '10:30');
   const lil = sent.find((m) => m.to === '59899276909');
   const lp = lil.template.components[0].parameters.map((p) => p.text);
-  ok('va con plantilla, con negocio, nombre, día y hora', lil.type === 'template' && lil.template.name === 'recordatorio_de_turno' && lp[0] === 'Dental Test' && lp[3] === '10:15' && new RegExp(`^mañana \\S+ ${DD2}/${MM2}$`).test(lp[2]), JSON.stringify(lp));
+  ok('va con plantilla, con negocio, nombre, día y hora', lil.type === 'template' && lil.template.name === 'recordatorio_de_turno_v2' && lp[0] === 'Dental Test' && lp[3] === '10:15' && new RegExp(`^mañana \\S+ ${DD2}/${MM2}$`).test(lp[2]), JSON.stringify(lp));
   ok('el nombre va sin la nota interna entre paréntesis', lp[1] === 'Lilian', lp[1]);
   ok('mismo celular con dos nombres → un recordatorio para cada uno', sent.filter((m) => m.to === '59895016431').length === 2);
   ok('el turno de otro día no recibe nada todavía', !sent.some((m) => m.to === '59898111222'));
@@ -181,7 +181,7 @@ const TSV = [
   const bad = rows.find((x) => x.customer_phone === '59894626926');
   ok('el que WhatsApp rechazó queda anotado con el motivo', bad && !bad.reminder_sent_at && /131026|undeliverable/i.test(bad.reminder_error || ''), JSON.stringify(bad));
   const conv = w.prepare(`SELECT m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.customer_id = '59899276909' AND m.role = 'assistant'`).all();
-  ok('el recordatorio queda en la conversación del cliente', conv.length === 1 && /mensaje automático de recordatorio de Dental Test/.test(conv[0].content) && /Turno a nombre de Lilian: mañana/.test(conv[0].content), JSON.stringify(conv));
+  ok('el recordatorio queda en la conversación del cliente', conv.length === 1 && /Te escribimos de Dental Test para recordarte el turno a nombre de Lilian: mañana/.test(conv[0].content) && /Este es un mensaje automático de recordatorio\.$/.test(conv[0].content), JSON.stringify(conv));
 
   failPhone = null;
   const n = sent.length;
