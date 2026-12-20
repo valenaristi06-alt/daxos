@@ -1327,6 +1327,25 @@ db.exec(`
     }
   }
 
+  // Recordatorios de turnos (el día anterior). Apagados por defecto, por negocio.
+  // - businesses.agenda_reminders_enabled: 1 = se mandan.
+  // - businesses.agenda_reminder_template: nombre de la plantilla de WhatsApp aprobada por Meta
+  //   (hace falta para escribirle a quien no escribió en las últimas 24 h).
+  // - agenda_appointments.reminder_error: por qué no salió el recordatorio (no se reintenta).
+  if (!applied('050_agenda_reminders')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('agenda_reminders_enabled')) db.exec('ALTER TABLE businesses ADD COLUMN agenda_reminders_enabled INTEGER NOT NULL DEFAULT 0');
+      if (!cols.includes('agenda_reminder_template')) db.exec('ALTER TABLE businesses ADD COLUMN agenda_reminder_template TEXT');
+      const aptCols = db.prepare('PRAGMA table_info(agenda_appointments)').all().map(c => c.name);
+      if (aptCols.length && !aptCols.includes('reminder_error')) db.exec('ALTER TABLE agenda_appointments ADD COLUMN reminder_error TEXT');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('050_agenda_reminders');
+      console.log('[migration 050] agenda reminders ready');
+    } catch (e) {
+      console.error('[migration 050] failed (non-fatal):', e.message);
+    }
+  }
+
 })();
 
 db.exec(`CREATE TABLE IF NOT EXISTS es_pending (
@@ -3047,6 +3066,69 @@ function getAgendaKnownClients(businessId) {
   `).all(businessId, businessId);
 }
 
+// Base de clientes de la agenda: una fila por teléfono (hay nombres repetidos; el teléfono es lo
+// que distingue). Nombre = el del turno más reciente; "names" = todos los nombres usados con ese
+// teléfono (una madre que agenda a sus hijos, por ejemplo).
+function getAgendaClients(businessId) {
+  const nowIso = new Date().toISOString();
+  return db.prepare(`
+    SELECT a.customer_phone AS phone,
+      (SELECT x.client_name FROM agenda_appointments x WHERE x.business_id = a.business_id AND x.customer_phone = a.customer_phone
+         AND x.client_name IS NOT NULL AND TRIM(x.client_name) != '' ORDER BY x.starts_at DESC LIMIT 1) AS name,
+      (SELECT GROUP_CONCAT(n, ' | ') FROM (SELECT DISTINCT TRIM(y.client_name) AS n FROM agenda_appointments y
+         WHERE y.business_id = a.business_id AND y.customer_phone = a.customer_phone AND y.client_name IS NOT NULL AND TRIM(y.client_name) != '')) AS names,
+      SUM(CASE WHEN a.status = 'confirmed' THEN 1 ELSE 0 END) AS total,
+      SUM(CASE WHEN a.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+      MIN(CASE WHEN a.status = 'confirmed' AND a.starts_at >= ? THEN a.starts_at END) AS next_at,
+      MAX(CASE WHEN a.status = 'confirmed' AND a.starts_at < ? THEN a.starts_at END) AS last_at
+    FROM agenda_appointments a
+    WHERE a.business_id = ?
+    GROUP BY a.customer_phone
+    ORDER BY name COLLATE NOCASE
+    LIMIT 5000
+  `).all(nowIso, nowIso, businessId);
+}
+
+function getAgendaClientAppointments(businessId, phone) {
+  return db.prepare(`
+    SELECT a.id, a.client_name, a.notes, a.starts_at, a.ends_at, a.status, a.reminder_sent_at, s.name AS service_name
+    FROM agenda_appointments a LEFT JOIN agenda_services s ON s.id = a.service_id
+    WHERE a.business_id = ? AND a.customer_phone = ?
+    ORDER BY a.starts_at DESC LIMIT 200
+  `).all(businessId, phone);
+}
+
+// ── Recordatorios ────────────────────────────────────────────────────────────
+function setAgendaReminders(businessId, { enabled, template } = {}) {
+  if (enabled !== undefined) db.prepare('UPDATE businesses SET agenda_reminders_enabled = ? WHERE id = ?').run(enabled ? 1 : 0, businessId);
+  if (template !== undefined) db.prepare('UPDATE businesses SET agenda_reminder_template = ? WHERE id = ?').run(template || null, businessId);
+}
+function getBusinessesWithAgendaReminders() {
+  return db.prepare('SELECT * FROM businesses WHERE agenda_reminders_enabled = 1 AND agenda_enabled = 1').all();
+}
+// Turnos confirmados de un rango que todavía no tuvieron recordatorio (ni intento fallido).
+function getAppointmentsNeedingReminder(businessId, fromUtc, toUtc) {
+  return db.prepare(`
+    SELECT a.id, a.customer_phone, a.client_name, a.starts_at, a.created_at, a.confirmed_by, s.name AS service_name
+    FROM agenda_appointments a LEFT JOIN agenda_services s ON s.id = a.service_id
+    WHERE a.business_id = ? AND a.status = 'confirmed' AND a.starts_at >= ? AND a.starts_at < ?
+      AND a.reminder_sent_at IS NULL AND a.reminder_error IS NULL
+    ORDER BY a.starts_at
+  `).all(businessId, fromUtc, toUtc);
+}
+function markAppointmentReminder(ids, { sentAt = null, error = null }) {
+  const st = db.prepare(`UPDATE agenda_appointments SET reminder_sent_at = COALESCE(?, reminder_sent_at), reminder_error = ?, updated_at = datetime('now') WHERE id = ?`);
+  for (const id of ids) st.run(sentAt, error ? String(error).slice(0, 300) : null, id);
+}
+function countAgendaReminderStats(businessId, fromUtc, toUtc) {
+  return db.prepare(`
+    SELECT SUM(CASE WHEN reminder_sent_at IS NOT NULL THEN 1 ELSE 0 END) AS sent,
+           SUM(CASE WHEN reminder_error IS NOT NULL THEN 1 ELSE 0 END) AS failed,
+           SUM(CASE WHEN reminder_sent_at IS NULL AND reminder_error IS NULL THEN 1 ELSE 0 END) AS pending
+    FROM agenda_appointments WHERE business_id = ? AND status = 'confirmed' AND starts_at >= ? AND starts_at < ?
+  `).get(businessId, fromUtc, toUtc);
+}
+
 const createAppointment = db.transaction(({
   businessId, conversationId, serviceId, customerPhone,
   clientName, notes, startsAt, endsAt, confirmedBy = null,
@@ -3064,6 +3146,37 @@ const createAppointment = db.transaction(({
   console.log(`[agenda] created id=${r.lastInsertRowid} biz=${businessId} phone=${customerPhone} starts=${startsAt}`);
   return getAppointmentById(r.lastInsertRowid);
 });
+
+// Carga en bloque de turnos y bloqueos ya armados (src/agenda-import.js). Cada turno pasa por las
+// mismas reglas que uno cargado a mano (lugar y bloqueos); el que no entra queda anotado con el
+// motivo y los demás siguen. Con apply=false hace todo y lo deshace: sirve para revisar antes.
+// No manda ningún aviso. Volver a correrla no duplica: saltea lo que ya está.
+const _DRY_RUN = Symbol('dry-run');
+function importAgendaPlan(businessId, plan, { apply = false } = {}) {
+  const out = { created: [], skipped: [], failed: [], blocks: 0, blocksSkipped: 0 };
+  const run = db.transaction(() => {
+    const exists = db.prepare(`SELECT id FROM agenda_appointments WHERE business_id = ? AND status = 'confirmed' AND starts_at = ? AND customer_phone = ?`);
+    for (const a of plan.appointments) {
+      if (exists.get(businessId, a.startsAt, a.phone)) { out.skipped.push(a); continue; }
+      try {
+        const apt = createAppointment({ businessId, conversationId: null, serviceId: null, customerPhone: a.phone,
+          clientName: a.name, notes: a.notes || null, startsAt: a.startsAt, endsAt: a.endsAt, confirmedBy: 'owner' });
+        out.created.push({ ...a, id: apt.id });
+      } catch (e) {
+        out.failed.push({ ...a, reason: e.message === 'SLOT_TAKEN' ? 'ya hay un turno en ese horario' : e.message === 'SLOT_BLOCKED' ? 'ese horario está bloqueado' : e.message });
+      }
+    }
+    const blockExists = db.prepare('SELECT id FROM agenda_blocks WHERE business_id = ? AND starts_at = ? AND reason = ?');
+    for (const b of plan.blocks) {
+      if (blockExists.get(businessId, b.startsAt, b.reason)) { out.blocksSkipped++; continue; }
+      createAgendaBlock(businessId, { startsAt: b.startsAt, endsAt: b.endsAt, reason: b.reason });
+      out.blocks++;
+    }
+    if (!apply) throw _DRY_RUN;
+  });
+  try { run(); } catch (e) { if (e !== _DRY_RUN) throw e; }
+  return out;
+}
 
 function cancelAppointment(id, cancelledBy, reason = null) {
   const r = db.prepare(`
@@ -3536,6 +3649,8 @@ module.exports = {
   getUpcomingAppointmentsForPhone,
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
+  importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
+  getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
   getAgendaKnownClients,
   createAppointment,
   cancelAppointment,

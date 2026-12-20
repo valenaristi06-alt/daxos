@@ -197,6 +197,8 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   setAgendaAutoConfirm, setAgendaCapacity, setAgendaServiceDuration, getPendingBookingsByBusiness, getBookingById,
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
+  importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
+  getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
   createAppointment, cancelAppointment, rescheduleAppointment,
   rescheduleAppointmentByOwner, setAgendaEnabled, setAgendaCancelMinBefore,
   updateAppointmentNotification,
@@ -411,10 +413,12 @@ async function extractTextFromFile(buffer, mimetype, originalname) {
 }
 
 const fs = require('fs');
-const { sendWhatsAppMessage, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, parseSplitParts, splitAndSend, sanitizeForClient } = require('./whatsapp');
+const { sendWhatsAppMessage, sendWhatsAppTemplate, createMessageTemplate, getMessageTemplate, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, parseSplitParts, splitAndSend, sanitizeForClient } = require('./whatsapp');
 const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getAllSlotsForDate } = require('./agenda');
 const agendaFlow = require('./agenda-flow');
 const agendaChat = require('./agenda-chat');
+const agendaImport = require('./agenda-import');
+const agendaReminders = require('./agenda-reminders');
 const { generateAudioBuffer, transcribeAudio, getSubscriptionUsage, generateNaturalAudio, usesNaturalRecipe, getCreditState, planTakes, onCreditsExhausted } = require('./elevenlabs');
 const { convertToOgg, analyzeVoiceNote } = require('./audio');
 const { mediaReply, mediaPlaceholder, readIncomingDocument, IMAGE_MAX_BYTES, DOC_MAX_BYTES } = require('./incoming-media');
@@ -2261,6 +2265,22 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
     client_notice = await notifyClientOfAgendaChange(biz, newApt.id, oldApt.customer_phone, clientMsg, 'reschedule');
   }
   res.json({ ...newApt, client_notice });
+});
+
+// ── Base de clientes de la agenda: una fila por teléfono ─────────────────────────────
+app.get('/api/agenda/clients', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  res.json({ clients: getAgendaClients(biz.id) });
+});
+app.get('/api/agenda/clients/:phone', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  res.json({ appointments: getAgendaClientAppointments(biz.id, String(req.params.phone || '').slice(0, 40)) });
 });
 
 // ── Chat de la agenda: el dueño escribe "agendá a Juan el martes a las 10" ────────────
@@ -7272,6 +7292,87 @@ app.post('/admin/api/owner-contact/:id', requireAdmin, (req, res) => {
   res.json({ ok: true, owner_email: fresh.email, owner_phone: fresh.phone || null });
 });
 
+// Admin: cargar una planilla de turnos (src/agenda-import.js). Primero se revisa (apply=false: no
+// guarda nada y dice qué pasaría) y después se carga. No manda avisos a nadie.
+app.post('/admin/api/agenda-import/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const text = typeof req.body?.text === 'string' ? req.body.text : '';
+  if (!text.trim()) return res.status(400).json({ error: 'Pegá las filas de la planilla.' });
+  if (text.length > 80000) return res.status(400).json({ error: 'Son demasiadas filas juntas. Cargalas en partes.' });
+  const { rows, errors } = agendaImport.parseRows(text);
+  if (errors.length) return res.status(400).json({ error: `Hay filas que no se entienden: ${errors.slice(0, 5).join(' · ')}` });
+  if (!rows.length) return res.status(400).json({ error: 'No encontré ninguna fila.' });
+  const apply = req.body?.apply === true;
+  const plan = agendaImport.buildPlan(rows);
+  const result = importAgendaPlan(id, plan, { apply });
+  if (apply) console.log(`[admin] agenda-import biz=${id} turnos=${result.created.length} ya=${result.skipped.length} fallaron=${result.failed.length} bloqueos=${result.blocks}`);
+  res.json({ ok: true, applied: apply, filas: rows.length, agenda_prendida: !!business.agenda_enabled, lugares_a_la_vez: business.agenda_capacity || 1, ...agendaImport.summarize(plan, result) });
+});
+
+// Admin: recordatorios de turnos del día anterior (src/agenda-reminders.js).
+const agendaLib = require('./agenda');
+function _reminderWaba(business) {
+  if (!business.waba_id || business.wa_provider === 'kapso') return null;
+  return { wabaId: business.waba_id, accessToken: business.wa_access_token || undefined };
+}
+async function _reminderState(business) {
+  const tomorrow = agendaLib.addDays(new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date()), 1);
+  const stats = countAgendaReminderStats(business.id, agendaLib.mvdToUtcIso(tomorrow, '00:00'), agendaLib.mvdToUtcIso(agendaLib.addDays(tomorrow, 1), '00:00'));
+  const out = { enabled: !!business.agenda_reminders_enabled, template: business.agenda_reminder_template || null, meta: null, meta_error: null,
+    text: agendaReminders.TEMPLATE_BODY, tomorrow: { sent: stats.sent || 0, failed: stats.failed || 0, pending: stats.pending || 0 } };
+  const waba = _reminderWaba(business);
+  if (!waba) { out.meta_error = 'Este negocio no tiene WhatsApp conectado directo con Meta.'; return out; }
+  try { out.meta = await getMessageTemplate(waba, agendaReminders.TEMPLATE_NAME); } catch (e) { out.meta_error = e.message; }
+  return out;
+}
+app.get('/admin/api/agenda-reminders/:id', requireAdmin, async (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  res.json(await _reminderState(business));
+});
+app.post('/admin/api/agenda-reminders/:id/template', requireAdmin, async (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const waba = _reminderWaba(business);
+  if (!waba) return res.status(400).json({ error: 'Este negocio no tiene WhatsApp conectado directo con Meta.' });
+  try {
+    const existing = await getMessageTemplate(waba, agendaReminders.TEMPLATE_NAME);
+    if (!existing) await createMessageTemplate(waba, agendaReminders.templateDefinition());
+    console.log(`[admin] agenda-reminders template biz=${business.id} ${existing ? 'ya existía' : 'creada'}`);
+  } catch (e) {
+    logError('agenda-reminder-template', { message: `biz=${business.id} ${e.message}`, stack: '' });
+    return res.status(502).json({ error: `Meta no aceptó la plantilla: ${e.message}` });
+  }
+  res.json(await _reminderState(business));
+});
+app.post('/admin/api/agenda-reminders/:id/enable', requireAdmin, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const enabled = req.body?.enabled === true;
+  if (enabled) {
+    const st = await _reminderState(business);
+    if (!st.meta || st.meta.status !== 'APPROVED') return res.status(400).json({ error: 'Todavía no se puede prender: Meta no aprobó la plantilla.' });
+    setAgendaReminders(id, { enabled: true, template: agendaReminders.TEMPLATE_NAME });
+  } else {
+    setAgendaReminders(id, { enabled: false });
+  }
+  console.log(`[admin] agenda-reminders biz=${id} enabled=${enabled}`);
+  res.json(await _reminderState(getBusinessById(id)));
+});
+
+// Solo para las pruebas: correr ya una pasada de recordatorios (con la hora que se le pase).
+if (process.env.NODE_ENV === 'test') {
+  app.post('/admin/api/agenda-reminders-run', requireAdmin, async (req, res) => {
+    _testReminderNow = Number(req.body?.now) || null;
+    await runAgendaReminders();
+    res.json({ ok: true });
+  });
+}
+let _testReminderNow = null;
+
 // Admin: activar un plan pagado por transferencia (sin Mercado Pago). Deja el plan pago y activo
 // por N meses (30 días cada uno, como un pago de Mercado Pago), sumados al vencimiento actual si
 // todavía no venció. Si se pone el monto recibido, queda anotado como pago (cuenta en "Pagando" y
@@ -8297,6 +8398,32 @@ if (process.env.WATCH_JOBS !== 'off') {
 
 // Human-pause timeout check — every 5 minutes
 setInterval(resumeHumanTimedOut, 5 * 60 * 1000);
+
+// Recordatorios de turnos del día anterior: una pasada cada 10 minutos (src/agenda-reminders.js).
+let _agendaRemindersRunning = false;
+async function runAgendaReminders() {
+  if (_agendaRemindersRunning) return;
+  _agendaRemindersRunning = true;
+  try {
+    const r = await agendaReminders.runOnce({
+      getBusinessesWithAgendaReminders, getAppointmentsNeedingReminder, markAppointmentReminder, logError,
+      accessOk: (biz) => _agendaAccessOk(biz),
+      credsFor: (biz) => { const c = _agendaWaCreds(biz); return c && c.provider !== 'baileys' ? c : null; },
+      lastUserMessageMs: (bizId, phone) => parseSqliteUtc(getLastUserMessageAtForPhone(bizId, phone)) || 0,
+      sendText: (to, text, creds) => sendWhatsAppMessage(to, text, creds, { bypassPause: true }).then((x) => { if (x && x.skipped) throw new Error(`skipped:${x.skipped}`); }),
+      sendTemplate: (to, tpl, creds) => sendWhatsAppTemplate(to, tpl, creds),
+      // Queda en la conversación, así el asistente sabe de qué habla el cliente si contesta.
+      recordSent: (biz, phone, text) => { try { const conv = getOrCreateConversation(biz.id, phone); _dbAddMessage(conv.id, 'assistant', text); } catch (_) {} },
+      pauseMs: process.env.NODE_ENV === 'test' ? 0 : 400,
+    }, _testReminderNow || Date.now());
+    if (r.ran && (r.sent || r.failed)) console.log(`[agenda-reminders] enviados=${r.sent} fallaron=${r.failed}`);
+  } catch (err) {
+    logError('agenda-reminders-job', { message: err.message, stack: err.stack || '' });
+  } finally {
+    _agendaRemindersRunning = false;
+  }
+}
+if (process.env.NODE_ENV !== 'test') setInterval(runAgendaReminders, 10 * 60 * 1000);
 resumeOwnerPaused();
 setInterval(resumeOwnerPaused, 5 * 60 * 1000);
 setInterval(() => {

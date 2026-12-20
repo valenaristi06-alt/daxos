@@ -114,6 +114,52 @@ async function sendWhatsAppMessage(to, text, creds, opts) {
   return data;
 }
 
+// Mensaje con plantilla aprobada por Meta: lo único que WhatsApp deja mandar cuando el cliente no
+// escribió en las últimas 24 h. Meta cobra cada uno. params = textos del cuerpo, en orden.
+// No pasa por la pausa del asistente: un recordatorio de turno sale igual.
+async function sendWhatsAppTemplate(to, { name, lang = 'es', params = [] }, creds) {
+  if (demoTransport.isDemoCreds(creds) || instagram.isIgCustomer(to) || instagram.isIgCreds(creds) || creds.provider === 'baileys') {
+    throw new Error('template: canal no soportado');
+  }
+  const { messagesUrl, jsonHeaders, doFetch } = getApiConfig(creds);
+  const res = await doFetch(messagesUrl(creds.phoneNumberId), {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'template',
+      template: {
+        name,
+        language: { code: lang },
+        components: [{ type: 'body', parameters: params.map((t) => ({ type: 'text', text: String(t) })) }],
+      },
+    }),
+  }, 'sendWhatsAppTemplate');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`WhatsApp API error ${res.status}: ${JSON.stringify(data)}`);
+  return data;
+}
+
+// Plantillas de la cuenta de WhatsApp del negocio (solo conexión directa con Meta).
+async function createMessageTemplate({ wabaId, accessToken }, template) {
+  const res = await metaFetch(`${META_BASE}/${encodeURIComponent(wabaId)}/message_templates`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(template),
+  }, accessToken, 'createMessageTemplate');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data?.error?.error_user_msg || data?.error?.message || `Meta respondió ${res.status}`), { status: res.status });
+  return data;
+}
+async function getMessageTemplate({ wabaId, accessToken }, name) {
+  const res = await metaFetch(`${META_BASE}/${encodeURIComponent(wabaId)}/message_templates?name=${encodeURIComponent(name)}&fields=name,status,category,language,rejected_reason`, {
+    method: 'GET', headers: {},
+  }, accessToken, 'getMessageTemplate');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data?.error?.message || `Meta respondió ${res.status}`), { status: res.status });
+  return (data.data || []).find((t) => t.name === name) || null;
+}
+
 // Voice note = OGG container, Opus codec, mono. Each API has its own marker:
 //   Meta    → upload type "audio/ogg" + audio.voice = true
 //   Baileys → mimetype "audio/ogg; codecs=opus" + ptt = true (+ seconds and waveform)
@@ -570,4 +616,4 @@ function sanitizeForClient(txt, logFn) {
   return cleaned;
 }
 
-module.exports = { sendWhatsAppMessage, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, isAllowedKapsoHost, parseSplitParts, splitAndSend, sanitizeForClient, isSendBlocked: _blockedByPause, VOICE_UPLOAD_MIME, VOICE_BAILEYS_MIME };
+module.exports = { sendWhatsAppMessage, sendWhatsAppTemplate, createMessageTemplate, getMessageTemplate, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, isAllowedKapsoHost, parseSplitParts, splitAndSend, sanitizeForClient, isSendBlocked: _blockedByPause, VOICE_UPLOAD_MIME, VOICE_BAILEYS_MIME };

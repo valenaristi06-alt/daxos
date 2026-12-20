@@ -443,7 +443,7 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
     const asked = normPhone(r.telefono);
     let phone = asked.length >= 7 && phones.has(asked) ? asked : '';
     if (!phone && phones.size === 1) phone = [...phones][0];
-    if (!name && !phone) return { text: '¿A nombre de quién es el turno? Si lo tenés, pasame también su celular.' };
+    if (!name && !phone) return { text: '¿A nombre de quién es el turno? Pasame nombre y apellido y su celular.' };
 
     // 2. Qué servicio.
     const sv = pickService(services, texts);
@@ -483,7 +483,9 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
           options: list.slice(0, 5).map((c) => ({ label: `${c.name} · ${showPhone(c.phone)}`, send: `${c.name} ${showPhone(c.phone)}` })),
         };
       } else {
-        return { text: `¿Cuál es el celular de ${name}? Lo necesito para guardar el turno y avisarle.` };
+        return { text: nameTokens(name).length < 2
+          ? `¿Cuál es el apellido y el celular de ${name}? El celular lo necesito sí o sí: es lo que distingue a dos clientes con el mismo nombre.`
+          : `¿Cuál es el celular de ${name}? Lo necesito para guardar el turno y avisarle.` };
       }
     }
 

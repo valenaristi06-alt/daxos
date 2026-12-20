@@ -470,6 +470,14 @@
     .achat-form input:focus { border-color: var(--accent); }
     .achat-form .btn-agenda-add { height: 44px; flex-shrink: 0; }
     .achat-form .btn-agenda-add:disabled { opacity: .5; cursor: default; }
+    .clients-row { display: block; width: 100%; text-align: left; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font-family: var(--sans); cursor: pointer; }
+    .clients-row:hover { background: var(--accent-dim); }
+    .clients-row b { display: block; font-size: 15px; font-weight: 600; }
+    .clients-row span { display: block; font-size: 13px; color: var(--muted-2); margin-top: 2px; }
+    .clients-apt { padding: 9px 4px; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.45; }
+    .clients-apt small { display: block; color: var(--muted-2); font-size: 13px; }
+    .clients-empty { padding: 18px 4px; color: var(--muted-2); font-size: 14px; }
+    .clients-back { background: none; border: 0; color: var(--muted-2); font-family: var(--sans); font-size: 13px; cursor: pointer; padding: 4px 0 10px; text-decoration: underline; }
     .achat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .modal .field-row .field { flex: 1; }
     .apt-block.compact .ab-svc { display: none; }
@@ -1242,6 +1250,7 @@
             <button id="btn-view-week"  class="view-toggle-btn" type="button">Semana</button>
             <button id="btn-view-month" class="view-toggle-btn" type="button">Mes</button>
           </div>
+          <button id="btn-clients" type="button" hidden style="height:36px;padding:0 14px;border:1px solid var(--border-2);border-radius:8px;background:transparent;color:var(--text);font-family:var(--sans);font-size:14px;cursor:pointer">Clientes</button>
           <button id="btn-add-apt-header" class="btn-agenda-add" type="button" style="display:none">+ Agregar turno</button>
           <button id="btn-deactivate-agenda" type="button" title="Apagar agenda" style="display:none;padding:5px 10px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-secondary);font-size:12px;cursor:pointer">Apagar</button>
         </div>
@@ -1465,6 +1474,21 @@
   </div>
 </div>
 
+<!-- Modal: base de clientes (public/js/agenda-clients.js) -->
+<div class="modal-backdrop" id="clients-backdrop"></div>
+<div class="modal" id="clients-modal" role="dialog" aria-modal="true" aria-labelledby="clients-title" style="width:min(560px, calc(100vw - 32px));max-height:calc(100vh - 48px);display:flex;flex-direction:column">
+  <div class="modal-header">
+    <span class="modal-title" id="clients-title">Clientes</span>
+    <button class="detail-close-btn" id="clients-close" aria-label="Cerrar" type="button">&#215;</button>
+  </div>
+  <p id="clients-sub" style="font-size:13px;color:var(--muted-2);margin:-8px 0 12px">Todos los que tienen o tuvieron un turno. Cada cliente se distingue por su celular.</p>
+  <div class="field" id="clients-search-wrap" style="margin-bottom:10px">
+    <label for="clients-search" class="achat-sr">Buscar por nombre o celular</label>
+    <input type="search" id="clients-search" placeholder="Buscar por nombre o celular" autocomplete="off" />
+  </div>
+  <div id="clients-list" class="clients-list" style="overflow-y:auto;min-height:120px"></div>
+</div>
+
 <!-- Modal: bloquear horario -->
 <div class="modal-backdrop" id="block-backdrop"></div>
 <div class="modal" id="block-modal" role="dialog" aria-modal="true" aria-labelledby="block-title">
@@ -1493,6 +1517,7 @@
 </div>
 
 <script src="/js/agenda-chat.js"></script>
+<script src="/js/agenda-clients.js"></script>
 <script>
 'use strict';
 document.getElementById('btn-retry').addEventListener('click', () => window.location.reload());
@@ -2825,6 +2850,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
   // ── Chat "Agendá escribiendo" ─────────────────────────────────────────────
   if (window.AgendaChat) window.AgendaChat.init({ navigateTo, updateSubtitle, showClientNoticeFailed });
+  if (window.AgendaClients) window.AgendaClients.init({ navigateTo });
 
   // ── Link del aviso al dueño: /agenda.html?turno=ID&accion=cancelar|mover ────
   // Abrir el link NUNCA cambia nada por sí solo (WhatsApp abre los links para armar la vista

@@ -256,6 +256,24 @@
       </div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Cargar planilla de turnos</div>
+      <div class="action-status" id="agenda-import-status" style="white-space:pre-line">Una fila por turno, con columnas separadas por TAB: fecha (AAAA-MM-DD), hora, nombre, trabajo, teléfono, nota, personas. Primero se revisa; no manda avisos a nadie.</div>
+      <textarea class="action-input" id="agenda-import-text" rows="4" style="width:100%;font-family:monospace;font-size:12px;white-space:pre" placeholder="2026-12-21	10:00	Nombre Apellido	Ajuste	099123456		1" oninput="agendaImportReset()"></textarea>
+      <div class="action-row">
+        <button class="btn-action" id="agenda-import-check" onclick="agendaImport(false)">Revisar</button>
+        <button class="btn-action" id="agenda-import-apply" onclick="agendaImport(true)" style="display:none">Sí, cargar</button>
+      </div>
+    </div>
+    <div class="action-card">
+      <div class="action-card-title">Recordatorios de turnos</div>
+      <div class="action-status" id="reminders-status" style="white-space:pre-line">Cargando…</div>
+      <div class="action-row" style="flex-wrap:wrap">
+        <button class="btn-action" id="reminders-template" onclick="remindersTemplate()">Pedir plantilla a Meta</button>
+        <button class="btn-action" id="reminders-refresh" onclick="loadReminders()">Ver estado</button>
+        <button class="btn-action" id="reminders-toggle" onclick="remindersToggle()">Prender</button>
+      </div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Avisos al dueño</div>
       <div class="action-status" id="owner-contact-status">Cargando…</div>
       <div class="action-row" style="flex-wrap:wrap">
@@ -414,6 +432,61 @@
     status.textContent = 'Guardado. ' + status.textContent;
   }
 
+  // Planilla de turnos: "Revisar" no guarda nada; recién "Sí, cargar" guarda.
+  function agendaImportReset() { document.getElementById('agenda-import-apply').style.display = 'none'; }
+  async function agendaImport(apply) {
+    const status = document.getElementById('agenda-import-status');
+    const text = document.getElementById('agenda-import-text').value;
+    const btns = [document.getElementById('agenda-import-check'), document.getElementById('agenda-import-apply')];
+    btns.forEach((b) => { b.disabled = true; });
+    status.textContent = apply ? 'Cargando…' : 'Revisando…';
+    const r = await fetch(`/admin/api/agenda-import/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, apply }) });
+    const j = await r.json().catch(() => ({}));
+    btns.forEach((b) => { b.disabled = false; });
+    if (!r.ok) { status.textContent = j.error || 'No se pudo.'; agendaImportReset(); return; }
+    const days = Object.entries(j.por_dia || {}).map(([d, n]) => `${d.slice(8)}/${d.slice(5, 7)}: ${n}`).join(' · ');
+    const lines = [
+      apply ? `Cargado: ${j.turnos} turnos y ${j.bloqueos} bloqueos.` : `Revisión (no se guardó nada): ${j.filas} filas → ${j.turnos} turnos y ${j.bloqueos} bloqueos para cargar.`,
+      j.ya_estaban || j.bloqueos_ya_estaban ? `Ya estaban cargados: ${j.ya_estaban} turnos y ${j.bloqueos_ya_estaban} bloqueos.` : '',
+      days ? `Por día: ${days}` : '',
+      j.no_entraron.length ? `NO ENTRAN (${j.no_entraron.length}):\n- ${j.no_entraron.join('\n- ')}` : 'Entran todos.',
+      j.notas.length ? `Notas:\n- ${j.notas.join('\n- ')}` : '',
+      j.agenda_prendida ? '' : 'Ojo: este negocio tiene la agenda apagada.',
+    ].filter(Boolean);
+    status.textContent = lines.join('\n');
+    const applyBtn = document.getElementById('agenda-import-apply');
+    if (!apply && j.turnos + j.bloqueos > 0) { applyBtn.textContent = `Sí, cargar ${j.turnos} turnos`; applyBtn.style.display = ''; }
+    else applyBtn.style.display = 'none';
+  }
+
+  // Recordatorios de turnos.
+  let _remindersOn = false;
+  function renderReminders(j) {
+    const m = j.meta;
+    const meta = j.meta_error ? `No pude consultar a Meta: ${j.meta_error}`
+      : !m ? 'Plantilla: todavía no se pidió.'
+        : `Plantilla: ${m.status === 'APPROVED' ? 'aprobada por Meta ✓' : m.status === 'PENDING' ? 'en revisión de Meta' : m.status === 'REJECTED' ? 'rechazada por Meta' + (m.rejected_reason ? ` (${m.rejected_reason})` : '') : m.status} · categoría ${m.category}`;
+    _remindersOn = !!j.enabled;
+    document.getElementById('reminders-status').textContent = [
+      `Recordatorios: ${j.enabled ? 'PRENDIDOS' : 'apagados'}. Salen el día anterior al turno, entre las 10 y las 20.`,
+      meta,
+      `Turnos de mañana: ${j.tomorrow.sent} con recordatorio enviado · ${j.tomorrow.pending} sin mandar · ${j.tomorrow.failed} que no salieron.`,
+      `Texto: ${j.text}`,
+    ].join('\n');
+    document.getElementById('reminders-toggle').textContent = j.enabled ? 'Apagar' : 'Prender';
+    document.getElementById('reminders-template').style.display = m ? 'none' : '';
+  }
+  async function remindersCall(path, body) {
+    const status = document.getElementById('reminders-status');
+    const r = await fetch(`/admin/api/agenda-reminders/${_bizId}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { status.textContent = j.error || 'No se pudo.'; return; }
+    renderReminders(j);
+  }
+  function loadReminders() { return remindersCall(''); }
+  function remindersTemplate() { return remindersCall('/template', {}); }
+  function remindersToggle() { return remindersCall('/enable', { enabled: !_remindersOn }); }
+
   // Plan por transferencia: primer toque explica en la tarjeta, el segundo ("Sí, activar") guarda.
   let _planTransferArmed = false;
   function planTransferReset() {
@@ -516,6 +589,7 @@
 
     // Config — plan / status
     renderPlan(d);
+    loadReminders();
     if (d.plan && document.querySelector(`#plan-transfer-plan option[value="${d.plan}"]`)) document.getElementById('plan-transfer-plan').value = d.plan;
 
     // WhatsApp status
