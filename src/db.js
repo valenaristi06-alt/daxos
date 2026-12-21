@@ -3393,9 +3393,9 @@ function setAgendaCancelMinBefore(businessId, minutes) {
   db.prepare('UPDATE businesses SET agenda_cancel_min_before = ? WHERE id = ?').run(minutes, businessId);
 }
 
-// Cambia la duración, el servicio o la nota de un turno confirmado. La hora de inicio no cambia
-// (para eso está "Mover"), así que no hay que avisarle nada al cliente.
-const updateAppointmentDetails = db.transaction((id, businessId, { endsAt, serviceId, notes } = {}) => {
+// Cambia la duración, el servicio, la nota, el nombre o el celular de un turno confirmado. La
+// hora de inicio no cambia (para eso está "Mover"), así que no hay que avisarle nada al cliente.
+const updateAppointmentDetails = db.transaction((id, businessId, { endsAt, serviceId, notes, clientName, customerPhone } = {}) => {
   const apt = db.prepare("SELECT * FROM agenda_appointments WHERE id = ? AND business_id = ? AND status = 'confirmed'").get(id, businessId);
   if (!apt) throw Object.assign(new Error('APPOINTMENT_NOT_FOUND'), { appointmentId: id });
   if (endsAt !== undefined && endsAt !== apt.ends_at) {
@@ -3405,6 +3405,14 @@ const updateAppointmentDetails = db.transaction((id, businessId, { endsAt, servi
   }
   if (serviceId !== undefined) db.prepare("UPDATE agenda_appointments SET service_id = ?, updated_at = datetime('now') WHERE id = ?").run(serviceId, id);
   if (notes !== undefined) db.prepare("UPDATE agenda_appointments SET notes = ?, updated_at = datetime('now') WHERE id = ?").run(notes || null, id);
+  if (clientName !== undefined) db.prepare("UPDATE agenda_appointments SET client_name = ?, updated_at = datetime('now') WHERE id = ?").run(clientName || null, id);
+  if (customerPhone !== undefined && customerPhone !== apt.customer_phone) {
+    // Otro celular es otra persona: el turno deja de estar atado a la conversación del número
+    // anterior, y el recordatorio (si ya había salido al número equivocado) vuelve a quedar
+    // pendiente para que le llegue al número correcto.
+    db.prepare(`UPDATE agenda_appointments SET customer_phone = ?, conversation_id = NULL, reminder_sent_at = NULL,
+      reminder_error = NULL, updated_at = datetime('now') WHERE id = ?`).run(customerPhone, id);
+  }
   return getAppointmentById(id);
 });
 

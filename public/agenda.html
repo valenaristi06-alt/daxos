@@ -2451,6 +2451,9 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
           <button type="button" class="btn-detail btn-detail-outline" id="btn-detail-edit">Editar</button>
         </div>
         <div class="apt-edit" id="apt-edit" hidden>
+          <div class="field"><label for="ae-name">Nombre</label><input type="text" id="ae-name" maxlength="80" /></div>
+          <div class="field"><label for="ae-phone">Teléfono</label><input type="tel" id="ae-phone" maxlength="20" inputmode="tel" />
+            <p class="field-hint">Si lo cambiás, los avisos y el recordatorio de este turno van al número nuevo.</p></div>
           <div class="field"><label for="ae-svc">Servicio</label><select id="ae-svc"></select></div>
           <div class="field"><label for="ae-work">Trabajo (qué se le hace)</label><input type="text" id="ae-work" maxlength="80" placeholder="Ej.: ajuste" /></div>
           <div class="field"><label for="ae-dur">Duración</label><select id="ae-dur"></select></div>
@@ -2496,6 +2499,10 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       }
       durSel.value = String(s.duration_min);
     };
+    const digits = (v) => String(v || '').replace(/\D/g, '');
+    const phone0 = formatPhone(apt.customer_phone);
+    document.getElementById('ae-name').value = apt.client_name || '';
+    document.getElementById('ae-phone').value = phone0;
     document.getElementById('ae-work').value = notesWork(apt);
     document.getElementById('ae-note').value = notesRest(apt);
     document.getElementById('ae-error').textContent = '';
@@ -2512,6 +2519,11 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         serviceId: svcSel.value ? Number(svcSel.value) : null,
         notes: [work ? `Trabajo: ${work}` : '', note].filter(Boolean).join(' · '),
       };
+      // Nombre y teléfono solo viajan si se tocaron (cambiar el teléfono reprograma el recordatorio).
+      const name = document.getElementById('ae-name').value.trim();
+      const phone = document.getElementById('ae-phone').value.trim();
+      if (name !== (apt.client_name || '')) body.clientName = name;
+      if (digits(phone) !== digits(phone0)) body.customerPhone = phone;
       btn.disabled = true;
       const res = await fetch(`/api/agenda/appointments/${apt.id}/details`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
       btn.disabled = false;
@@ -2519,7 +2531,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       if (!res || !res.ok) { document.getElementById('ae-error').textContent = d.error || 'No se pudo guardar. Probá de nuevo.'; return; }
       closeSheet();
       await navigateTo(currentDate);
-      showToast('Turno actualizado.', 'success');
+      showToast(d.reminder_again ? 'Turno actualizado. El recordatorio sale de nuevo al número nuevo.' : 'Turno actualizado.', 'success');
     };
   }
 

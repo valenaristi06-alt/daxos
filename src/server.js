@@ -2289,7 +2289,8 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
   res.json({ ...newApt, client_notice });
 });
 
-// Cambiar la duración, el servicio o la nota de un turno (la hora de inicio no cambia).
+// Cambiar la duración, el servicio, la nota, el nombre o el celular de un turno (la hora de
+// inicio no cambia). Si cambia el celular, el recordatorio vuelve a quedar pendiente.
 app.patch('/api/agenda/appointments/:id/details', requireAuth, (req, res) => {
   const user = getUserById(reqUserId(req));
   if (!user?.business_id) return res.status(400).json({ error: 'No business' });
@@ -2300,7 +2301,17 @@ app.patch('/api/agenda/appointments/:id/details', requireAuth, (req, res) => {
   if (apt.status !== 'confirmed') return res.status(409).json({ error: 'Solo se pueden cambiar turnos confirmados.' });
 
   const change = {};
-  const { durationMin, serviceId, notes } = req.body || {};
+  const { durationMin, serviceId, notes, clientName, customerPhone } = req.body || {};
+  if (clientName !== undefined) {
+    const n = String(clientName || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!n) return res.status(400).json({ error: 'Escribí el nombre del cliente.' });
+    change.clientName = n;
+  }
+  if (customerPhone !== undefined) {
+    const ph = normalizeContactPhone(customerPhone);
+    if (!ph || ph.length < 7 || ph.length > 15) return res.status(400).json({ error: 'Teléfono inválido. Ej: 098 123 456 o 59891234567.' });
+    change.customerPhone = ph;
+  }
   if (durationMin !== undefined) {
     const d = Number(durationMin);
     if (!Number.isInteger(d) || d < 5 || d > 480) return res.status(400).json({ error: 'La duración tiene que ser entre 5 minutos y 8 horas.' });
@@ -2317,7 +2328,13 @@ app.patch('/api/agenda/appointments/:id/details', requireAuth, (req, res) => {
   if (notes !== undefined) change.notes = String(notes || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (!Object.keys(change).length) return res.status(400).json({ error: 'No hay nada para cambiar.' });
   try {
-    res.json(updateAppointmentDetails(apt.id, user.business_id, change));
+    const updated = updateAppointmentDetails(apt.id, user.business_id, change);
+    // Para avisarle al dueño: el recordatorio ya había salido al número anterior y va a salir de nuevo.
+    // (solo si todavía está a tiempo: los recordatorios salen hasta las 20 h del día anterior).
+    const aptDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date(apt.starts_at));
+    const stillInTime = Date.now() < new Date(`${agendaLib.addDays(aptDay, -1)}T20:00:00-03:00`).getTime();
+    const reminderAgain = !!(change.customerPhone && change.customerPhone !== apt.customer_phone && apt.reminder_sent_at && biz.agenda_reminders_enabled && stillInTime);
+    res.json({ ...updated, reminder_again: reminderAgain });
   } catch (err) {
     if (err.message === 'SLOT_TAKEN')   return res.status(409).json({ error: 'No se puede alargar: se pisa con el turno que sigue.' });
     if (err.message === 'SLOT_BLOCKED') return res.status(409).json({ error: 'No se puede alargar: ese horario está bloqueado.' });

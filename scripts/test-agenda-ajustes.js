@@ -161,6 +161,22 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
   r = await req('PATCH', `/api/agenda/appointments/${bian.id}/details`, { serviceId: 99999 }, owner);
   ok('servicio que no existe → error', r.status === 400, JSON.stringify(r.body));
 
+  // Teléfono o nombre mal cargados (caso real: el recordatorio le llegó a otra persona).
+  w.prepare(`UPDATE businesses SET agenda_reminders_enabled = 1 WHERE id = ?`).run(id);
+  w.prepare(`UPDATE agenda_appointments SET reminder_sent_at = datetime('now'), conversation_id = NULL WHERE id = ?`).run(bian.id);
+  r = await req('PATCH', `/api/agenda/appointments/${bian.id}/details`, { customerPhone: '12' }, owner);
+  ok('teléfono inválido → error claro y no cambia', r.status === 400 && /Teléfono inválido/.test(r.body.error) && row('Biancriz (Luci)').id === bian.id, JSON.stringify(r.body));
+  r = await req('PATCH', `/api/agenda/appointments/${bian.id}/details`, { clientName: '   ' }, owner);
+  ok('nombre vacío → error', r.status === 400, JSON.stringify(r.body));
+  r = await req('PATCH', `/api/agenda/appointments/${bian.id}/details`, { clientName: 'Biancriz Lucía' }, owner);
+  let fix = w.prepare('SELECT client_name, customer_phone, reminder_sent_at FROM agenda_appointments WHERE id = ?').get(bian.id);
+  ok('cambiar solo el nombre no toca el recordatorio', r.status === 200 && fix.client_name === 'Biancriz Lucía' && !!fix.reminder_sent_at && r.body.reminder_again === false, JSON.stringify(fix));
+  r = await req('PATCH', `/api/agenda/appointments/${bian.id}/details`, { customerPhone: '098 765 432' }, owner);
+  fix = w.prepare('SELECT client_name, customer_phone, reminder_sent_at, reminder_error, starts_at, ends_at FROM agenda_appointments WHERE id = ?').get(bian.id);
+  ok('cambiar el teléfono: queda el número nuevo y el turno no se mueve', r.status === 200 && fix.customer_phone === '59898765432' && hm(fix.starts_at) === '17:00' && hm(fix.ends_at) === '17:30', JSON.stringify(fix));
+  ok('y el recordatorio que había salido al número viejo vuelve a quedar pendiente', fix.reminder_sent_at === null && fix.reminder_error === null && r.body.reminder_again === true, JSON.stringify([fix, r.body.reminder_again]));
+  w.prepare('UPDATE agenda_appointments SET client_name = ? WHERE id = ?').run('Biancriz (Luci)', bian.id);
+
   // ── 4. Servicios desde el admin ──────────────────────────────────────────────
   console.log('\n--- Servicios ---');
   r = await req('POST', `/admin/api/agenda-services/${id}`, { text: 'Ajuste: 15' }, owner);
@@ -244,7 +260,7 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
     let overlap = 0; for (let i = 1; i < boxes.length; i++) if (boxes[i].top < boxes[i - 1].bottom - 0.5) overlap++;
     ok(`${vp.name}: 12 turnos y ninguno encimado con otro`, boxes.length === 12 && overlap === 0, JSON.stringify(boxes.map((b) => [Math.round(b.top), Math.round(b.bottom)])));
     ok(`${vp.name}: cada turno tiene alto para su renglón y el nombre no queda cortado`, boxes.every((b) => b.h >= 22 && !b.clipped), JSON.stringify(boxes.map((b) => Math.round(b.h))));
-    ok(`${vp.name}: cada turno muestra hora, nombre y trabajo`, boxes.some((b) => /18:30.*Julia Sulivan.*Ajuste/.test(b.text)) && boxes.some((b) => /18:40.*Rodrigo Gallo.*Endodoncia/.test(b.text)), boxes.map((b) => b.text).join(' | '));
+    ok(`${vp.name}: cada turno muestra hora, nombre y trabajo`, boxes.some((b) => /18:30.*Julia Sull?ivan.*Ajuste/.test(b.text)) && boxes.some((b) => /18:40.*Rodrigo Gallo.*Endodoncia/.test(b.text)), boxes.map((b) => b.text).join(' | '));
     const sheet = vp.width >= 1024 ? '#detail-panel-body' : '#sheet-body';
     const detail = (await page.textContent(sheet)).replace(/\s+/g, ' ');
     // (el celular corre después de la edición del escritorio: ya dura 5 minutos)
@@ -256,7 +272,8 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
     await page.click(`${sheet} #btn-detail-edit`);
     await page.waitForSelector(`${sheet} #apt-edit:not([hidden])`);
     if (vp.name === 'escritorio') {
-      ok('editar: propone lo que ya tiene', await page.inputValue('#ae-work') === 'Ajuste' && await page.inputValue('#ae-note') === 'debe $500' && await page.inputValue('#ae-dur') === '10');
+      ok('editar: propone lo que ya tiene', await page.inputValue('#ae-work') === 'Ajuste' && await page.inputValue('#ae-note') === 'debe $500' && await page.inputValue('#ae-dur') === '10'
+        && await page.inputValue('#ae-name') === 'Julia Sulivan' && (await page.inputValue('#ae-phone')).replace(/\D/g, '').endsWith('99100007'));
       await page.selectOption('#ae-svc', { label: 'Blanqueamiento (30 min)' });
       ok('editar: elegir un servicio propone su duración', await page.inputValue('#ae-dur') === '30');
       await page.click('#ae-save');
@@ -265,14 +282,18 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
       await page.selectOption('#ae-svc', { label: 'Ajuste (15 min)' });
       await page.selectOption('#ae-dur', '5');
       await page.fill('#ae-work', 'Ajuste y control');
+      await page.fill('#ae-phone', '099 555 666');
+      await page.fill('#ae-name', 'Julia Sullivan');
       if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'ajustes-editar.png') });
       await page.click('#ae-save');
       await page.waitForFunction(() => !document.getElementById('apt-edit') || !document.getElementById('detail-panel').classList.contains('open'));
       await sleep(400);
       const j = w.prepare('SELECT a.ends_at e, a.notes n, s.name s FROM agenda_appointments a LEFT JOIN agenda_services s ON s.id = a.service_id WHERE a.id = ?').get(julia);
       ok('editar: guarda duración, servicio, trabajo y nota', hm(j.e) === '18:35' && j.s === 'Ajuste' && j.n === 'Trabajo: Ajuste y control · debe $500', JSON.stringify(j));
+      const j2 = w.prepare('SELECT client_name n, customer_phone p FROM agenda_appointments WHERE id = ?').get(julia);
+      ok('editar: guarda el nombre y el teléfono corregidos', j2.n === 'Julia Sullivan' && j2.p === '59899555666', JSON.stringify(j2));
       const txt = await page.$$eval('#timeline .apt-block', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
-      ok('editar: la agenda se actualiza sola', /18:30 Julia Sulivan · Ajuste · Ajuste y control/.test(txt), txt);
+      ok('editar: la agenda se actualiza sola', /18:30 Julia Sullivan · Ajuste · Ajuste y control/.test(txt), txt);
     }
     ok(`${vp.name}: sin errores de la página`, errors.length === 0, errors.join(' | '));
     await ctx.close();
