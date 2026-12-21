@@ -418,6 +418,7 @@ const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointm
 const agendaFlow = require('./agenda-flow');
 const agendaChat = require('./agenda-chat');
 const agendaImport = require('./agenda-import');
+const { fixWeekdayDates } = require('./date-facts');
 const agendaReminders = require('./agenda-reminders');
 const { generateAudioBuffer, transcribeAudio, getSubscriptionUsage, generateNaturalAudio, usesNaturalRecipe, getCreditState, planTakes, onCreditsExhausted } = require('./elevenlabs');
 const { convertToOgg, analyzeVoiceNote } = require('./audio');
@@ -4619,6 +4620,15 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   if (/\[INTERES_COMPRA\]/.test(reply)) {
     isSaleIntent = true;
     reply = reply.replace(/\[INTERES_COMPRA\]\n?/g, '');
+  }
+  // Día de la semana con un número que no le corresponde ("lunes 22" y el 22 es martes): se
+  // corrige el número antes de mandar (src/date-facts.js).
+  {
+    const _df = fixWeekdayDates(reply);
+    if (_df.fixes.length) {
+      reply = _df.text;
+      logError('date-fix', { message: `biz=${business.id} conv=${conversation.id} ${_df.fixes.join(' | ')}`, stack: '' });
+    }
   }
   let dataPendingMarker = false;
   if (/\[DATO_PENDIENTE\]/.test(reply)) {

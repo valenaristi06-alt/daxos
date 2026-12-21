@@ -37,6 +37,8 @@ const SURVEY_LABELS = {
 // Returns { staticText, dynamicText } to enable prompt caching.
 // staticText: stable per business+label+bookingEnabled — cached with cache_control ephemeral.
 // dynamicText: changes per message (current time, booking step, needsHuman) — not cached.
+const { calendarLines } = require('./date-facts');
+
 function buildSystemPrompt(business, label, bookingContext = null, runtimeCtx = null) {
   const staticLines = [
     `Sos el asistente de ventas de "${business.name}".`,
@@ -269,6 +271,10 @@ CÓMO HACERLO BIEN:
     const months = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
     const timeStr = `${days[d.getUTCDay()]} ${d.getUTCDate()} de ${months[d.getUTCMonth()]}, ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
     dynamicLines.push(`Ahora es ${timeStr} (hora de Uruguay).`);
+    // Fechas escritas, para que no las calcule (se equivocaba: "el lunes 22" cuando era 21).
+    const cal = calendarLines(business.business_hours, Date.now(), 14);
+    dynamicLines.push(`CALENDARIO (día, fecha y horario de atención; copiá las fechas de acá, nunca las calcules):\n${cal.join('\n')}`);
+    dynamicLines.push('FECHAS Y CIERRES: No digas que el negocio está cerrado un día, una semana o hasta una fecha si en el CALENDARIO ese día tiene horario, salvo que una regla del negocio lo diga para esa fecha exacta. Para "cuándo abren" usá el primer día del CALENDARIO que tiene horario.');
   }
 
   if (runtimeCtx?.isOpenResult) {
