@@ -197,6 +197,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   setAgendaAutoConfirm, setAgendaCapacity, setAgendaServiceDuration, getPendingBookingsByBusiness, getBookingById,
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
+  setBusinessOwnerRules, setAgendaTeamOnly,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
   createAppointment, cancelAppointment, rescheduleAppointment,
@@ -4772,6 +4773,8 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
           business.after_hours_instructions, business.website_summary, ...businessDocs.map(d => d.text)].filter(Boolean),
       });
       reply = _r.reply;
+      // Tratamiento que agenda el equipo: se pausa la conversación y se avisa, como [NEEDS_HUMAN].
+      if (_r.handoff) needsHuman = true;
       // The code wrote the answer (result of a booking, an offer, a pending request): an
       // "unloaded data" marker from the model's discarded text must not alert the owner.
       if (_r.byCode) dataPendingMarker = false;
@@ -7300,6 +7303,32 @@ app.post('/admin/api/owner-contact/:id', requireAdmin, (req, res) => {
   console.log(`[admin] owner-contact biz=${id} email=${email !== owner.email ? 'cambiado' : 'igual'} phone=${phone !== (owner.phone || null) ? 'cambiado' : 'igual'}`);
   const fresh = getUserById(owner.id);
   res.json({ ok: true, owner_email: fresh.email, owner_phone: fresh.phone || null });
+});
+
+// Admin: reglas del asistente y tratamientos que agenda el equipo (los mismos límites que el
+// panel del dueño). La revisión de contradicciones corre igual que cuando las guarda el dueño.
+app.post('/admin/api/owner-rules/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const body = req.body || {};
+  if (typeof body.owner_rules !== 'string' || typeof body.agenda_team_only !== 'string') return res.status(400).json({ error: 'Faltan las reglas.' });
+  const rules = body.owner_rules.replace(/\r\n/g, '\n').trim();
+  if (rules.length > OWNER_RULES_MAX) return res.status(400).json({ error: 'Las reglas superan los 6.000 caracteres, acortalas.' });
+  const words = body.agenda_team_only.replace(/[\r\n]+/g, ',').split(',').map((w) => w.trim()).filter(Boolean).join(', ');
+  if (words.length > 300) return res.status(400).json({ error: 'La lista de tratamientos es demasiado larga.' });
+  const rulesChanged = rules !== String(business.owner_rules || '').trim();
+  setBusinessOwnerRules(id, rules);
+  setAgendaTeamOnly(id, words);
+  if (rulesChanged) {
+    if (!rules) setOwnerRulesWarning(id, null);
+    else checkOwnerRulesConflict(getBusinessById(id), rules)
+      .then((r) => setOwnerRulesWarning(id, r.conflict ? r.message : null))
+      .catch((err) => console.error('[owner-rules-conflict] failed:', err.message));
+  }
+  console.log(`[admin] owner-rules biz=${id} reglas=${rulesChanged ? 'cambiadas' : 'igual'} (${rules.length} car.) equipo="${words}"`);
+  const fresh = getBusinessById(id);
+  res.json({ ok: true, owner_rules: fresh.owner_rules || '', agenda_team_only: fresh.agenda_team_only || '' });
 });
 
 // Admin: cargar una planilla de turnos (src/agenda-import.js). Primero se revisa (apply=false: no

@@ -217,6 +217,40 @@ function parseAction(reply) {
 const CANCEL_INTENT_RE = /cancel|anul|dar de baja|suspend|no (voy|puedo|podre|llego|vamos|podemos|quiero)|borra/;
 const MOVE_INTENT_RE = /cambi|mov|pas(a|ar|ame|alo)|reprogram|reagend|correr|otro (dia|horario)|otra hora|en vez|mejor/;
 
+// ── Tratamientos que agenda el equipo (businesses.agenda_team_only) ──────────
+// Por ejemplo extracciones: el tiempo depende del caso y las agenda una persona. Si el cliente
+// pide turno para algo de esto, el asistente no ofrece horarios ni anota el turno: avisa al
+// equipo. Lo decide el código, aunque el modelo haya ofrecido horarios.
+const TEAM_ONLY_REPLY = 'Ese tratamiento lo coordina directamente el equipo, porque el tiempo depende de cada caso. Ya les avisé y te escriben por acá para darte el día y la hora 😊';
+const BOOKING_WORDS_RE = /\b(turno|turnos|turnito|agend\w*|coordin\w*|reserv\w*|hora|horas|horario|horarios|dia|dias|cuando|lunes|martes|miercoles|jueves|viernes|sabado|manana|pasado|semana|ir|pasar|venir|atender|atienden|cupo|lugar)\b/;
+function teamOnlyWords(business) {
+  return String(business.agenda_team_only || '').split(/[,;\n]/).map((w) => auto.norm(w).trim()).filter((w) => w.length >= 3);
+}
+function mentionsAny(words, text) {
+  const t = auto.norm(text || '');
+  return words.some((w) => t.includes(w));
+}
+/**
+ * ¿Este mensaje es un pedido de turno para algo que agenda el equipo?
+ * - El tratamiento está en el mensaje, o en los dos anteriores del cliente y el mensaje no nombra
+ *   otro servicio de la agenda.
+ * - Y es un pedido de turno: el modelo quiso reservar, el cliente habla de turno, día u hora, o la
+ *   respuesta ofrecía horarios.
+ * Cambiar o cancelar un turno que ya tiene sigue como siempre.
+ */
+function isTeamOnlyRequest({ business, services, userText, earlierUserTexts, visible, action }) {
+  const words = teamOnlyWords(business);
+  if (!words.length) return false;
+  if (action && (action.kind === 'move' || action.kind === 'cancel')) return false;
+  const now = mentionsAny(words, userText);
+  const before = !now && earlierUserTexts.slice(-2).some((t) => mentionsAny(words, t))
+    && !services.some((s) => auto.norm(userText).includes(auto.norm(s.name)));
+  if (!now && !before) return false;
+  return !!(action && (action.kind === 'book' || action.kind === 'request'))
+    || BOOKING_WORDS_RE.test(auto.norm(userText))
+    || auto.parseTimes(visible).length > 0;
+}
+
 /**
  * Applies the model's reply. Returns the text for the customer and the new conversation state.
  * @param {object} p
@@ -252,6 +286,12 @@ async function handleReply({ business, conversation, customerPhone, userText, re
   if (msgs.length && msgs[msgs.length - 1].role === 'user' && msgs[msgs.length - 1].content === userText) msgs.pop();
   const prevAssistantText = [...msgs].reverse().find((m) => m.role === 'assistant')?.content || '';
   const earlierUserTexts = msgs.filter((m) => m.role === 'user').map((m) => m.content);
+
+  if (isTeamOnlyRequest({ business, services: ctx.services || [], userText, earlierUserTexts, visible, action })) {
+    next.pendingConfirm = null;
+    audit(`tag=${action ? action.kind : 'none'} result=team_only`);
+    return { reply: TEAM_ONLY_REPLY, state: next, events: ['team_only'], byCode: true, handoff: true };
+  }
 
   // Fresh availability: the model saw the list computed before its call; decisions use now.
   const services = ctx.services;
@@ -602,4 +642,4 @@ function notifyOwnerOfAppointment({ business, apt, waCredentials, customerPhone,
   })();
 }
 
-module.exports = { modeFor, autoConfirmOn, buildContext, handleReply, notifyOwnerOfAppointment, computeAvailability, summary, STRIP_RE };
+module.exports = { modeFor, autoConfirmOn, buildContext, handleReply, notifyOwnerOfAppointment, computeAvailability, summary, STRIP_RE, isTeamOnlyRequest, TEAM_ONLY_REPLY };

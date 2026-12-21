@@ -1345,6 +1345,20 @@ db.exec(`
       console.error('[migration 050] failed (non-fatal):', e.message);
     }
   }
+  // Tratamientos que agenda el equipo, no el asistente (por ejemplo extracciones): palabras
+  // separadas por coma. Si el cliente pide turno para algo de esto, el asistente no ofrece
+  // horarios ni anota el turno: avisa al equipo (src/agenda-flow.js).
+  if (!applied('051_agenda_team_only')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('agenda_team_only')) db.exec('ALTER TABLE businesses ADD COLUMN agenda_team_only TEXT');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('051_agenda_team_only');
+      console.log('[migration 051] agenda_team_only ready');
+    } catch (e) {
+      console.error('[migration 051] failed (non-fatal):', e.message);
+    }
+  }
+
 
 })();
 
@@ -2372,6 +2386,14 @@ function setMaxPricesPerClient(businessId, val) {
 }
 
 // Persist the owner_rules contradiction warning (NULL = no conflict).
+// Admin: reglas del asistente y tratamientos que agenda el equipo.
+function setBusinessOwnerRules(businessId, rules) {
+  db.prepare("UPDATE businesses SET owner_rules = ? WHERE id = ?").run(rules || null, businessId);
+}
+function setAgendaTeamOnly(businessId, words) {
+  db.prepare('UPDATE businesses SET agenda_team_only = ? WHERE id = ?').run(words || null, businessId);
+}
+
 function setOwnerRulesWarning(businessId, warning) {
   db.prepare('UPDATE businesses SET owner_rules_warning = ? WHERE id = ?').run(warning || null, businessId);
 }
@@ -3649,6 +3671,7 @@ module.exports = {
   getUpcomingAppointmentsForPhone,
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
+  setBusinessOwnerRules, setAgendaTeamOnly,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
   getAgendaKnownClients,

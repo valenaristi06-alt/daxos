@@ -256,6 +256,14 @@
       </div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Reglas del asistente</div>
+      <div class="action-status" id="rules-status">Son las mismas reglas que el dueño ve en su panel. Cambiarlas cambia lo que contesta el asistente.</div>
+      <textarea class="action-input" id="rules-text" rows="10" maxlength="6000" style="width:100%;font-size:13px;line-height:1.45" oninput="rulesReset()"></textarea>
+      <label for="rules-team" class="action-status" style="display:block;margin-top:8px">Tratamientos que agenda el equipo, no el asistente (separados por coma). Si piden turno para eso, el asistente no ofrece horarios y le avisa al equipo.</label>
+      <input class="action-input" id="rules-team" type="text" maxlength="300" style="width:100%" placeholder="extracción, sacar una muela" oninput="rulesReset()">
+      <div class="action-row"><button class="btn-action" id="rules-save" onclick="saveRules()">Guardar reglas</button></div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Cargar planilla de turnos</div>
       <div class="action-status" id="agenda-import-status" style="white-space:pre-line">Una fila por turno, con columnas separadas por TAB: fecha (AAAA-MM-DD), hora, nombre, trabajo, teléfono, nota, personas. Primero se revisa; no manda avisos a nadie.</div>
       <textarea class="action-input" id="agenda-import-text" rows="4" style="width:100%;font-family:monospace;font-size:12px;white-space:pre" placeholder="2026-12-21	10:00	Nombre Apellido	Ajuste	099123456		1" oninput="agendaImportReset()"></textarea>
@@ -432,6 +440,39 @@
     status.textContent = 'Guardado. ' + status.textContent;
   }
 
+  // Reglas del asistente: el primer toque explica, el segundo ("Sí, guardar") guarda.
+  let _rulesArmed = false;
+  function renderRules(d) {
+    document.getElementById('rules-text').value = d.owner_rules || '';
+    document.getElementById('rules-team').value = d.agenda_team_only || '';
+  }
+  function rulesReset() {
+    if (!_rulesArmed) return;
+    _rulesArmed = false;
+    document.getElementById('rules-save').textContent = 'Guardar reglas';
+  }
+  async function saveRules() {
+    const btn = document.getElementById('rules-save');
+    const status = document.getElementById('rules-status');
+    const owner_rules = document.getElementById('rules-text').value;
+    const agenda_team_only = document.getElementById('rules-team').value;
+    if (!_rulesArmed) {
+      _rulesArmed = true;
+      btn.textContent = 'Sí, guardar';
+      status.textContent = `El asistente de este negocio va a usar estas reglas desde el próximo mensaje (${owner_rules.trim().length} caracteres). Tocá "Sí, guardar" para confirmar.`;
+      return;
+    }
+    _rulesArmed = false;
+    btn.textContent = 'Guardar reglas';
+    btn.disabled = true;
+    const r = await fetch(`/admin/api/owner-rules/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner_rules, agenda_team_only }) });
+    const j = await r.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
+    renderRules(j);
+    status.textContent = `Guardado (${(j.owner_rules || '').length} caracteres).${j.agenda_team_only ? ` Agenda el equipo: ${j.agenda_team_only}.` : ''}`;
+  }
+
   // Planilla de turnos: "Revisar" no guarda nada; recién "Sí, cargar" guarda.
   function agendaImportReset() { document.getElementById('agenda-import-apply').style.display = 'none'; }
   async function agendaImport(apply) {
@@ -589,6 +630,7 @@
 
     // Config — plan / status
     renderPlan(d);
+    renderRules(d);
     loadReminders();
     if (d.plan && document.querySelector(`#plan-transfer-plan option[value="${d.plan}"]`)) document.getElementById('plan-transfer-plan').value = d.plan;
 
