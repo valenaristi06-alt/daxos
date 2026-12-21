@@ -198,6 +198,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
   setBusinessOwnerRules, setAgendaTeamOnly,
+  getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
   createAppointment, cancelAppointment, rescheduleAppointment,
@@ -6965,7 +6966,7 @@ app.post('/webhook/kapso-platform', async (req, res) => {
 // --- Mercado Pago webhook ---
 
 const mpPayments = createMpPayments({
-  getUserByEmail, getBusinessById, upgradePlan, savePayment, savePendingPayment, isPaymentKnown,
+  getUserByEmail, getBusinessById, upgradePlan, savePayment, savePendingPayment, isPaymentKnown, getBusinessIdByPayerEmail,
   notifyAdmin: (event, data) => notifyAdmin(event, data),
   logError, getRuntimeConfig, setRuntimeConfig,
 });
@@ -7303,6 +7304,36 @@ app.post('/admin/api/owner-contact/:id', requireAdmin, (req, res) => {
   console.log(`[admin] owner-contact biz=${id} email=${email !== owner.email ? 'cambiado' : 'igual'} phone=${phone !== (owner.phone || null) ? 'cambiado' : 'igual'}`);
   const fresh = getUserById(owner.id);
   res.json({ ok: true, owner_email: fresh.email, owner_phone: fresh.phone || null });
+});
+
+// Admin: pagos de Mercado Pago retenidos (el mail del pagador no es el de ninguna cuenta).
+// Se asignan a mano a un negocio: queda el pago anotado y el plan activo 30 días desde el pago,
+// sin acortar un vencimiento que ya era posterior. Opcional: recordar ese mail para que los
+// próximos pagos se asignen solos.
+app.get('/admin/api/mp-pending', requireAdmin, (req, res) => {
+  const { MP_AMOUNT_TO_PLAN, PLAN_LABEL } = require('./mp-payments');
+  res.json({ payments: getUnassignedPendingPayments().map((p) => ({ ...p, plan: PLAN_LABEL[MP_AMOUNT_TO_PLAN[Math.round(p.amount)]] || null })) });
+});
+app.post('/admin/api/mp-assign/:id', requireAdmin, (req, res) => {
+  const { MP_AMOUNT_TO_PLAN, PLAN_LABEL } = require('./mp-payments');
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const mpId = String(req.body?.mp_payment_id || '');
+  const pending = getUnassignedPendingPayments().find((p) => p.mp_payment_id === mpId);
+  if (!pending) return res.status(404).json({ error: 'Ese pago no está pendiente (o ya se asignó).' });
+  const plan = MP_AMOUNT_TO_PLAN[Math.round(pending.amount)];
+  if (!plan) return res.status(400).json({ error: `El monto ${pending.amount} no corresponde a ningún plan. Usá "Plan pagado por transferencia".` });
+  const paidMs = new Date(pending.paid_at || Date.now()).getTime();
+  const current = business.plan_expires_at ? parseSqliteUtc(business.plan_expires_at) : 0;
+  const expiresMs = Math.max(paidMs + 30 * 24 * 60 * 60 * 1000, Number.isFinite(current) ? current : 0);
+  const assigned = assignPendingPayment(mpId, id);
+  if (!assigned) return res.status(409).json({ error: 'Ese pago ya se asignó.' });
+  upgradePlan(id, plan, new Date(paidMs).toISOString(), new Date(expiresMs).toISOString());
+  if (req.body?.remember_email === true && pending.payer_email && pending.payer_email.includes('@')) addMpPayerEmail(id, pending.payer_email);
+  console.log(`[admin] mp-assign payment=${mpId} biz=${id} plan=${plan} vence=${new Date(expiresMs).toISOString().slice(0, 10)} recordar=${req.body?.remember_email === true}`);
+  const fresh = getBusinessById(id);
+  res.json({ ok: true, plan: PLAN_LABEL[plan], plan_expires_at: fresh.plan_expires_at, mp_payer_emails: fresh.mp_payer_emails || '' });
 });
 
 // Admin: reglas del asistente y tratamientos que agenda el equipo (los mismos límites que el

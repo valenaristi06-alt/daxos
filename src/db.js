@@ -1358,6 +1358,24 @@ db.exec(`
       console.error('[migration 051] failed (non-fatal):', e.message);
     }
   }
+  // Pagos de Mercado Pago hechos con otro mail que el de la cuenta de Daxos.
+  // - businesses.mp_payer_emails: mails de Mercado Pago que pagan por ese negocio (separados por
+  //   coma). Un pago con uno de esos mails se asigna solo.
+  // - pending_payments.assigned_*: un pago retenido que el admin asignó a mano.
+  if (!applied('052_mp_payer_emails')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('mp_payer_emails')) db.exec('ALTER TABLE businesses ADD COLUMN mp_payer_emails TEXT');
+      const pcols = db.prepare('PRAGMA table_info(pending_payments)').all().map(c => c.name);
+      if (!pcols.includes('assigned_business_id')) db.exec('ALTER TABLE pending_payments ADD COLUMN assigned_business_id INTEGER');
+      if (!pcols.includes('assigned_at')) db.exec('ALTER TABLE pending_payments ADD COLUMN assigned_at TEXT');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('052_mp_payer_emails');
+      console.log('[migration 052] mp payer emails ready');
+    } catch (e) {
+      console.error('[migration 052] failed (non-fatal):', e.message);
+    }
+  }
+
 
 
 })();
@@ -2557,6 +2575,36 @@ function getPendingPayments() {
   return db.prepare('SELECT * FROM pending_payments ORDER BY created_at DESC').all();
 }
 
+// Mails de Mercado Pago que pagan por un negocio (además del mail de su cuenta de Daxos).
+function getBusinessIdByPayerEmail(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return null;
+  const row = db.prepare(`SELECT id FROM businesses
+    WHERE ',' || REPLACE(LOWER(COALESCE(mp_payer_emails, '')), ' ', '') || ',' LIKE '%,' || ? || ',%' LIMIT 1`).get(e);
+  return row ? row.id : null;
+}
+function addMpPayerEmail(businessId, email) {
+  const e = String(email || '').trim().toLowerCase();
+  const row = db.prepare('SELECT mp_payer_emails FROM businesses WHERE id = ?').get(businessId);
+  if (!row || !e) return;
+  const list = String(row.mp_payer_emails || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!list.includes(e)) list.push(e);
+  db.prepare('UPDATE businesses SET mp_payer_emails = ? WHERE id = ?').run(list.join(', '), businessId);
+}
+function getUnassignedPendingPayments() {
+  return db.prepare(`SELECT id, mp_payment_id, payer_email, amount, currency, paid_at, created_at
+    FROM pending_payments WHERE assigned_business_id IS NULL ORDER BY created_at DESC LIMIT 50`).all();
+}
+// Asigna un pago retenido a un negocio: lo anota como pago y marca el retenido como asignado.
+// Devuelve el retenido, o null si no existe o ya estaba asignado.
+const assignPendingPayment = db.transaction((mpPaymentId, businessId) => {
+  const p = db.prepare('SELECT * FROM pending_payments WHERE mp_payment_id = ? AND assigned_business_id IS NULL').get(String(mpPaymentId));
+  if (!p) return null;
+  db.prepare("UPDATE pending_payments SET assigned_business_id = ?, assigned_at = datetime('now') WHERE id = ?").run(businessId, p.id);
+  savePayment({ businessId, mpPaymentId: p.mp_payment_id, amount: p.amount, currency: p.currency, paidAt: p.paid_at, rawJson: p.raw_json });
+  return p;
+});
+
 function isPaymentProcessed(mpPaymentId) {
   return !!db.prepare('SELECT 1 FROM payments WHERE mp_payment_id = ? LIMIT 1').get(String(mpPaymentId));
 }
@@ -3672,6 +3720,7 @@ module.exports = {
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
   setBusinessOwnerRules, setAgendaTeamOnly,
+  getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
   getAgendaKnownClients,

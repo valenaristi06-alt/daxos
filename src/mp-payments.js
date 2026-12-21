@@ -76,18 +76,20 @@ function createMpPayments(deps) {
     if (mismatch) return hold('amount_ref_mismatch');
     if (!payerEmail) return hold('no_payer_email');
 
+    // El mail de la cuenta de Daxos, o uno de los mails de Mercado Pago anotados para el negocio.
     const user = getUserByEmail(payerEmail);
-    if (!user?.business_id) return hold('no_business_for_email');
+    const businessId = user?.business_id || (deps.getBusinessIdByPayerEmail ? deps.getBusinessIdByPayerEmail(payerEmail) : null);
+    if (!businessId) return hold('no_business_for_email');
 
-    upgradePlan(user.business_id, planByAmount, paidAt, expiresAt);
-    savePayment({ businessId: user.business_id, mpPaymentId: id, amount, currency, paidAt, rawJson });
-    const business = (() => { try { return getBusinessById(user.business_id); } catch (_) { return null; } })();
-    log('mp-payment-ok', `payment=${id} source=${source} business=${user.business_id} plan=${planByAmount} amount=${amount}`);
+    upgradePlan(businessId, planByAmount, paidAt, expiresAt);
+    savePayment({ businessId, mpPaymentId: id, amount, currency, paidAt, rawJson });
+    const business = (() => { try { return getBusinessById(businessId); } catch (_) { return null; } })();
+    log('mp-payment-ok', `payment=${id} source=${source} business=${businessId} plan=${planByAmount} amount=${amount}`);
     await tell('mp_payment_ok', {
-      negocio: business?.name || `#${user.business_id}`, plan: PLAN_LABEL[planByAmount], monto: `${amount} ${currency}`,
+      negocio: business?.name || `#${businessId}`, plan: PLAN_LABEL[planByAmount], monto: `${amount} ${currency}`,
       payment_id: id, origen: source,
     });
-    return { outcome: 'upgraded', businessId: user.business_id, plan: planByAmount };
+    return { outcome: 'upgraded', businessId, plan: planByAmount };
   }
 
   function seenSubs() {

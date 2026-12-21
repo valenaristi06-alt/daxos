@@ -255,6 +255,12 @@
         <button class="btn-action" id="plan-transfer-save" onclick="savePlanTransfer()">Activar 1 mes</button>
       </div>
     </div>
+    <div class="action-card" id="mp-pending-card" style="display:none">
+      <div class="action-card-title">Pagos de Mercado Pago sin asignar</div>
+      <div class="action-status" id="mp-pending-status">Pagos que llegaron con un mail que no es el de ninguna cuenta. Asignalos al negocio que corresponde.</div>
+      <div id="mp-pending-list"></div>
+      <label class="action-status" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="mp-remember" checked> Recordar ese mail para que los próximos pagos se asignen solos</label>
+    </div>
     <div class="action-card">
       <div class="action-card-title">Reglas del asistente</div>
       <div class="action-status" id="rules-status">Son las mismas reglas que el dueño ve en su panel. Cambiarlas cambia lo que contesta el asistente.</div>
@@ -438,6 +444,51 @@
     if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
     renderOwnerContact(j);
     status.textContent = 'Guardado. ' + status.textContent;
+  }
+
+  // Pagos de Mercado Pago sin asignar: primer toque explica, el segundo ("Sí, asignar") asigna.
+  let _mpArmed = null;
+  async function loadMpPending() {
+    const r = await fetch('/admin/api/mp-pending');
+    const j = await r.json().catch(() => ({}));
+    const list = (j.payments || []);
+    const card = document.getElementById('mp-pending-card');
+    const box = document.getElementById('mp-pending-list');
+    card.style.display = list.length ? '' : 'none';
+    box.replaceChildren();
+    for (const p of list) {
+      const row = document.createElement('div');
+      row.className = 'action-row';
+      row.style.flexWrap = 'wrap';
+      const txt = document.createElement('span');
+      txt.className = 'action-status';
+      txt.textContent = `${p.payer_email} · $${Math.round(p.amount)} ${p.currency || ''} · ${fmt(p.paid_at)} · ${p.plan || 'monto sin plan'}`;
+      const btn = document.createElement('button');
+      btn.className = 'btn-action';
+      btn.textContent = 'Asignar a este negocio';
+      btn.addEventListener('click', () => assignMp(p, btn));
+      row.append(txt, btn);
+      box.appendChild(row);
+    }
+  }
+  async function assignMp(p, btn) {
+    const status = document.getElementById('mp-pending-status');
+    if (_mpArmed !== p.mp_payment_id) {
+      _mpArmed = p.mp_payment_id;
+      btn.textContent = 'Sí, asignar';
+      status.textContent = `El pago de ${p.payer_email} ($${Math.round(p.amount)}) queda para este negocio y el plan ${p.plan || ''} queda activo 30 días desde el pago. Tocá "Sí, asignar" para confirmar.`;
+      return;
+    }
+    _mpArmed = null;
+    btn.disabled = true;
+    const remember = document.getElementById('mp-remember').checked;
+    const r = await fetch(`/admin/api/mp-assign/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mp_payment_id: p.mp_payment_id, remember_email: remember }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { status.textContent = j.error || 'No se pudo asignar.'; btn.disabled = false; btn.textContent = 'Asignar a este negocio'; return; }
+    status.textContent = `Asignado: ${j.plan} hasta el ${fmt(j.plan_expires_at)}.${j.mp_payer_emails ? ` Los próximos pagos de ${j.mp_payer_emails} se asignan solos.` : ''}`;
+    const br = await fetch(`/admin/api/business/${_bizId}`);
+    if (br.ok) renderPlan(await br.json());
+    loadMpPending().then(() => { document.getElementById('mp-pending-card').style.display = ''; });
   }
 
   // Reglas del asistente: el primer toque explica, el segundo ("Sí, guardar") guarda.
@@ -631,6 +682,7 @@
     // Config — plan / status
     renderPlan(d);
     renderRules(d);
+    loadMpPending();
     loadReminders();
     if (d.plan && document.querySelector(`#plan-transfer-plan option[value="${d.plan}"]`)) document.getElementById('plan-transfer-plan').value = d.plan;
 
