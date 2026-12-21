@@ -184,6 +184,21 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
   r = await req('PATCH', `/api/agenda/appointments/${leo.id}/reschedule`, { date: D1, time: '12:00' }, owner);
   ok('mover un turno conserva su duración (10 min), no la del servicio ni 30', r.status === 200 && hm(r.body.starts_at) === '12:00' && hm(r.body.ends_at) === '12:10', JSON.stringify(r.body).slice(0, 200));
 
+  // Fechas mal elegidas al cargar a mano (caso real: quedó un turno en diciembre del año siguiente).
+  console.log('\n--- Fecha del turno cargado a mano ---');
+  r = await req('POST', '/api/agenda/appointments', { customerPhone: '099111333', clientName: 'Ayer', date: D(-1), time: '10:00' }, owner);
+  ok('fecha que ya pasó → no se carga', r.status === 400 && /ya pasó/.test(r.body.error), JSON.stringify(r.body));
+  r = await req('POST', '/api/agenda/appointments', { customerPhone: '099111333', clientName: 'Lejos', date: D(900), time: '10:00' }, owner);
+  ok('más de dos años → no se carga y pide revisar el año', r.status === 400 && /Revisá el año/.test(r.body.error), JSON.stringify(r.body));
+  const FAR = D(372);
+  r = await req('POST', '/api/agenda/appointments', { customerPhone: '099111333', clientName: 'Control anual', date: FAR, time: '10:00' }, owner);
+  ok('un año para adelante se puede, y el aviso al cliente lleva el año', r.status === 200 && r.body.client_notice && r.body.client_notice.text.includes(`${FAR.slice(8, 10)}/${FAR.slice(5, 7)}/${FAR.slice(0, 4)} a las 10:00`), JSON.stringify(r.body.client_notice));
+  const farId = r.body.id;
+  r = await req('POST', '/api/agenda/appointments', { customerPhone: '099111444', clientName: 'Cerca', date: D1, time: '09:00' }, owner);
+  ok('un turno cercano no lleva el año en el aviso', r.status === 200 && new RegExp(`${D1.slice(8, 10)}/${D1.slice(5, 7)} a las 09:00`).test(r.body.client_notice.text), JSON.stringify(r.body.client_notice));
+  r = await req('PATCH', `/api/agenda/appointments/${farId}/reschedule`, { date: D(-2), time: '10:00' }, owner);
+  ok('mover a una fecha que ya pasó → no deja', r.status === 400 && /ya pasó/.test(r.body.error), JSON.stringify(r.body));
+
   // ── 5. Admin: ver qué contestó el asistente ──────────────────────────────────
   console.log('\n--- Ver conversaciones (admin) ---');
   const conv = w.prepare(`INSERT INTO conversations (business_id, customer_id) VALUES (?, '59899123456')`).run(id).lastInsertRowid;
@@ -279,6 +294,28 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
     }
   }
 
+  // Formulario de turno: la fecha se lee entera y avisa si quedó en otro año.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    await ctx.addCookies([{ name: owner.split('=')[0], value: owner.split('=').slice(1).join('='), domain: 'localhost', path: '/' }]);
+    const page = await ctx.newPage();
+    await page.goto(`http://localhost:${PORT}/agenda.html`);
+    await page.waitForSelector('#btn-add-apt-header', { state: 'visible' });
+    await page.click('#btn-add-apt-header');
+    await page.waitForSelector('#apt-modal.open');
+    const DOWS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const dowOf = (d) => DOWS[new Date(`${d}T12:00:00-03:00`).getUTCDay()];
+    const hint0 = await page.textContent('#m-date-full');
+    ok('formulario: muestra la fecha entera, con día y año', hint0.startsWith(`${dowOf(D(0))} ${Number(D(0).slice(8, 10))} de `) && hint0.endsWith(`de ${D(0).slice(0, 4)}`) && !(await page.$('#m-date-full.warn')), hint0);
+    await page.fill('#m-date', FAR);
+    const hint1 = await page.textContent('#m-date-full');
+    ok('formulario: si la fecha quedó un año más adelante, avisa en rojo', !!(await page.$('#m-date-full.warn')) && hint1.includes(`de ${FAR.slice(0, 4)}`) && /faltan 12 meses/.test(hint1) && /revisá el año/.test(hint1), hint1);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'ajustes-fecha-lejos.png') });
+    await page.fill('#m-date', D(-1));
+    ok('formulario: fecha pasada avisa', /ya pasó/.test(await page.textContent('#m-date-full')));
+    await ctx.close();
+  }
+
   // Tarjetas del admin.
   const actx = await browser.newContext();
   await actx.addCookies([{ name: admin.split('=')[0], value: admin.split('=').slice(1).join('='), domain: 'localhost', path: '/' }]);
@@ -294,6 +331,15 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
   await pa.click('#special-save');
   await pa.waitForFunction(() => /^Guardado/.test(document.getElementById('special-status').textContent));
   ok('admin: guardó los días', w.prepare('SELECT special_days s FROM businesses WHERE id = ?').get(id).s === JSON.stringify({ [D2]: [] }));
+  w.prepare(`UPDATE businesses SET owner_rules = 'Regla uno.\nRegla dos.' WHERE id = ?`).run(id);
+  await pa.reload();
+  await pa.waitForFunction(() => document.getElementById('rules-text').value.length > 0 && /Servicios de hoy/.test(document.getElementById('svc-status').textContent));
+  await pa.fill('#rules-add', '- Regla nueva al final.');
+  await pa.click('#rules-save');
+  ok('admin: agregar una regla cuenta el texto completo antes de guardar', /\(45 caracteres\)/.test(await pa.textContent('#rules-status')), await pa.textContent('#rules-status'));
+  await pa.click('#rules-save');
+  await pa.waitForFunction(() => /^Guardado/.test(document.getElementById('rules-status').textContent));
+  ok('admin: la regla nueva queda al final y lo de antes no cambia', w.prepare('SELECT owner_rules r FROM businesses WHERE id = ?').get(id).r === 'Regla uno.\nRegla dos.\n- Regla nueva al final.' && (await pa.inputValue('#rules-add')) === '');
   await pa.fill('#svc-text', 'Limpieza: 30');
   await pa.click('#svc-save'); await pa.click('#svc-save');
   await pa.waitForFunction(() => /^Guardado/.test(document.getElementById('svc-status').textContent));

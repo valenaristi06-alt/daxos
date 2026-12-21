@@ -265,6 +265,8 @@
       <div class="action-card-title">Reglas del asistente</div>
       <div class="action-status" id="rules-status">Son las mismas reglas que el dueño ve en su panel. Cambiarlas cambia lo que contesta el asistente.</div>
       <textarea class="action-input" id="rules-text" rows="10" maxlength="6000" style="width:100%;font-size:13px;line-height:1.45" oninput="rulesReset()"></textarea>
+      <label for="rules-add" class="action-status" style="display:block;margin-top:8px">Agregar una regla al final (opcional). Se suma a lo de arriba al guardar.</label>
+      <input class="action-input" id="rules-add" type="text" maxlength="600" style="width:100%" placeholder="- Si preguntan por…" oninput="rulesReset()">
       <label for="rules-team" class="action-status" style="display:block;margin-top:8px">Tratamientos que agenda el equipo, no el asistente (separados por coma). Si piden turno para eso, el asistente no ofrece horarios y le avisa al equipo.</label>
       <input class="action-input" id="rules-team" type="text" maxlength="300" style="width:100%" placeholder="extracción, sacar una muela" oninput="rulesReset()">
       <div class="action-row"><button class="btn-action" id="rules-save" onclick="saveRules()">Guardar reglas</button></div>
@@ -518,7 +520,8 @@
   async function saveRules() {
     const btn = document.getElementById('rules-save');
     const status = document.getElementById('rules-status');
-    const owner_rules = document.getElementById('rules-text').value;
+    const add = document.getElementById('rules-add').value.trim();
+    const owner_rules = document.getElementById('rules-text').value.replace(/\s+$/, '') + (add ? '\n' + add : '');
     const agenda_team_only = document.getElementById('rules-team').value;
     if (!_rulesArmed) {
       _rulesArmed = true;
@@ -534,6 +537,7 @@
     btn.disabled = false;
     if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
     renderRules(j);
+    document.getElementById('rules-add').value = '';
     status.textContent = `Guardado (${(j.owner_rules || '').length} caracteres).${j.agenda_team_only ? ` Agenda el equipo: ${j.agenda_team_only}.` : ''}`;
   }
 

@@ -13,6 +13,18 @@ const DB_DIR          = '/tmp/test-agenda-api';
 const ADMIN_TOKEN     = 'agenda-api-test-token';
 const BASE_URL        = `http://localhost:${TEST_PORT}`;
 
+// Días que vienen (un turno no se puede cargar en una fecha que ya pasó): el próximo martes,
+// miércoles, jueves y viernes que estén al menos a 2 días de hoy.
+function nextDow(dow) {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date());
+  for (let i = 2; i < 10; i++) {
+    const d = new Date(new Date(`${today}T12:00:00-03:00`).getTime() + i * 86_400_000);
+    if (d.getUTCDay() === dow) return d.toISOString().slice(0, 10);
+  }
+  return today;
+}
+const DAY_TUE = nextDow(2), DAY_WED = nextDow(3), DAY_THU = nextDow(4), DAY_FRI = nextDow(5);
+
 let serverProc = null;
 let passed = 0;
 let failed = 0;
@@ -165,17 +177,17 @@ async function setPlan(email, plan) {
 
   // Create appointment for A
   const aptResA = await req('POST', '/api/agenda/appointments', {
-    customerPhone: '+59899000001', clientName: 'ClientA', date: '2026-12-01', time: '10:00',
+    customerPhone: '+59899000001', clientName: 'ClientA', date: DAY_TUE, time: '10:00',
   }, { cookie: cookieA });
   assert(aptResA.status === 200, 'bizA creates appointment');
 
   // B queries the same date — should not see A's appointment
-  const rB = await req('GET', '/api/agenda/appointments?date=2026-12-01', null, { cookie: cookieB });
+  const rB = await req('GET', `/api/agenda/appointments?date=${DAY_TUE}`, null, { cookie: cookieB });
   assert(rB.status === 200, 'bizB GET date → 200');
   assert(Array.isArray(rB.body) && rB.body.length === 0, 'bizB sees no appointments from bizA');
 
   // A queries — sees its own
-  const rA = await req('GET', '/api/agenda/appointments?date=2026-12-01', null, { cookie: cookieA });
+  const rA = await req('GET', `/api/agenda/appointments?date=${DAY_TUE}`, null, { cookie: cookieA });
   assert(rA.status === 200 && Array.isArray(rA.body) && rA.body.length === 1, 'bizA sees its own appointment');
 
   // ── Suite 3: plan gating — write routes 403 on insufficient plan ──────────
@@ -192,7 +204,7 @@ async function setPlan(email, plan) {
   }
   {
     const r = await req('POST', '/api/agenda/appointments', {
-      customerPhone: '+59899000002', date: '2026-12-01', time: '11:00',
+      customerPhone: '+59899000002', date: DAY_TUE, time: '11:00',
     }, { cookie: cookieC });
     assert(r.status === 403, 'POST appointments → 403 on arranque plan');
   }
@@ -201,12 +213,12 @@ async function setPlan(email, plan) {
     assert(r.status === 403, 'PATCH cancel → 403 on arranque plan');
   }
   {
-    const r = await req('PATCH', '/api/agenda/appointments/9999/reschedule', { date: '2026-12-02', time: '10:00' }, { cookie: cookieC });
+    const r = await req('PATCH', '/api/agenda/appointments/9999/reschedule', { date: DAY_WED, time: '10:00' }, { cookie: cookieC });
     assert(r.status === 403, 'PATCH reschedule → 403 on arranque plan');
   }
   // GET still works on any plan
   {
-    const r = await req('GET', '/api/agenda/appointments?date=2026-12-01', null, { cookie: cookieC });
+    const r = await req('GET', `/api/agenda/appointments?date=${DAY_TUE}`, null, { cookie: cookieC });
     assert(r.status === 200, 'GET appointments → 200 on any plan (read-only ok)');
   }
 
@@ -223,7 +235,7 @@ async function setPlan(email, plan) {
 
   {
     const r = await req('POST', '/api/agenda/appointments', {
-      customerPhone: '+59899000003', date: '2026-12-01', time: '10:00',
+      customerPhone: '+59899000003', date: DAY_TUE, time: '10:00',
     }, { cookie: cookieD });
     assert(r.status === 403, 'POST appointments → 403 when agenda disabled');
   }
@@ -232,12 +244,12 @@ async function setPlan(email, plan) {
     assert(r.status === 403, 'PATCH cancel → 403 when agenda disabled');
   }
   {
-    const r = await req('PATCH', '/api/agenda/appointments/9999/reschedule', { date: '2026-12-02', time: '10:00' }, { cookie: cookieD });
+    const r = await req('PATCH', '/api/agenda/appointments/9999/reschedule', { date: DAY_WED, time: '10:00' }, { cookie: cookieD });
     assert(r.status === 403, 'PATCH reschedule → 403 when agenda disabled');
   }
   // GET still works when agenda disabled
   {
-    const r = await req('GET', '/api/agenda/appointments?date=2026-12-01', null, { cookie: cookieD });
+    const r = await req('GET', `/api/agenda/appointments?date=${DAY_TUE}`, null, { cookie: cookieD });
     assert(r.status === 200, 'GET appointments → 200 when agenda disabled (read-only)');
   }
 
@@ -270,14 +282,14 @@ async function setPlan(email, plan) {
   }
 
   // Create apt (no WA creds in test — status stays null, no crash)
-  // 2026-12-04 is Friday (DOW=5), within business hours Mon-Fri 09:00-18:00
+  // DAY_FRI is a Friday (DOW=5), within business hours Mon-Fri 09:00-18:00
   const aptResB = await req('POST', '/api/agenda/appointments', {
-    customerPhone: '+59899000011', clientName: 'WaTest', date: '2026-12-04', time: '10:00',
+    customerPhone: '+59899000011', clientName: 'WaTest', date: DAY_FRI, time: '10:00',
   }, { cookie: cookieA });
   assert(aptResB.status === 200, 'create apt for notify-status test → 200');
   assert(aptResB.body?.id > 0, 'returned appointment has id');
 
-  const rGet2 = await req('GET', '/api/agenda/appointments?date=2026-12-04', null, { cookie: cookieA });
+  const rGet2 = await req('GET', `/api/agenda/appointments?date=${DAY_FRI}`, null, { cookie: cookieA });
   assert(Array.isArray(rGet2.body), 'GET date returns array');
   const foundApt = Array.isArray(rGet2.body) ? rGet2.body.find(a => a.id === aptResB.body?.id) : null;
   assert(!!foundApt, 'appointment retrievable after creation');
@@ -288,7 +300,7 @@ async function setPlan(email, plan) {
 
   console.log('\nSuite 7: Cancel appointment');
   const aptResCancel = await req('POST', '/api/agenda/appointments', {
-    customerPhone: '+59899000020', clientName: 'ToCancel', date: '2026-12-10', time: '14:00',
+    customerPhone: '+59899000020', clientName: 'ToCancel', date: DAY_THU, time: '14:00',
   }, { cookie: cookieA });
   assert(aptResCancel.status === 200, 'create apt for cancel test');
 

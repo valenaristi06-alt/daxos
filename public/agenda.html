@@ -1025,6 +1025,8 @@
     }
     .slot-other-btn:hover { opacity: 0.8; }
     .field-hint { font-size: 11px; color: var(--muted-2); margin-top: 4px; }
+    #m-date-full { font-size: 13px; color: var(--text); }
+    #m-date-full.warn { color: #ef4444; font-weight: 600; }
     .btn-modal-cancel {
       flex: 1;
       padding: 11px 16px; min-height: 44px;
@@ -1467,6 +1469,7 @@
     <div class="field">
       <label for="m-date">Fecha</label>
       <input type="date" id="m-date" />
+      <p class="field-hint" id="m-date-full" aria-live="polite"></p>
     </div>
     <div class="field" id="m-slot-field">
       <label>Hora</label>
@@ -2636,7 +2639,24 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     document.getElementById('modal-backdrop').classList.add('open');
     document.getElementById('apt-modal').classList.add('open');
     const preselectTime = isResched && apt?.starts_at ? utcToMvdHHMM(apt.starts_at) : null;
+    showDateFull();
     loadSlots(currentDate, document.getElementById('m-svc').value || '', preselectTime);
+  }
+
+  // La fecha elegida, escrita entera (día de la semana y año). Al cargar turnos de enero y
+  // volver a diciembre es fácil dejar el año siguiente sin darse cuenta: si la fecha ya pasó o
+  // falta más de medio año, se avisa en rojo.
+  function showDateFull() {
+    const el = document.getElementById('m-date-full');
+    const v = document.getElementById('m-date').value;
+    el.classList.remove('warn');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { el.textContent = ''; return; }
+    const [y, m, d] = v.split('-').map(Number);
+    const full = `${DOW_ES_FULL[mvdDow(v)]} ${d} de ${MONTHS_FULL[m - 1]} de ${y}`;
+    const days = Math.round((new Date(`${v}T12:00:00-03:00`) - new Date(`${today}T12:00:00-03:00`)) / 86400000);
+    if (days < 0) { el.textContent = `${full}. Esa fecha ya pasó.`; el.classList.add('warn'); }
+    else if (days > 183) { el.textContent = `${full}. Ojo: faltan ${Math.round(days / 30.4)} meses. Si no es lo que querías, revisá el año.`; el.classList.add('warn'); }
+    else el.textContent = full;
   }
 
   function closeModal() {
@@ -2650,8 +2670,10 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
   document.getElementById('modal-backdrop').addEventListener('click', closeModal);
 
+  document.getElementById('m-date').addEventListener('input', showDateFull);
   document.getElementById('m-date').addEventListener('change', () => {
     if (!document.getElementById('apt-modal').classList.contains('open')) return;
+    showDateFull();
     loadSlots(document.getElementById('m-date').value, document.getElementById('m-svc').value || '');
   });
   document.getElementById('m-svc').addEventListener('change', () => {

@@ -447,8 +447,20 @@ function _formatMinutes(m) {
 // Format a UTC ISO timestamp as "Lun 03/11 a las 09:00" (Montevideo TZ)
 function _agendaApptSummary(startsAt) {
   const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date(startsAt));
-  const [, mm, dd] = d.split('-');
-  return `${DOW_LABELS[getMvdDow(d)]} ${dd}/${mm} a las ${utcIsoToMvdHHMM(startsAt)}`;
+  const [yyyy, mm, dd] = d.split('-');
+  // Si falta más de medio año, el aviso lleva el año: "Mar 28/12/2027" no se confunde con este diciembre.
+  const far = new Date(startsAt).getTime() - Date.now() > 183 * 86_400_000;
+  return `${DOW_LABELS[getMvdDow(d)]} ${dd}/${mm}${far ? '/' + yyyy : ''} a las ${utcIsoToMvdHHMM(startsAt)}`;
+}
+
+// Fecha de un turno cargado o movido a mano: ni un día que ya pasó ni un año equivocado.
+// Devuelve el mensaje de error o null.
+function _agendaDateProblem(date) {
+  const todayStr = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date());
+  if (date < todayStr) return 'Esa fecha ya pasó. Elegí hoy o un día que viene.';
+  const days = Math.round((new Date(`${date}T12:00:00-03:00`) - new Date(`${todayStr}T12:00:00-03:00`)) / 86_400_000);
+  if (days > 731) return 'Esa fecha es dentro de más de dos años. Revisá el año.';
+  return null;
 }
 
 fs.mkdirSync(path.join(__dirname, '../data/uploads'), { recursive: true });
@@ -2095,6 +2107,9 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time))
     return res.status(400).json({ error: 'date debe ser YYYY-MM-DD, time HH:MM' });
 
+  const dateProblem = _agendaDateProblem(date);
+  if (dateProblem) return res.status(400).json({ error: dateProblem });
+
   const svcs = getAgendaServices(user.business_id);
   const svc  = serviceId ? svcs.find(s => s.id === Number(serviceId)) : null;
   const dur  = svc?.duration_min ?? biz.agenda_slot_min ?? 30;
@@ -2243,6 +2258,8 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
     return res.status(404).json({ error: 'Turno no encontrado.' });
   if (oldApt.status !== 'confirmed')
     return res.status(409).json({ error: 'Solo se pueden mover turnos confirmados.' });
+  const dateProblem = _agendaDateProblem(date);
+  if (dateProblem) return res.status(400).json({ error: dateProblem });
 
   // Al mover, el turno conserva la duración que tenía (puede ser distinta a la del servicio).
   const realMin  = Math.round((new Date(oldApt.ends_at) - new Date(oldApt.starts_at)) / 60_000);
