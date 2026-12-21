@@ -17,7 +17,7 @@
   function showMsg(kind, text) {
     var el = $('ig-msg');
     el.textContent = text;
-    el.style.color = kind === 'ok' ? '#22c55e' : '#ef4444';
+    el.style.color = kind === 'ok' ? 'var(--ok)' : 'var(--danger)';
     el.style.display = 'block';
   }
 
@@ -42,11 +42,11 @@
       if (st.requested) {
         sum.textContent = 'Pedido enviado';
         status.textContent = 'Ya nos llegó tu pedido. Te avisamos cuando puedas conectar tu Instagram.';
-        status.style.color = '#888';
+        status.style.color = 'var(--muted-2)';
       } else {
         sum.textContent = 'Sin conectar';
         status.textContent = 'Pedinos que te lo habilitemos y te avisamos cuando puedas conectarlo.';
-        status.style.color = '#888';
+        status.style.color = 'var(--muted-2)';
         reqBtn.hidden = false;
         reqUser.hidden = false;
       }
@@ -56,21 +56,21 @@
       sum.textContent = st.username ? 'Conectado: @' + st.username : 'Conectado';
       sum.classList.remove('cfg-card-summary--error');
       status.textContent = '✓ Conectado' + (st.username ? ' (@' + st.username + ')' : '') + '. El asistente contesta los mensajes directos.';
-      status.style.color = '#22c55e';
+      status.style.color = 'var(--ok)';
       connect.hidden = true;
       disc.hidden = false;
     } else if (st.connected && st.needs_reconnect) {
       sum.textContent = 'Hay que volver a conectar';
       sum.classList.add('cfg-card-summary--error');
       status.textContent = 'La conexión con Instagram venció y el asistente dejó de contestar ahí. Tocá "Conectar Instagram" para renovarla.';
-      status.style.color = '#ef4444';
+      status.style.color = 'var(--danger)';
       connect.hidden = false;
       disc.hidden = false;
     } else {
       sum.textContent = 'Sin conectar';
       sum.classList.add('cfg-card-summary--error');
       status.textContent = 'Todavía no conectaste Instagram.';
-      status.style.color = '#888';
+      status.style.color = 'var(--muted-2)';
       connect.hidden = false;
       disc.hidden = true;
     }

@@ -191,10 +191,20 @@ function strip(v) {
     .replace(/[ \t]*\/\* instagram:start \*\/[\s\S]*?\/\* instagram:end \*\/\n\n/g, '')
     .split('escapeHtml(contactLabel(c))').join('escapeHtml(formatPhone(c.customer_id))')
     .split('escapeHtml(contactLabel(conversation))').join('escapeHtml(formatPhone(conversation.customer_id))');
+  // Intended difference (pantalla clara / oscura): las páginas cargan /js/theme.js y los colores
+  // que estaban fijos pasan a ser variables del tema. Se saca esa línea y se compara todo lo
+  // demás con los colores borrados de los dos lados: estructura, textos y lógica deben coincidir.
+  const undoTheme = (html) => {
+    let out = String(html).replace(/[ \t]*<script src="\/js\/theme\.js"><\/script>\n/, '')
+      .replace(/(\.css)\?v=[0-9a-f]+/g, '$1');   // el sello de versión cambia cuando cambia la hoja de estilos
+    out = out.replace(/#[0-9a-fA-F]{3,8}\b|rgba?\([^()]*\)/g, 'COLOR');
+    for (let prev = ''; prev !== out;) { prev = out; out = out.replace(/var\(--[a-z0-9-]+(?:,\s*[^()]*)?\)/g, 'COLOR'); }
+    return out;
+  };
   for (const pg of Object.keys(M.pages)) {
     if (pg === '/dashboard.html' || pg === '/inicio.html') {
-      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTrialPanel(undoRulesLimit(undoInstagram(M.pages[pg]))) === undoTrialPanel(undoRulesLimit(undoInstagram(B.pages[pg]))));
-    } else ok(`panel page unchanged: ${pg}`, undoInstagram(M.pages[pg]) === undoInstagram(B.pages[pg]));
+      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTheme(undoTrialPanel(undoRulesLimit(undoInstagram(M.pages[pg])))) === undoTheme(undoTrialPanel(undoRulesLimit(undoInstagram(B.pages[pg])))));
+    } else ok(`panel page unchanged: ${pg}`, undoTheme(undoInstagram(M.pages[pg])) === undoTheme(undoInstagram(B.pages[pg])));
   }
   ok('/api/business: same fields and values', JSON.stringify(strip(M.biz)) === JSON.stringify(strip(B.biz)));
   ok('tags (panel): same as main', JSON.stringify(strip(M.tags.body)) === JSON.stringify(strip(B.tags.body)));

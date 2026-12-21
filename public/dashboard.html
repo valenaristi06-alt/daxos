@@ -6,6 +6,7 @@
   <link rel="apple-touch-icon" href="/logodaxosnaranjanofondo.png">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Panel — Daxos</title>
+  <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/dashboard.css" />
   <script src="/toast.js"></script>
   <script src="/js/plan-links.js"></script>
@@ -46,7 +47,7 @@
     }
     .bh-day-label input[type="checkbox"] { display: none; }
     .bh-day-sw {
-      width: 36px; height: 20px; background: var(--border-2);
+      width: 36px; height: 20px; background: var(--toggle-off-2, var(--border-2));
       border-radius: 20px; position: relative; flex-shrink: 0;
       transition: background 0.15s;
     }
@@ -120,7 +121,7 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .cfg-card-summary--error { color: #ef4444; }
+    .cfg-card-summary--error { color: var(--danger); }
     .cfg-card-chevron {
       flex-shrink: 0;
       color: var(--muted, #777);
@@ -138,16 +139,16 @@
     }
 
     /* Campos que llenó el configurador */
-    .ai-filled { background: rgba(196, 92, 26, 0.07); border-left: 3px solid #C45C1A; border-radius: 6px; padding: 10px 12px; margin-left: -12px; margin-right: -12px; }
-    .ai-tag { display: inline-block; font-size: 11px; font-weight: 600; color: #C45C1A; background: rgba(196, 92, 26, 0.12); border-radius: 999px; padding: 2px 9px; margin-bottom: 6px; }
-    .ai-suggest { margin-top: 8px; font-size: 13px; color: #ddd; background: rgba(196, 92, 26, 0.07); border: 1px dashed rgba(196, 92, 26, 0.5); border-radius: 6px; padding: 8px 10px; line-height: 1.5; white-space: pre-wrap; }
-    .ai-suggest-lbl { color: #C45C1A; font-weight: 600; }
-    .ai-suggest-btn { margin-left: 6px; font-size: 12px; padding: 4px 10px; border-radius: 4px; border: 1px solid #C45C1A; background: transparent; color: #C45C1A; cursor: pointer; }
-    .field-load-warn { font-size: 12px; color: #C45C1A; background: rgba(196, 92, 26, 0.08); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
-    .unsaved-note { font-size: 13px; color: #C45C1A; align-self: center; }
+    .ai-filled { background: rgba(196, 92, 26, 0.07); border-left: 3px solid var(--accent); border-radius: 6px; padding: 10px 12px; margin-left: -12px; margin-right: -12px; }
+    .ai-tag { display: inline-block; font-size: 11px; font-weight: 600; color: var(--accent); background: rgba(196, 92, 26, 0.12); border-radius: 999px; padding: 2px 9px; margin-bottom: 6px; }
+    .ai-suggest { margin-top: 8px; font-size: 13px; color: var(--text-2); background: rgba(196, 92, 26, 0.07); border: 1px dashed rgba(196, 92, 26, 0.5); border-radius: 6px; padding: 8px 10px; line-height: 1.5; white-space: pre-wrap; }
+    .ai-suggest-lbl { color: var(--accent); font-weight: 600; }
+    .ai-suggest-btn { margin-left: 6px; font-size: 12px; padding: 4px 10px; border-radius: 4px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; }
+    .field-load-warn { font-size: 12px; color: var(--accent); background: rgba(196, 92, 26, 0.08); border-radius: 4px; padding: 6px 8px; margin-top: 6px; }
+    .unsaved-note { font-size: 13px; color: var(--accent); align-self: center; }
     .conflict-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
     .btn-conflict { font-size: 13px; padding: 6px 12px; border-radius: 4px; border: 1px solid #ef4444; background: #ef4444; color: #fff; cursor: pointer; }
-    .btn-conflict--ghost { background: transparent; color: #fca5a5; }
+    .btn-conflict--ghost { background: transparent; color: var(--danger-text); }
   </style>
   <!-- Meta SDK: fbAsyncInit debe estar definido ANTES que el script cargue -->
   <script>
@@ -268,8 +269,8 @@
             <label class="field-label">WhatsApp Business</label>
             <span class="field-hint">Conectá tu número de WhatsApp Business. Esta conexión se guarda automáticamente al terminar — no necesitás apretar "Guardar todo".</span>
             <div id="wa-connect-status" style="display:none; align-items:center; gap:10px; margin-top:6px;">
-              <span style="color:#22c55e; font-size:13px;">✓ Conectado</span>
-              <span id="wa-connected-number" style="color:#888; font-size:13px;"></span>
+              <span style="color:var(--ok); font-size:13px;">✓ Conectado</span>
+              <span id="wa-connected-number" style="color:var(--muted-2); font-size:13px;"></span>
             </div>
             <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
               <button id="btn-wa-connect" type="button" class="btn-wa-connect">
@@ -277,13 +278,13 @@
                 Conectar WhatsApp Business
               </button>
             </div>
-            <div style="margin-top:14px; padding:14px 16px; background:#111; border:1px solid #222; border-radius:6px; font-size:13px; color:#aaa; line-height:1.7;">
+            <div style="margin-top:14px; padding:14px 16px; background:var(--surface); border:1px solid var(--border); border-radius:6px; font-size:13px; color:var(--text-3); line-height:1.7;">
               <span id="wa-pre-connect-links"><a href="/antes-de-conectar.html" target="_blank" style="color:var(--accent); text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">Antes de conectar, revisá estos 6 puntos</a><br>
               <a href="/ayuda/conectar-whatsapp" target="_blank" style="color:var(--accent); text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">¿Te apareció un error al conectar?</a><br></span>
-              <span id="wa-tip-weekly" style="color:#888; display:none;">Para que la conexión no se corte, abrí WhatsApp Business en tu celular y usalo al menos una vez por semana.</span>
+              <span id="wa-tip-weekly" style="color:var(--muted-2); display:none;">Para que la conexión no se corte, abrí WhatsApp Business en tu celular y usalo al menos una vez por semana.</span>
             </div>
-            <p id="wa-connect-error" style="display:none; color:#ef4444; font-size:12px; margin-top:6px;"></p>
-            <p id="wa-step" style="display:none; color:#888; font-size:12px; margin-top:4px;"></p>
+            <p id="wa-connect-error" style="display:none; color:var(--danger); font-size:12px; margin-top:6px;"></p>
+            <p id="wa-step" style="display:none; color:var(--muted-2); font-size:12px; margin-top:4px;"></p>
           </div>
         </div>
       </div>
@@ -305,10 +306,10 @@
           <div class="field">
             <label class="field-label">Mensajes directos de Instagram</label>
             <span class="field-hint">Tu asistente contesta los mensajes directos de Instagram con la misma información que usa en WhatsApp. La cuenta de Instagram tiene que ser profesional (de empresa o de creador).</span>
-            <p id="ig-status" style="font-size:13px; margin-top:8px; color:#888;"></p>
+            <p id="ig-status" style="font-size:13px; margin-top:8px; color:var(--muted-2);"></p>
             <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
               <a id="btn-ig-connect" class="btn-wa-connect" href="/auth/instagram/start" style="background:#C13584; text-decoration:none;" hidden>Conectar Instagram</a>
-              <input id="ig-request-user" type="text" placeholder="@tu_cuenta (opcional)" aria-label="Tu usuario de Instagram (opcional)" maxlength="31" autocomplete="off" hidden style="padding:8px 10px; border-radius:6px; border:1px solid #333; background:#111; color:inherit; font-size:13px;">
+              <input id="ig-request-user" type="text" placeholder="@tu_cuenta (opcional)" aria-label="Tu usuario de Instagram (opcional)" maxlength="31" autocomplete="off" hidden style="padding:8px 10px; border-radius:6px; border:1px solid var(--border-3); background:var(--surface); color:inherit; font-size:13px;">
               <button id="btn-ig-request" type="button" class="btn-wa-connect" style="background:#C13584;" hidden>Quiero conectar Instagram</button>
               <button id="btn-ig-disconnect" type="button" class="btn-dialog-keep" hidden>Desconectar Instagram</button>
             </div>
@@ -317,7 +318,7 @@
               <div style="display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;">
                 <button id="btn-ig-link" type="button" class="btn-dialog-keep">Copiar link para conectar</button>
               </div>
-              <input id="ig-link-url" type="text" readonly hidden aria-label="Link para conectar Instagram" style="width:100%; margin-top:8px; padding:8px 10px; border-radius:6px; border:1px solid #333; background:#111; color:inherit; font-size:13px;">
+              <input id="ig-link-url" type="text" readonly hidden aria-label="Link para conectar Instagram" style="width:100%; margin-top:8px; padding:8px 10px; border-radius:6px; border:1px solid var(--border-3); background:var(--surface); color:inherit; font-size:13px;">
             </div>
             <p id="ig-msg" role="status" style="display:none; font-size:13px; margin-top:8px;"></p>
           </div>
@@ -393,16 +394,16 @@ Turno con seña: $200 (se descuenta del total)"></textarea>
             <div id="images-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;"></div>
             <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; margin-top:4px;">
               <div style="display:flex; flex-direction:column; gap:4px; flex:1; min-width:160px;">
-                <input id="img-label-input" type="text" placeholder="Ej: Foto del local" maxlength="80" style="font-size:13px; padding:6px 8px; background:#1a1a1a; border:1px solid #2a2a2a; border-radius:4px; color:#f0ede8;" />
+                <input id="img-label-input" type="text" placeholder="Ej: Foto del local" maxlength="80" style="font-size:13px; padding:6px 8px; background:var(--surface-3); border:1px solid var(--border-2); border-radius:4px; color:var(--text);" />
               </div>
-              <label id="img-upload-label" style="display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:6px 12px; border:1px solid #2e2e2e; border-radius:4px; background:transparent; color:#ccc; cursor:pointer; white-space:nowrap;">
+              <label id="img-upload-label" style="display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:6px 12px; border:1px solid var(--border-2); border-radius:4px; background:transparent; color:var(--text-3); cursor:pointer; white-space:nowrap;">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1v10M4 5l4-4 4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 13h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
                 Subir imagen
                 <input type="file" id="img-file-input" accept="image/jpeg,image/png" style="display:none">
               </label>
             </div>
-            <p id="img-upload-error" style="display:none; color:#ef4444; font-size:12px; margin-top:6px;"></p>
-            <p id="img-upload-ok" style="display:none; color:#22c55e; font-size:12px; margin-top:4px;"></p>
+            <p id="img-upload-error" style="display:none; color:var(--danger); font-size:12px; margin-top:6px;"></p>
+            <p id="img-upload-ok" style="display:none; color:var(--ok); font-size:12px; margin-top:4px;"></p>
           </div>
         </div>
       </div>
@@ -423,7 +424,7 @@ Turno con seña: $200 (se descuenta del total)"></textarea>
             <label class="field-label">Horario de atención <span class="tag-optional">Opcional</span></label>
             <span class="field-hint">El bot avisará si está abierto o cerrado cuando el cliente escriba. Dejalo vacío si atendés siempre.</span>
             <div id="bh-days"></div>
-            <p id="err-business-hours" style="display:none; color:#ef4444; font-size:12px; margin-top:4px;"></p>
+            <p id="err-business-hours" style="display:none; color:var(--danger); font-size:12px; margin-top:4px;"></p>
           </div>
           <div class="field">
             <label class="field-label" for="after_hours_instructions">Qué hacer cuando estamos cerrados <span class="tag-optional">Opcional</span></label>
@@ -562,9 +563,9 @@ Salón de belleza: Nunca confirmes turnos directamente — siempre decí que el 
 E-commerce: Si preguntan por demoras de envío, mencioná que los plazos son estimativos y pueden variar.
 
 Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempre derivá a la consulta."></textarea>
-            <p id="owner-rules-count-line" style="font-size:11px; color:#555; text-align:right; margin-top:4px;"><span id="owner-rules-count">0</span> / 6000</p>
-            <p id="err-owner-rules" style="display:none; font-size:12px; color:#C0392B; margin-top:4px;">Las reglas superan los 6.000 caracteres, acortalas</p>
-            <div id="owner-rules-warning" style="display:none; margin-top:8px; padding:8px 12px; background:rgba(196,92,26,.1); border:1px solid rgba(196,92,26,.35); border-radius:6px; font-size:12px; color:#C45C1A;">
+            <p id="owner-rules-count-line" style="font-size:11px; color:var(--muted-3); text-align:right; margin-top:4px;"><span id="owner-rules-count">0</span> / 6000</p>
+            <p id="err-owner-rules" style="display:none; font-size:12px; color:var(--danger); margin-top:4px;">Las reglas superan los 6.000 caracteres, acortalas</p>
+            <div id="owner-rules-warning" style="display:none; margin-top:8px; padding:8px 12px; background:rgba(196,92,26,.1); border:1px solid rgba(196,92,26,.35); border-radius:6px; font-size:12px; color:var(--accent);">
               ⚠️ <span id="owner-rules-warning-text"></span>
             </div>
           </div>
@@ -586,23 +587,23 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
             <span class="field-hint">Subí guiones de venta, instrucciones, respuestas a objeciones, etc. Tu asistente los lee como contexto — nunca los envía al cliente. Acepta .txt, .md, .pdf y .docx. Máximo 5 MB por archivo.</span>
             <div style="margin:10px 0 14px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
-                <span id="doc-cap-label" style="font-size:12px; color:#aaa;">0 / 8 pág usadas</span>
-                <span id="doc-cap-warn" style="display:none; font-size:12px; color:#C45C1A;">Espacio casi lleno</span>
+                <span id="doc-cap-label" style="font-size:12px; color:var(--text-3);">0 / 8 pág usadas</span>
+                <span id="doc-cap-warn" style="display:none; font-size:12px; color:var(--accent);">Espacio casi lleno</span>
               </div>
-              <div style="height:5px; background:#1e1e1e; border-radius:3px; overflow:hidden;">
+              <div style="height:5px; background:var(--surface-4); border-radius:3px; overflow:hidden;">
                 <div id="doc-cap-bar" style="height:100%; width:0%; background:#3b82f6; border-radius:3px; transition:width 0.3s;"></div>
               </div>
             </div>
             <div id="docs-list" style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;"></div>
             <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; margin-top:4px;">
-              <label id="refdoc-upload-label" style="display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:6px 12px; border:1px solid #2e2e2e; border-radius:4px; background:transparent; color:#ccc; cursor:pointer; white-space:nowrap;">
+              <label id="refdoc-upload-label" style="display:inline-flex; align-items:center; gap:6px; font-size:13px; padding:6px 12px; border:1px solid var(--border-2); border-radius:4px; background:transparent; color:var(--text-3); cursor:pointer; white-space:nowrap;">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1v10M4 5l4-4 4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 13h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
                 Subir documento
                 <input type="file" id="refdoc-file-input" accept=".txt,.md,.pdf,.docx" style="display:none">
               </label>
             </div>
-            <p id="doc-upload-error" style="display:none; color:#ef4444; font-size:12px; margin-top:6px;"></p>
-            <p id="doc-upload-ok" style="display:none; color:#22c55e; font-size:12px; margin-top:4px;"></p>
+            <p id="doc-upload-error" style="display:none; color:var(--danger); font-size:12px; margin-top:6px;"></p>
+            <p id="doc-upload-ok" style="display:none; color:var(--ok); font-size:12px; margin-top:4px;"></p>
           </div>
         </div>
       </div>
@@ -713,7 +714,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
             <label class="field-label" for="pause_reply_text">Mensaje al cliente cuando se pausa <span class="tag-optional">Opcional</span></label>
             <span class="field-hint">Tu asistente envía este texto una vez cuando detecta una palabra clave. Máximo 300 caracteres.</span>
             <textarea id="pause_reply_text" maxlength="300" rows="2" placeholder="Te paso con una persona del equipo, te escribe enseguida."></textarea>
-            <p id="err-pause-reply-text" style="display:none; color:#ef4444; font-size:12px; margin-top:4px;"></p>
+            <p id="err-pause-reply-text" style="display:none; color:var(--danger); font-size:12px; margin-top:4px;"></p>
           </div>
           <div class="field">
             <label class="field-label">Avisos de urgencia <span class="tag-optional">Opcional</span></label>
@@ -746,17 +747,17 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
               <span class="field-hint">Uno por línea. Aceptamos +598 98 323 308, 098 323 308 o 59898323308.</span>
               <textarea id="excluded-phones-input" rows="4" maxlength="5000"
                 placeholder="098 323 308&#10;+598 91 234 567&#10;59899112233"
-                style="width:100%;box-sizing:border-box;font-size:13px;padding:8px 10px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;color:#f0ede8;resize:vertical;margin-top:6px;"></textarea>
+                style="width:100%;box-sizing:border-box;font-size:13px;padding:8px 10px;background:var(--surface-3);border:1px solid var(--border-2);border-radius:4px;color:var(--text);resize:vertical;margin-top:6px;"></textarea>
               <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
                 <button type="button" class="btn-save" id="btn-add-excluded" style="padding:7px 18px;font-size:13px;">Agregar</button>
-                <span id="excluded-add-status" style="font-size:12px;color:#888;"></span>
+                <span id="excluded-add-status" style="font-size:12px;color:var(--muted-2);"></span>
               </div>
-              <p style="font-size:11px;color:#555;margin:6px 0 0;">Máximo 500 por negocio.</p>
+              <p style="font-size:11px;color:var(--muted-3);margin:6px 0 0;">Máximo 500 por negocio.</p>
             </div>
             <div style="margin-top:16px;">
-              <p style="font-size:11px;color:#555;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;font-family:var(--mono);">Lista actual</p>
+              <p style="font-size:11px;color:var(--muted-3);margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;font-family:var(--mono);">Lista actual</p>
               <div id="excluded-list" style="display:flex;flex-direction:column;gap:4px;">
-                <p id="excluded-empty" style="font-size:13px;color:#555;margin:0;">Sin contactos excluidos.</p>
+                <p id="excluded-empty" style="font-size:13px;color:var(--muted-3);margin:0;">Sin contactos excluidos.</p>
               </div>
             </div>
           </div>
@@ -938,22 +939,22 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
             <div class="field">
               <label class="field-label" for="billing_legal_name">Razón social</label>
               <input id="billing_legal_name" type="text" maxlength="200" placeholder="Ej: Mi Empresa S.A." />
-              <p id="billing-err-legal-name" style="display:none; color:#ef4444; font-size:12px; margin-top:4px;"></p>
+              <p id="billing-err-legal-name" style="display:none; color:var(--danger); font-size:12px; margin-top:4px;"></p>
             </div>
             <div class="field">
               <label class="field-label" for="billing_rut">RUT</label>
               <input id="billing_rut" type="text" maxlength="20" placeholder="12 dígitos (se limpian espacios y guiones)" />
-              <p id="billing-err-rut" style="display:none; color:#ef4444; font-size:12px; margin-top:4px;"></p>
+              <p id="billing-err-rut" style="display:none; color:var(--danger); font-size:12px; margin-top:4px;"></p>
             </div>
             <div class="field">
               <label class="field-label" for="billing_address">Domicilio fiscal</label>
               <input id="billing_address" type="text" maxlength="300" placeholder="Ej: 18 de Julio 1234, Montevideo" />
-              <p id="billing-err-address" style="display:none; color:#ef4444; font-size:12px; margin-top:4px;"></p>
+              <p id="billing-err-address" style="display:none; color:var(--danger); font-size:12px; margin-top:4px;"></p>
             </div>
             <div class="field">
               <label class="field-label" for="billing_email">Mail para recibir la factura</label>
               <input id="billing_email" type="email" maxlength="254" placeholder="factura@miempresa.com" />
-              <p id="billing-err-email" style="display:none; color:#ef4444; font-size:12px; margin-top:4px;"></p>
+              <p id="billing-err-email" style="display:none; color:var(--danger); font-size:12px; margin-top:4px;"></p>
             </div>
             <p class="field-hint">Usamos estos datos solo para emitirte la factura.</p>
           </div>
@@ -1917,7 +1918,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       const n = document.getElementById('owner_rules').value.trim().length;
       const over = n > 6000;
       document.getElementById('owner-rules-count').textContent = document.getElementById('owner_rules').value.length;
-      document.getElementById('owner-rules-count-line').style.color = over ? '#C0392B' : '#555';
+      document.getElementById('owner-rules-count-line').style.color = over ? 'var(--danger)' : 'var(--muted-3)';
       document.getElementById('err-owner-rules').style.display = over ? '' : 'none';
     }
     document.getElementById('owner_rules').addEventListener('input', updateOwnerRulesCount);
@@ -2745,11 +2746,11 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       images.forEach(img => {
         const filename = img.file_path.split('/').pop();
         const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:6px 8px;background:#111;border:1px solid #222;border-radius:4px;';
+        row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:6px 8px;background:var(--surface);border:1px solid var(--border);border-radius:4px;';
         row.innerHTML = `
-          <img src="/uploads/${escapeHtml(filename)}" alt="${escapeHtml(img.label)}" style="width:44px;height:44px;object-fit:cover;border-radius:3px;flex-shrink:0;background:#1a1a1a;">
-          <span style="flex:1;font-size:13px;color:#d4cfc8;">${escapeHtml(img.label)}</span>
-          <button data-id="${img.id}" style="font-size:11px;padding:3px 8px;border:1px solid #3a3a3a;border-radius:3px;background:transparent;color:#888;cursor:pointer;" class="img-delete-btn">Eliminar</button>
+          <img src="/uploads/${escapeHtml(filename)}" alt="${escapeHtml(img.label)}" style="width:44px;height:44px;object-fit:cover;border-radius:3px;flex-shrink:0;background:var(--surface-3);">
+          <span style="flex:1;font-size:13px;color:var(--text);">${escapeHtml(img.label)}</span>
+          <button data-id="${img.id}" style="font-size:11px;padding:3px 8px;border:1px solid var(--border-3);border-radius:3px;background:transparent;color:var(--muted-2);cursor:pointer;" class="img-delete-btn">Eliminar</button>
         `;
         list.appendChild(row);
       });
@@ -2834,7 +2835,7 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
         const label = document.getElementById('doc-cap-label');
         const warn  = document.getElementById('doc-cap-warn');
         bar.style.width = pct + '%';
-        bar.style.background = pct >= 90 ? '#ef4444' : pct >= 70 ? '#C45C1A' : '#3b82f6';
+        bar.style.background = pct >= 90 ? '#ef4444' : pct >= 70 ? 'var(--accent)' : '#3b82f6';
         label.textContent = `${usedPages} / ${DOC_CAP_PAGES} pág usadas`;
         warn.style.display = pct >= 80 ? 'block' : 'none';
 
@@ -2844,11 +2845,11 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
         for (const doc of docs) {
           const pages = Math.max(1, Math.ceil(doc.charCount / DOC_PAGE_CHARS));
           const row = document.createElement('div');
-          row.style.cssText = 'display:flex; align-items:center; gap:8px; padding:7px 10px; background:#111; border:1px solid #1e1e1e; border-radius:5px;';
+          row.style.cssText = 'display:flex; align-items:center; gap:8px; padding:7px 10px; background:var(--surface); border:1px solid var(--border); border-radius:5px;';
           row.innerHTML = `
-            <span style="flex:1; font-size:13px; color:#e5e0d8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(doc.name)}</span>
-            <span style="font-size:11px; color:#666; white-space:nowrap;">~${pages} pág</span>
-            <button data-id="${doc.id}" style="font-size:11px; color:#ef4444; background:none; border:none; cursor:pointer; padding:2px 4px; flex-shrink:0;">Eliminar</button>
+            <span style="flex:1; font-size:13px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(doc.name)}</span>
+            <span style="font-size:11px; color:var(--muted); white-space:nowrap;">~${pages} pág</span>
+            <button data-id="${doc.id}" style="font-size:11px; color:var(--danger); background:none; border:none; cursor:pointer; padding:2px 4px; flex-shrink:0;">Eliminar</button>
           `;
           row.querySelector('button').addEventListener('click', async (e) => {
             const id = e.currentTarget.dataset.id;
@@ -3405,10 +3406,10 @@ Consultorio: No des diagnósticos ni interpretés resultados de estudios. Siempr
       }
       if (empty) empty.style.display = 'none';
       el.innerHTML = list.map(c => `
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:var(--surface-3);border:1px solid var(--border-2);border-radius:4px;">
           <span style="font-size:13px;font-family:var(--mono);">${escapeHtml(c.phone)}</span>
           <button onclick="deleteExcludedContact('${escapeHtml(c.phone)}')"
-            style="font-size:11px;padding:2px 8px;border:1px solid #3a3a3a;border-radius:3px;background:transparent;color:#888;cursor:pointer;">Quitar</button>
+            style="font-size:11px;padding:2px 8px;border:1px solid var(--border-3);border-radius:3px;background:transparent;color:var(--muted-2);cursor:pointer;">Quitar</button>
         </div>
       `).join('');
     }
