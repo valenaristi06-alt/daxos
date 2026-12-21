@@ -1375,6 +1375,17 @@ db.exec(`
       console.error('[migration 052] failed (non-fatal):', e.message);
     }
   }
+  // Días especiales del negocio (feriados, cierres, días con otro horario): ver src/hours.js.
+  if (!applied('053_special_days')) {
+    try {
+      const cols = db.prepare('PRAGMA table_info(businesses)').all().map(c => c.name);
+      if (!cols.includes('special_days')) db.exec('ALTER TABLE businesses ADD COLUMN special_days TEXT');
+      db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('053_special_days');
+      console.log('[migration 053] special days ready');
+    } catch (e) {
+      console.error('[migration 053] failed (non-fatal):', e.message);
+    }
+  }
 
 
 
@@ -2411,6 +2422,30 @@ function setBusinessOwnerRules(businessId, rules) {
 function setAgendaTeamOnly(businessId, words) {
   db.prepare('UPDATE businesses SET agenda_team_only = ? WHERE id = ?').run(words || null, businessId);
 }
+function setBusinessSpecialDays(businessId, json) {
+  db.prepare('UPDATE businesses SET special_days = ? WHERE id = ?').run(json || null, businessId);
+}
+
+// Admin: mensajes recientes de un negocio que contienen un texto, y los últimos mensajes de una
+// conversación. Para revisar qué contestó el asistente y a qué.
+function adminFindMessages(businessId, text, sinceIso, limit = 20) {
+  const like = `%${String(text).replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+  return db.prepare(`
+    SELECT m.id, m.conversation_id, m.role, m.created_at, substr(m.content, 1, 300) AS content
+    FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.created_at >= ? AND m.content LIKE ? ESCAPE '\\'
+    ORDER BY m.id DESC LIMIT ?
+  `).all(businessId, sinceIso, like, limit);
+}
+function adminConversationTail(conversationId, limit = 40) {
+  const conv = db.prepare('SELECT id, business_id FROM conversations WHERE id = ?').get(conversationId);
+  if (!conv) return null;
+  const messages = db.prepare(`
+    SELECT * FROM (SELECT id, role, created_at, substr(content, 1, 900) AS content FROM messages
+                   WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC
+  `).all(conversationId, limit);
+  return { id: conv.id, business_id: conv.business_id, messages };
+}
 
 function setOwnerRulesWarning(businessId, warning) {
   db.prepare('UPDATE businesses SET owner_rules_warning = ? WHERE id = ?').run(warning || null, businessId);
@@ -2999,6 +3034,19 @@ function createAgendaService(businessId, { name, durationMin = 30, sortOrder = 0
   `).run(businessId, name, durationMin, sortOrder);
 }
 
+// Admin: carga o corrige un servicio por nombre (sin distinguir mayúsculas). Si ya existe, le
+// cambia la duración y lo deja activo; si no, lo agrega al final.
+function upsertAgendaServiceByName(businessId, name, durationMin) {
+  const row = db.prepare('SELECT id FROM agenda_services WHERE business_id = ? AND LOWER(name) = LOWER(?)').get(businessId, name);
+  if (row) {
+    db.prepare("UPDATE agenda_services SET name = ?, duration_min = ?, active = 1, updated_at = datetime('now') WHERE id = ?").run(name, durationMin, row.id);
+    return { id: row.id, created: false };
+  }
+  const max = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM agenda_services WHERE business_id = ?').get(businessId).m;
+  const r = db.prepare('INSERT INTO agenda_services (business_id, name, duration_min, sort_order) VALUES (?, ?, ?, ?)').run(businessId, name, durationMin, max + 1);
+  return { id: r.lastInsertRowid, created: true };
+}
+
 function getAgendaServices(businessId) {
   return db.prepare(`
     SELECT * FROM agenda_services
@@ -3222,16 +3270,35 @@ const createAppointment = db.transaction(({
 // motivo y los demás siguen. Con apply=false hace todo y lo deshace: sirve para revisar antes.
 // No manda ningún aviso. Volver a correrla no duplica: saltea lo que ya está.
 const _DRY_RUN = Symbol('dry-run');
-function importAgendaPlan(businessId, plan, { apply = false } = {}) {
-  const out = { created: [], skipped: [], failed: [], blocks: 0, blocksSkipped: 0 };
+// `shorten`: si un turno nuevo empieza dentro de uno que ya estaba (empezó antes y todavía no
+// terminó), el que ya estaba se acorta para terminar cuando empieza el nuevo. Así se intercala
+// un paciente en la segunda mitad de un turno largo. Nunca lo deja en menos de 5 minutos.
+function importAgendaPlan(businessId, plan, { apply = false, shorten = false } = {}) {
+  const out = { created: [], skipped: [], failed: [], shortened: [], blocks: 0, blocksSkipped: 0 };
   const run = db.transaction(() => {
     const exists = db.prepare(`SELECT id FROM agenda_appointments WHERE business_id = ? AND status = 'confirmed' AND starts_at = ? AND customer_phone = ?`);
+    const before = db.prepare(`SELECT id, client_name, starts_at, ends_at FROM agenda_appointments
+      WHERE business_id = ? AND status = 'confirmed' AND starts_at < ? AND ends_at > ?`);
+    // Una transacción por turno: si el turno nuevo no entra, lo acortado vuelve a como estaba.
+    const addOne = db.transaction((a) => {
+      const cut = [];
+      if (shorten) {
+        for (const p of before.all(businessId, a.startsAt, a.startsAt)) {
+          if (new Date(a.startsAt) - new Date(p.starts_at) < 5 * 60_000) continue;
+          db.prepare("UPDATE agenda_appointments SET ends_at = ?, updated_at = datetime('now') WHERE id = ?").run(a.startsAt, p.id);
+          cut.push({ id: p.id, name: p.client_name, startsAt: p.starts_at, oldEndsAt: p.ends_at, endsAt: a.startsAt });
+        }
+      }
+      const apt = createAppointment({ businessId, conversationId: null, serviceId: null, customerPhone: a.phone,
+        clientName: a.name, notes: a.notes || null, startsAt: a.startsAt, endsAt: a.endsAt, confirmedBy: 'owner' });
+      return { apt, cut };
+    });
     for (const a of plan.appointments) {
       if (exists.get(businessId, a.startsAt, a.phone)) { out.skipped.push(a); continue; }
       try {
-        const apt = createAppointment({ businessId, conversationId: null, serviceId: null, customerPhone: a.phone,
-          clientName: a.name, notes: a.notes || null, startsAt: a.startsAt, endsAt: a.endsAt, confirmedBy: 'owner' });
+        const { apt, cut } = addOne(a);
         out.created.push({ ...a, id: apt.id });
+        out.shortened.push(...cut);
       } catch (e) {
         out.failed.push({ ...a, reason: e.message === 'SLOT_TAKEN' ? 'ya hay un turno en ese horario' : e.message === 'SLOT_BLOCKED' ? 'ese horario está bloqueado' : e.message });
       }
@@ -3325,6 +3392,21 @@ function setAgendaServiceDuration(serviceId, businessId, durationMin) {
 function setAgendaCancelMinBefore(businessId, minutes) {
   db.prepare('UPDATE businesses SET agenda_cancel_min_before = ? WHERE id = ?').run(minutes, businessId);
 }
+
+// Cambia la duración, el servicio o la nota de un turno confirmado. La hora de inicio no cambia
+// (para eso está "Mover"), así que no hay que avisarle nada al cliente.
+const updateAppointmentDetails = db.transaction((id, businessId, { endsAt, serviceId, notes } = {}) => {
+  const apt = db.prepare("SELECT * FROM agenda_appointments WHERE id = ? AND business_id = ? AND status = 'confirmed'").get(id, businessId);
+  if (!apt) throw Object.assign(new Error('APPOINTMENT_NOT_FOUND'), { appointmentId: id });
+  if (endsAt !== undefined && endsAt !== apt.ends_at) {
+    if (endsAt <= apt.starts_at) throw new Error('BAD_DURATION');
+    if (endsAt > apt.ends_at) assertSlotAvailable(businessId, apt.starts_at, endsAt, id);
+    db.prepare("UPDATE agenda_appointments SET ends_at = ?, updated_at = datetime('now') WHERE id = ?").run(endsAt, id);
+  }
+  if (serviceId !== undefined) db.prepare("UPDATE agenda_appointments SET service_id = ?, updated_at = datetime('now') WHERE id = ?").run(serviceId, id);
+  if (notes !== undefined) db.prepare("UPDATE agenda_appointments SET notes = ?, updated_at = datetime('now') WHERE id = ?").run(notes || null, id);
+  return getAppointmentById(id);
+});
 
 const rescheduleAppointmentByOwner = db.transaction(({
   oldId, businessId, serviceId, startsAt, endsAt,
@@ -3720,6 +3802,7 @@ module.exports = {
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
   setBusinessOwnerRules, setAgendaTeamOnly,
+  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, updateAppointmentDetails,
   getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,

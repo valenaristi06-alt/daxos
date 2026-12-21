@@ -122,7 +122,7 @@ function requestMeta(business, svc, text, todayStr) {
   const dates = [...auto.parseDays(text, todayStr).dates];
   const times = auto.parseTimes(text);
   if (dates.length !== 1 || times.length !== 1) return base;
-  const ranges = agenda.getBizHoursForDow(business, agenda.getMvdDow(dates[0]));
+  const ranges = agenda.getBizHoursForDate(business, dates[0]);
   const fits = times[0].options.filter((m) => ranges.some(([a, b]) => m >= auto.toMin(a) && m + svc.duration <= auto.toMin(b)));
   if (fits.length !== 1) return base;
   const startsAt = agenda.mvdToUtcIso(dates[0], auto.hhmm(fits[0]));

@@ -198,6 +198,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
   setBusinessOwnerRules, setAgendaTeamOnly,
+  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, updateAppointmentDetails,
   getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
@@ -416,7 +417,7 @@ async function extractTextFromFile(buffer, mimetype, originalname) {
 
 const fs = require('fs');
 const { sendWhatsAppMessage, sendWhatsAppTemplate, createMessageTemplate, getMessageTemplate, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, parseSplitParts, splitAndSend, sanitizeForClient } = require('./whatsapp');
-const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getAllSlotsForDate } = require('./agenda');
+const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getBizHoursForDate, getAllSlotsForDate } = require('./agenda');
 const agendaFlow = require('./agenda-flow');
 const agendaChat = require('./agenda-chat');
 const agendaImport = require('./agenda-import');
@@ -2104,9 +2105,8 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
   if (!normPhone || normPhone.length < 7)
     return res.status(400).json({ error: 'Teléfono inválido. Ej: 098 123 456 o 59891234567.' });
 
-  // Validate business hours
-  const dow      = getMvdDow(date);
-  const bizHours = getBizHoursForDow(biz, dow);
+  // Validate business hours (los días especiales pisan al horario semanal)
+  const bizHours = getBizHoursForDate(biz, date);
   if (bizHours.length === 0)
     return res.status(400).json({ error: 'El negocio no atiende ese día.' });
   const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -2244,7 +2244,9 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
   if (oldApt.status !== 'confirmed')
     return res.status(409).json({ error: 'Solo se pueden mover turnos confirmados.' });
 
-  const dur      = oldApt.service_duration_min ?? biz.agenda_slot_min ?? 30;
+  // Al mover, el turno conserva la duración que tenía (puede ser distinta a la del servicio).
+  const realMin  = Math.round((new Date(oldApt.ends_at) - new Date(oldApt.starts_at)) / 60_000);
+  const dur      = realMin > 0 ? realMin : (oldApt.service_duration_min ?? biz.agenda_slot_min ?? 30);
   const startsAt = new Date(`${date}T${time}:00-03:00`).toISOString();
   const endsAt   = new Date(new Date(startsAt).getTime() + dur * 60_000).toISOString();
 
@@ -2268,6 +2270,44 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
     client_notice = await notifyClientOfAgendaChange(biz, newApt.id, oldApt.customer_phone, clientMsg, 'reschedule');
   }
   res.json({ ...newApt, client_notice });
+});
+
+// Cambiar la duración, el servicio o la nota de un turno (la hora de inicio no cambia).
+app.patch('/api/agenda/appointments/:id/details', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  const apt = getAppointmentById(Number(req.params.id));
+  if (!apt || apt.business_id !== user.business_id) return res.status(404).json({ error: 'Turno no encontrado.' });
+  if (apt.status !== 'confirmed') return res.status(409).json({ error: 'Solo se pueden cambiar turnos confirmados.' });
+
+  const change = {};
+  const { durationMin, serviceId, notes } = req.body || {};
+  if (durationMin !== undefined) {
+    const d = Number(durationMin);
+    if (!Number.isInteger(d) || d < 5 || d > 480) return res.status(400).json({ error: 'La duración tiene que ser entre 5 minutos y 8 horas.' });
+    change.endsAt = new Date(new Date(apt.starts_at).getTime() + d * 60_000).toISOString();
+  }
+  if (serviceId !== undefined) {
+    if (serviceId === null || serviceId === '') change.serviceId = null;
+    else {
+      const svc = getAgendaServiceById(Number(serviceId), user.business_id);
+      if (!svc) return res.status(400).json({ error: 'Ese servicio no existe.' });
+      change.serviceId = svc.id;
+    }
+  }
+  if (notes !== undefined) change.notes = String(notes || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!Object.keys(change).length) return res.status(400).json({ error: 'No hay nada para cambiar.' });
+  try {
+    res.json(updateAppointmentDetails(apt.id, user.business_id, change));
+  } catch (err) {
+    if (err.message === 'SLOT_TAKEN')   return res.status(409).json({ error: 'No se puede alargar: se pisa con el turno que sigue.' });
+    if (err.message === 'SLOT_BLOCKED') return res.status(409).json({ error: 'No se puede alargar: ese horario está bloqueado.' });
+    if (err.message === 'APPOINTMENT_NOT_FOUND') return res.status(404).json({ error: 'Turno no encontrado.' });
+    logError('agenda-details-owner', { message: err.message, stack: err.stack || '' });
+    res.status(500).json({ error: 'No se pudo guardar el cambio.' });
+  }
 });
 
 // ── Base de clientes de la agenda: una fila por teléfono ─────────────────────────────
@@ -3699,8 +3739,18 @@ function isOpenNow(business, date) {
   const dayIdx = mvd.getUTCDay();
   const nowMin = mvd.getUTCHours() * 60 + mvd.getUTCMinutes();
 
-  const parsed = _resolveBusinessHours(business);
-  if (!parsed) return { open: null, closesAt: null, nextOpen: null };
+  const weekly = _resolveBusinessHours(business);
+  if (!weekly) return { open: null, closesAt: null, nextOpen: null };
+
+  // Tramos de un día contado desde hoy (0 = hoy, -1 = ayer, 1 = mañana…). Un día especial del
+  // negocio (feriado, cierre, otro horario) pisa al horario semanal en esa fecha.
+  const _special = hours.parseSpecialDays(business.special_days);
+  const slotsOf = (offset) => {
+    const ds = new Date(mvd.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+    if (Object.prototype.hasOwnProperty.call(_special, ds)) return _special[ds].map(([s, e]) => [_HHMMtoMin(s), _HHMMtoMin(e)]);
+    return weekly[(((dayIdx + offset) % 7) + 7) % 7] || [];
+  };
+  const parsed = { [dayIdx]: slotsOf(0) };
 
   // Check today's normal slots (end > start: doesn't cross midnight)
   for (const [s, e] of (parsed[dayIdx] || [])) {
@@ -3713,8 +3763,7 @@ function isOpenNow(business, date) {
     }
   }
   // Check previous day's midnight-crossing slots (second half: nowMin < end)
-  const prevDay = (dayIdx + 6) % 7;
-  for (const [s, e] of (parsed[prevDay] || [])) {
+  for (const [s, e] of slotsOf(-1)) {
     if (e <= s && nowMin < e) {
       return { open: true, closesAt: _minToHHMM(e), nextOpen: null };
     }
@@ -3727,9 +3776,9 @@ function isOpenNow(business, date) {
   if (laterToday.length > 0) {
     return { open: false, closesAt: null, nextOpen: { day: dayIdx, time: _minToHHMM(laterToday[0][0]), today: true } };
   }
-  for (let offset = 1; offset <= 6; offset++) {
+  for (let offset = 1; offset <= 13; offset++) {
     const d = (dayIdx + offset) % 7;
-    const slots = parsed[d] || [];
+    const slots = slotsOf(offset);
     if (slots.length > 0) {
       const earliest = slots.reduce((a, b) => a[0] <= b[0] ? a : b);
       return { open: false, closesAt: null, nextOpen: { day: d, time: _minToHHMM(earliest[0]), today: false } };
@@ -7376,9 +7425,74 @@ app.post('/admin/api/agenda-import/:id', requireAdmin, (req, res) => {
   if (!rows.length) return res.status(400).json({ error: 'No encontré ninguna fila.' });
   const apply = req.body?.apply === true;
   const plan = agendaImport.buildPlan(rows);
-  const result = importAgendaPlan(id, plan, { apply });
-  if (apply) console.log(`[admin] agenda-import biz=${id} turnos=${result.created.length} ya=${result.skipped.length} fallaron=${result.failed.length} bloqueos=${result.blocks}`);
+  const result = importAgendaPlan(id, plan, { apply, shorten: req.body?.shorten === true });
+  if (apply) console.log(`[admin] agenda-import biz=${id} turnos=${result.created.length} ya=${result.skipped.length} fallaron=${result.failed.length} bloqueos=${result.blocks} acortados=${result.shortened.length}`);
   res.json({ ok: true, applied: apply, filas: rows.length, agenda_prendida: !!business.agenda_enabled, lugares_a_la_vez: business.agenda_capacity || 1, ...agendaImport.summarize(plan, result) });
+});
+
+// Admin: días especiales del negocio (feriados, cierres, días con otro horario). Pisan al
+// horario semanal: ese día el asistente no ofrece turnos fuera de lo cargado acá.
+app.get('/admin/api/special-days/:id', requireAdmin, (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  res.json({ text: hours.specialDaysToText(business.special_days), days: hours.parseSpecialDays(business.special_days) });
+});
+app.post('/admin/api/special-days/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const { days, errors } = hours.parseSpecialDaysText(typeof req.body?.text === 'string' ? req.body.text.slice(0, 4000) : '');
+  if (errors.length) return res.status(400).json({ error: errors.slice(0, 4).join(' ') });
+  if (Object.keys(days).length > 60) return res.status(400).json({ error: 'Son demasiados días. Máximo 60.' });
+  setBusinessSpecialDays(id, Object.keys(days).length ? JSON.stringify(days) : null);
+  console.log(`[admin] special-days biz=${id} dias=${Object.keys(days).length}`);
+  const fresh = getBusinessById(id);
+  res.json({ ok: true, text: hours.specialDaysToText(fresh.special_days), days: hours.parseSpecialDays(fresh.special_days) });
+});
+
+// Admin: servicios de la agenda con su duración. Una línea por servicio: "Ajuste: 15".
+// Solo agrega o corrige duraciones; para quitar un servicio está el panel del dueño.
+app.get('/admin/api/agenda-services/:id', requireAdmin, (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  res.json({ services: getAgendaServices(business.id).map((s) => ({ id: s.id, name: s.name, duration_min: s.duration_min })) });
+});
+app.post('/admin/api/agenda-services/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const items = [], errors = [];
+  String(req.body?.text || '').slice(0, 3000).split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const m = line.trim().match(/^(.{2,60}?)\s*[:=]\s*(\d{1,3})\s*(?:'|’|min(?:utos)?\.?)?$/i);
+    const mins = m ? parseInt(m[2], 10) : NaN;
+    if (!m || !(mins >= 5 && mins <= 480)) { errors.push(`Línea ${i + 1}: escribí "Nombre: minutos" (de 5 a 480).`); return; }
+    items.push({ name: m[1].replace(/\s+/g, ' ').trim(), durationMin: mins });
+  });
+  if (errors.length) return res.status(400).json({ error: errors.slice(0, 4).join(' ') });
+  if (!items.length) return res.status(400).json({ error: 'Escribí al menos un servicio.' });
+  if (items.length > 30) return res.status(400).json({ error: 'Máximo 30 servicios por vez.' });
+  const done = items.map((it) => ({ ...it, ...upsertAgendaServiceByName(id, it.name, it.durationMin) }));
+  console.log(`[admin] agenda-services biz=${id} ${done.map((d) => `${d.name}=${d.durationMin}${d.created ? '(nuevo)' : ''}`).join(', ')}`);
+  res.json({ ok: true, nuevos: done.filter((d) => d.created).map((d) => d.name), services: getAgendaServices(id).map((s) => ({ id: s.id, name: s.name, duration_min: s.duration_min })) });
+});
+
+// Admin: ver qué contestó el asistente. Busca mensajes recientes de un negocio por un texto y
+// muestra el final de una conversación. El celular del cliente no se devuelve.
+app.get('/admin/api/conv-find/:id', requireAdmin, (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+  if (q.length < 3) return res.status(400).json({ error: 'Escribí al menos 3 letras para buscar.' });
+  const hoursBack = Math.min(Math.max(parseInt(req.query.hours, 10) || 48, 1), 24 * 14);
+  const since = new Date(Date.now() - hoursBack * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+  res.json({ q, hours: hoursBack, messages: adminFindMessages(business.id, q, since, 20) });
+});
+app.get('/admin/api/conv/:convId', requireAdmin, (req, res) => {
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 80);
+  const conv = adminConversationTail(parseInt(req.params.convId, 10), limit);
+  if (!conv) return res.status(404).json({ error: 'Conversación no encontrada' });
+  res.json(conv);
 });
 
 // Admin: recordatorios de turnos del día anterior (src/agenda-reminders.js).

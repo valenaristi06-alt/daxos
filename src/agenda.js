@@ -1,6 +1,7 @@
 'use strict';
 
 const { getConfirmedAppointmentsInRange, getAgendaBlocksInRange, getAgendaCapacity } = require('./db');
+const { specialHoursFor } = require('./hours');
 
 const TZ            = 'America/Montevideo';
 const SLOT_TTL_MS   = 10 * 60 * 1000;
@@ -59,6 +60,13 @@ function getBizHoursForDow(business, dow) {
   } catch { return []; }
 }
 
+// Horario de una FECHA: si es un día especial del negocio (feriado, cierre, horario distinto)
+// manda ese; si no, el horario semanal. Todo lo que ofrece o valida turnos pasa por acá.
+function getBizHoursForDate(business, dateStr) {
+  const special = specialHoursFor(business, dateStr);
+  return special !== null ? special : getBizHoursForDow(business, getMvdDow(dateStr));
+}
+
 // ── Occupancy ──────────────────────────────────────────────────────────────────
 
 // What is taken in [fromUtc, toUtc): confirmed appointments, blocked ranges and the capacity
@@ -87,8 +95,7 @@ function isRangeTaken(occ, startsAt, endsAt) {
 // Free slots for a single MVD date → [{ code, time, startsAt, endsAt }, ...]
 // codeStart: first numeric code (T1, T2...)
 function getFreeSlotsForDate(business, dateStr, durationMin, nowMs, codeStart = 1, excludeAptId = null) {
-  const dow       = getMvdDow(dateStr);
-  const intervals = getBizHoursForDow(business, dow);
+  const intervals = getBizHoursForDate(business, dateStr);
   if (intervals.length === 0) return [];
 
   const dayStartUtc = mvdToUtcIso(dateStr, '00:00');
@@ -141,8 +148,7 @@ function getFreeSlots(business, durationMin) {
 
 // All slots for a date (available + occupied), used by GET /api/agenda/slots panel UI
 function getAllSlotsForDate(business, dateStr, durationMin) {
-  const dow       = getMvdDow(dateStr);
-  const intervals = getBizHoursForDow(business, dow);
+  const intervals = getBizHoursForDate(business, dateStr);
   if (!intervals.length) return [];
 
   const dayStartUtc = mvdToUtcIso(dateStr, '00:00');
@@ -202,7 +208,7 @@ function checkSlot(business, dateStr, timeStr, durationMin, { nowMs = Date.now()
   if (startMs < nowMs + MIN_ADVANCE_MS) return { ok: false, reason: 'past' };
   const todayStr = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(new Date(nowMs));
   if (dateStr > addDays(todayStr, BOOKING_DAYS - 1)) return { ok: false, reason: 'out_of_window' };
-  const intervals = getBizHoursForDow(business, getMvdDow(dateStr));
+  const intervals = getBizHoursForDate(business, dateStr);
   if (intervals.length === 0) return { ok: false, reason: 'closed_day' };
   const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
   const tMin = toMin(timeStr);
@@ -282,6 +288,7 @@ module.exports = {
   addDays,
   formatDayLabel,
   getBizHoursForDow,
+  getBizHoursForDate,
   getFreeSlotsForDate,
   getAllSlotsForDate,
   DOW_LABELS,

@@ -13,6 +13,8 @@
  *    contexto ("abre mañana", "el lunes"); el número es lo que calcula.
  */
 
+const { parseSpecialDays } = require('./hours');
+
 const TZ = 'America/Montevideo';
 const DOW = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -34,19 +36,34 @@ function parseHours(json) {
   } catch (_) { return null; }
 }
 
-/** Próximos días con su fecha y el horario de ese día. */
-function calendarLines(businessHours, nowMs = Date.now(), days = 14) {
+/**
+ * Próximos días con su fecha y el horario de ese día. `specialDays` (businesses.special_days)
+ * pisa al horario semanal en su fecha exacta: feriados, cierres y días con horario distinto.
+ */
+function calendarLines(businessHours, nowMs = Date.now(), days = 14, specialDays = null) {
   const hours = parseHours(businessHours);
+  const special = parseSpecialDays(specialDays);
   const today = todayMvd(nowMs);
   const out = [];
   for (let i = 0; i < days; i++) {
     const d = addDays(today, i);
     const label = `${i === 0 ? 'hoy ' : i === 1 ? 'mañana ' : ''}${DOW[dowOf(d)]} ${ddmm(d)}`;
-    if (!hours) { out.push(label); continue; }
-    const iv = Array.isArray(hours[String(dowOf(d))]) ? hours[String(dowOf(d))] : [];
-    out.push(`${label}: ${iv.length ? iv.map(([a, b]) => `${a}–${b}`).join(' y ') : 'cerrado'}`);
+    if (!hours) { out.push(special[d] && !special[d].length ? `${label}: cerrado` : label); continue; }
+    const isSpecial = Object.prototype.hasOwnProperty.call(special, d);
+    const iv = isSpecial ? special[d] : (Array.isArray(hours[String(dowOf(d))]) ? hours[String(dowOf(d))] : []);
+    const text = iv.length ? iv.map(([a, b]) => `${a}–${b}`).join(' y ') : 'cerrado';
+    out.push(`${label}: ${text}${isSpecial ? (iv.length ? ' (ese día el horario es distinto al habitual)' : ' (ese día no se atiende)') : ''}`);
   }
   return out;
+}
+
+/** Días especiales que caen después del calendario de arriba (hasta 60 días), ya escritos. */
+function specialDayLines(specialDays, nowMs = Date.now(), fromDay = 14, untilDay = 60) {
+  const special = parseSpecialDays(specialDays);
+  const today = todayMvd(nowMs);
+  const first = addDays(today, fromDay), last = addDays(today, untilDay);
+  return Object.keys(special).sort().filter((d) => d >= first && d <= last)
+    .map((d) => `${DOW[dowOf(d)]} ${ddmm(d)}: ${special[d].length ? `solo ${special[d].map(([a, b]) => `${a}–${b}`).join(' y ')}` : 'cerrado, no se atiende'}`);
 }
 
 const NORM_DOW = { domingo: 0, lunes: 1, martes: 2, miercoles: 3, 'miércoles': 3, jueves: 4, viernes: 5, sabado: 6, 'sábado': 6 };
@@ -93,4 +110,4 @@ function fixWeekdayDates(text, nowMs = Date.now()) {
   return { text: out, fixes };
 }
 
-module.exports = { calendarLines, fixWeekdayDates, todayMvd };
+module.exports = { calendarLines, specialDayLines, fixWeekdayDates, todayMvd };

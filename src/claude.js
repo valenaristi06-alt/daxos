@@ -37,7 +37,7 @@ const SURVEY_LABELS = {
 // Returns { staticText, dynamicText } to enable prompt caching.
 // staticText: stable per business+label+bookingEnabled — cached with cache_control ephemeral.
 // dynamicText: changes per message (current time, booking step, needsHuman) — not cached.
-const { calendarLines } = require('./date-facts');
+const { calendarLines, specialDayLines } = require('./date-facts');
 
 function buildSystemPrompt(business, label, bookingContext = null, runtimeCtx = null) {
   const staticLines = [
@@ -275,9 +275,13 @@ CÓMO HACERLO BIEN:
     const timeStr = `${days[d.getUTCDay()]} ${d.getUTCDate()} de ${months[d.getUTCMonth()]}, ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
     dynamicLines.push(`Ahora es ${timeStr} (hora de Uruguay).`);
     // Fechas escritas, para que no las calcule (se equivocaba: "el lunes 22" cuando era 21).
-    const cal = calendarLines(business.business_hours, Date.now(), 14);
+    // Mismo "ahora" que la línea de arriba (runtimeCtx.now viene corrido a la hora de Uruguay).
+    const calNow = d.getTime() + 3 * 60 * 60 * 1000;
+    const cal = calendarLines(business.business_hours, calNow, 14, business.special_days);
     dynamicLines.push(`CALENDARIO (día, fecha y horario de atención; copiá las fechas de acá, nunca las calcules):\n${cal.join('\n')}`);
-    dynamicLines.push('FECHAS Y CIERRES: No digas que el negocio está cerrado un día, una semana o hasta una fecha si en el CALENDARIO ese día tiene horario, salvo que una regla del negocio lo diga para esa fecha exacta. Para "cuándo abren" usá el primer día del CALENDARIO que tiene horario.');
+    dynamicLines.push('FECHAS Y CIERRES: No digas que el negocio está cerrado un día, una semana o hasta una fecha si en el CALENDARIO ese día tiene horario, salvo que una regla del negocio lo diga para esa fecha exacta. Para "cuándo abren" usá el primer día del CALENDARIO que tiene horario. Si un día del CALENDARIO dice "cerrado", ese día no se atiende: no ofrezcas turnos ni horarios para ese día y, si lo piden, decí que ese día no se atiende y ofrecé otro.');
+    const later = specialDayLines(business.special_days, calNow, 14, 60);
+    if (later.length) dynamicLines.push(`DÍAS ESPECIALES más adelante (pisan al horario habitual):\n${later.join('\n')}`);
   }
 
   if (runtimeCtx?.isOpenResult) {

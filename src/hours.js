@@ -233,4 +233,68 @@ function describeHours(json) {
   return groups.map((g) => (g.from === g.to ? DAY_SHORT[g.from] : `${DAY_SHORT[g.from]} a ${DAY_SHORT[g.to]}`) + ' ' + g.key).join(' · ');
 }
 
-module.exports = { validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };
+// ── Días especiales ───────────────────────────────────────────────────────────
+// businesses.special_days guarda JSON { "AAAA-MM-DD": [] | [["HH:MM","HH:MM"], …] }.
+// [] = ese día no se atiende (feriado, cierre). Con tramos = ese día se atiende solo en esos
+// horarios. Pisa al horario semanal para esa fecha exacta: turnos, "abierto ahora" y lo que el
+// asistente dice del calendario salen todos de acá.
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const _realDate = (d) => DATE_RE.test(d) && !isNaN(new Date(`${d}T12:00:00Z`).getTime()) && new Date(`${d}T12:00:00Z`).toISOString().slice(0, 10) === d;
+
+function parseSpecialDays(raw) {
+  if (!raw) return {};
+  let obj;
+  try { obj = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return {}; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const out = {};
+  for (const [d, slots] of Object.entries(obj)) {
+    if (!_realDate(d) || !Array.isArray(slots) || slots.length > 3) continue;
+    const ok = slots.every((s) => Array.isArray(s) && s.length === 2 && HHMM_RE.test(s[0]) && HHMM_RE.test(s[1]) && s[0] < s[1]);
+    if (ok) out[d] = slots.map((s) => [s[0], s[1]]).sort((a, b) => a[0].localeCompare(b[0]));
+  }
+  return out;
+}
+
+// Horario de una fecha exacta si es un día especial ([] = cerrado), o null si es un día común.
+function specialHoursFor(business, dateStr) {
+  const days = parseSpecialDays(business && business.special_days);
+  return Object.prototype.hasOwnProperty.call(days, dateStr) ? days[dateStr] : null;
+}
+
+// Texto del admin → días especiales. Una línea por día:
+//   "25/12/2026: cerrado"   "2026-12-31: 10:00 a 12:15"   "24/12/2026: 9 a 13 y 15 a 17"
+// Devuelve { days, errors }. Si hay errores no se guarda nada.
+function parseSpecialDaysText(text) {
+  const days = {}, errors = [];
+  String(text || '').split(/\r?\n/).forEach((line, i) => {
+    const l = line.trim();
+    if (!l) return;
+    const m = l.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})\s*:?\s*(.*)$/);
+    if (!m) { errors.push(`Línea ${i + 1}: empezá con la fecha (25/12/2026).`); return; }
+    let date = m[1];
+    if (date.includes('/')) { const [dd, mm, yy] = date.split('/'); date = `${yy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`; }
+    if (!_realDate(date)) { errors.push(`Línea ${i + 1}: la fecha no existe.`); return; }
+    const rest = _strip(m[2]).trim();
+    if (/^(cerrado|cerrada|no se atiende|no atiende|feriado)\b/.test(rest)) { days[date] = []; return; }
+    const slots = [];
+    const re = /(\d{1,2})(?:[:.](\d{2}))?\s*(?:hs?\.?)?\s*(?:a|-|–|hasta)\s*(?:las\s*)?(\d{1,2})(?:[:.](\d{2}))?/g;
+    let s;
+    while ((s = re.exec(rest))) {
+      const a = _toHHMM(s[1], s[2], null), b = _toHHMM(s[3], s[4], null);
+      if (!a || !b || a >= b) { errors.push(`Línea ${i + 1}: horario raro.`); return; }
+      slots.push([a, b]);
+    }
+    if (!slots.length) { errors.push(`Línea ${i + 1}: poné "cerrado" o el horario (10:00 a 12:15).`); return; }
+    if (slots.length > 3) { errors.push(`Línea ${i + 1}: máximo 3 tramos.`); return; }
+    days[date] = slots.sort((x, y) => x[0].localeCompare(y[0]));
+  });
+  return { days, errors };
+}
+
+function specialDaysToText(raw) {
+  const days = parseSpecialDays(raw);
+  return Object.keys(days).sort().map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}: ${days[d].length ? days[d].map(([a, b]) => `${a} a ${b}`).join(' y ') : 'cerrado'}`).join('\n');
+}
+
+module.exports = {
+  parseSpecialDays, specialHoursFor, parseSpecialDaysText, specialDaysToText, validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };

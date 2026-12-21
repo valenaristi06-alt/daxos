@@ -270,9 +270,22 @@
       <div class="action-row"><button class="btn-action" id="rules-save" onclick="saveRules()">Guardar reglas</button></div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Días especiales (feriados, cierres, otro horario)</div>
+      <div class="action-status" id="special-status" style="white-space:pre-line">Un día por línea. Ese día manda lo que diga acá y no el horario de siempre: el asistente no ofrece turnos ni dice que está abierto fuera de esto. Ejemplos: "25/12/2026: cerrado" · "31/12/2026: 10:00 a 12:15".</div>
+      <textarea class="action-input" id="special-text" rows="4" maxlength="4000" style="width:100%;font-family:monospace;font-size:13px" placeholder="25/12/2026: cerrado" oninput="specialReset()"></textarea>
+      <div class="action-row"><button class="btn-action" id="special-save" onclick="saveSpecial()">Guardar días</button></div>
+    </div>
+    <div class="action-card">
+      <div class="action-card-title">Servicios de la agenda y su duración</div>
+      <div class="action-status" id="svc-status" style="white-space:pre-line">Cargando…</div>
+      <textarea class="action-input" id="svc-text" rows="4" maxlength="3000" style="width:100%;font-family:monospace;font-size:13px" placeholder="Ajuste: 15" oninput="svcReset()"></textarea>
+      <div class="action-row"><button class="btn-action" id="svc-save" onclick="saveSvc()">Guardar servicios</button></div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Cargar planilla de turnos</div>
-      <div class="action-status" id="agenda-import-status" style="white-space:pre-line">Una fila por turno, con columnas separadas por TAB: fecha (AAAA-MM-DD), hora, nombre, trabajo, teléfono, nota, personas. Primero se revisa; no manda avisos a nadie.</div>
+      <div class="action-status" id="agenda-import-status" style="white-space:pre-line">Una fila por turno, con columnas separadas por TAB: fecha (AAAA-MM-DD), hora, nombre, trabajo, teléfono, nota, personas, minutos. Primero se revisa; no manda avisos a nadie.</div>
       <textarea class="action-input" id="agenda-import-text" rows="4" style="width:100%;font-family:monospace;font-size:12px;white-space:pre" placeholder="2026-12-21	10:00	Nombre Apellido	Ajuste	099123456		1" oninput="agendaImportReset()"></textarea>
+      <label class="action-status" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="agenda-import-shorten" onchange="agendaImportReset()"> Si un turno nuevo cae dentro de otro que ya estaba, acortar el que ya estaba</label>
       <div class="action-row">
         <button class="btn-action" id="agenda-import-check" onclick="agendaImport(false)">Revisar</button>
         <button class="btn-action" id="agenda-import-apply" onclick="agendaImport(true)" style="display:none">Sí, cargar</button>
@@ -524,6 +537,73 @@
     status.textContent = `Guardado (${(j.owner_rules || '').length} caracteres).${j.agenda_team_only ? ` Agenda el equipo: ${j.agenda_team_only}.` : ''}`;
   }
 
+  // Hora de Uruguay "HH:MM" de una fecha ISO.
+  function hhmm(iso) { return new Date(iso).toLocaleTimeString('es-UY', { timeZone: 'America/Montevideo', hour: '2-digit', minute: '2-digit', hour12: false }); }
+
+  // Días especiales: primer toque explica, el segundo ("Sí, guardar") guarda.
+  const SPECIAL_HELP = 'Un día por línea. Ese día manda lo que diga acá y no el horario de siempre: el asistente no ofrece turnos ni dice que está abierto fuera de esto. Ejemplos: "25/12/2026: cerrado" · "31/12/2026: 10:00 a 12:15".';
+  let _specialArmed = false;
+  function specialReset() { if (_specialArmed) { _specialArmed = false; document.getElementById('special-save').textContent = 'Guardar días'; } }
+  async function loadSpecial() {
+    const r = await fetch(`/admin/api/special-days/${_bizId}`);
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) document.getElementById('special-text').value = j.text || '';
+  }
+  async function saveSpecial() {
+    const btn = document.getElementById('special-save');
+    const status = document.getElementById('special-status');
+    const text = document.getElementById('special-text').value;
+    if (!_specialArmed) {
+      _specialArmed = true;
+      btn.textContent = 'Sí, guardar';
+      const n = text.split('\n').filter((l) => l.trim()).length;
+      status.textContent = `${n ? `Se guardan ${n} días especiales` : 'Se borran los días especiales'} y el asistente los usa desde el próximo mensaje. Tocá "Sí, guardar" para confirmar.`;
+      return;
+    }
+    _specialArmed = false;
+    btn.textContent = 'Guardar días';
+    btn.disabled = true;
+    const r = await fetch(`/admin/api/special-days/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = await r.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
+    document.getElementById('special-text').value = j.text || '';
+    status.textContent = `Guardado: ${Object.keys(j.days || {}).length} días especiales.\n${j.text || '(ninguno)'}`;
+  }
+
+  // Servicios de la agenda: agrega o corrige duraciones. No quita ninguno.
+  let _svcArmed = false;
+  function svcReset() { if (_svcArmed) { _svcArmed = false; document.getElementById('svc-save').textContent = 'Guardar servicios'; } }
+  function renderSvc(list, extra) {
+    const now = (list || []).length ? list.map((s) => `${s.name}: ${s.duration_min} min`).join(' · ') : 'ninguno';
+    document.getElementById('svc-status').textContent = `${extra ? extra + '\n' : ''}Servicios de hoy: ${now}.\nPara agregar uno o cambiarle la duración, escribí uno por línea ("Ajuste: 15"). Los que no nombres quedan como están.`;
+  }
+  async function loadSvc() {
+    const r = await fetch(`/admin/api/agenda-services/${_bizId}`);
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) renderSvc(j.services);
+  }
+  async function saveSvc() {
+    const btn = document.getElementById('svc-save');
+    const status = document.getElementById('svc-status');
+    const text = document.getElementById('svc-text').value;
+    if (!_svcArmed) {
+      _svcArmed = true;
+      btn.textContent = 'Sí, guardar';
+      status.textContent = `Se agregan o corrigen ${text.split('\n').filter((l) => l.trim()).length} servicios. El asistente y el panel los usan enseguida. Tocá "Sí, guardar" para confirmar.`;
+      return;
+    }
+    _svcArmed = false;
+    btn.textContent = 'Guardar servicios';
+    btn.disabled = true;
+    const r = await fetch(`/admin/api/agenda-services/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = await r.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
+    document.getElementById('svc-text').value = '';
+    renderSvc(j.services, `Guardado.${(j.nuevos || []).length ? ` Nuevos: ${j.nuevos.join(', ')}.` : ''}`);
+  }
+
   // Planilla de turnos: "Revisar" no guarda nada; recién "Sí, cargar" guarda.
   function agendaImportReset() { document.getElementById('agenda-import-apply').style.display = 'none'; }
   async function agendaImport(apply) {
@@ -532,7 +612,8 @@
     const btns = [document.getElementById('agenda-import-check'), document.getElementById('agenda-import-apply')];
     btns.forEach((b) => { b.disabled = true; });
     status.textContent = apply ? 'Cargando…' : 'Revisando…';
-    const r = await fetch(`/admin/api/agenda-import/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, apply }) });
+    const shorten = document.getElementById('agenda-import-shorten').checked;
+    const r = await fetch(`/admin/api/agenda-import/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, apply, shorten }) });
     const j = await r.json().catch(() => ({}));
     btns.forEach((b) => { b.disabled = false; });
     if (!r.ok) { status.textContent = j.error || 'No se pudo.'; agendaImportReset(); return; }
@@ -541,6 +622,7 @@
       apply ? `Cargado: ${j.turnos} turnos y ${j.bloqueos} bloqueos.` : `Revisión (no se guardó nada): ${j.filas} filas → ${j.turnos} turnos y ${j.bloqueos} bloqueos para cargar.`,
       j.ya_estaban || j.bloqueos_ya_estaban ? `Ya estaban cargados: ${j.ya_estaban} turnos y ${j.bloqueos_ya_estaban} bloqueos.` : '',
       days ? `Por día: ${days}` : '',
+      (j.acortados || []).length ? `${apply ? 'Se acortaron' : 'Se van a acortar'}:\n- ${j.acortados.map((a) => `${a.nombre || 'Turno'}: ${hhmm(a.empieza)} a ${hhmm(a.terminaba)} → ${hhmm(a.empieza)} a ${hhmm(a.termina)}`).join('\n- ')}` : '',
       j.no_entraron.length ? `NO ENTRAN (${j.no_entraron.length}):\n- ${j.no_entraron.join('\n- ')}` : 'Entran todos.',
       j.notas.length ? `Notas:\n- ${j.notas.join('\n- ')}` : '',
       j.agenda_prendida ? '' : 'Ojo: este negocio tiene la agenda apagada.',
@@ -683,6 +765,8 @@
     renderPlan(d);
     renderRules(d);
     loadMpPending();
+    loadSpecial();
+    loadSvc();
     loadReminders();
     if (d.plan && document.querySelector(`#plan-transfer-plan option[value="${d.plan}"]`)) document.getElementById('plan-transfer-plan').value = d.plan;
 

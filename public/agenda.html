@@ -409,6 +409,17 @@
     #view-agenda.show-cancelled .apt-block.cancelled { display: block; }
     .apt-block.cancelled .ab-name { text-decoration: line-through; color: var(--muted); }
     .apt-block.compact { padding: 3px 7px; }
+    .apt-block .ab-work { font-weight: 400; color: var(--muted-2); }
+    /* Día con turnos cortos: la hora se estira para que cada turno tenga su renglón, y se
+       marcan los cuartos de hora. */
+    .timeline.tl-zoom .timeline-hour-col {
+      background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+      background-size: 100% 25%;
+      background-position: 0 -1px;
+    }
+    .apt-edit { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 14px; }
+    .apt-edit .field { margin-bottom: 12px; }
+    .apt-edit-error { color: #ef4444; font-size: 13px; min-height: 18px; margin: 0 0 8px; }
     /* Turno que confirmó el asistente solo */
     .btn-detail-focus { box-shadow: 0 0 0 2px var(--accent, #C45C1A); }
     .apt-detail-hint { font-size: 13px; color: var(--muted-2); margin: 12px 0 0; }
@@ -1816,8 +1827,33 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     if (h < startH || h >= endH) return;
     const line = document.createElement('div');
     line.className = 'now-line';
-    line.style.top = ((h + m/60 - startH) * PX_H) + 'px';
+    line.style.top = ((h + m/60 - startH) * dayPxH) + 'px';
     tl.appendChild(line);
+  }
+
+  // Qué se hace en el turno: el servicio elegido y/o el "Trabajo: …" que traen los turnos
+  // cargados desde la planilla (queda guardado al principio de la nota).
+  function notesWork(apt) {
+    const m = /(?:^|·)\s*Trabajo:\s*([^·]+)/i.exec(apt.notes || '');
+    return m ? m[1].trim() : '';
+  }
+  function notesRest(apt) {
+    return String(apt.notes || '').split('·').map(s => s.trim()).filter(s => s && !/^Trabajo:/i.test(s)).join(' · ');
+  }
+  function aptWork(apt) {
+    const svc = apt.service_name || '', w = notesWork(apt);
+    if (svc && w && svc.toLowerCase() !== w.toLowerCase()) return `${svc} · ${w}`;
+    return svc || w;
+  }
+
+  // Alto de una hora en la vista del día. Con turnos de 5, 10 o 15 minutos la hora se estira
+  // para que cada turno tenga al menos un renglón (26 px) y no se encimen los nombres.
+  let dayPxH = PX_H;
+  function pxPerHourFor(apts) {
+    const mins = apts.filter(a => a.status === 'confirmed' || showCancelled)
+      .map(a => (new Date(a.ends_at) - new Date(a.starts_at)) / 60000).filter(d => d > 0);
+    if (!mins.length) return PX_H;
+    return Math.min(360, Math.max(PX_H, Math.ceil(26 * 60 / Math.min(...mins))));
   }
 
   // ── Timeline rendering ────────────────────────────────────────────────────
@@ -1829,10 +1865,12 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     noApts.style.display = (showCancelled ? apts : confirmedApts).length === 0 ? '' : 'none';
     if (endH <= startH) { tl.innerHTML = ''; return; }
 
+    dayPxH = pxPerHourFor(apts);
+    tl.classList.toggle('tl-zoom', dayPxH >= PX_H * 1.4);
     let html = '';
     for (let h = startH; h < endH; h++) {
       const label = h.toString().padStart(2,'0') + ':00';
-      html += `<div class="timeline-hour">
+      html += `<div class="timeline-hour" style="height:${dayPxH}px">
         <div class="timeline-hour-label">${label}</div>
         <div class="timeline-hour-col" data-hour="${h}"></div>
       </div>`;
@@ -1847,19 +1885,21 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       const startFrac = sh + sm/60, endFrac = eh + em/60;
       const col = tl.querySelector(`[data-hour="${Math.floor(startFrac)}"]`);
       if (!col) return;
-      const topPx = (startFrac - Math.floor(startFrac)) * PX_H;
-      const heightPx = Math.max(20, (endFrac - startFrac) * PX_H - 2);
-      const compact  = heightPx < 40;
+      const topPx = (startFrac - Math.floor(startFrac)) * dayPxH;
+      const heightPx = Math.max(20, (endFrac - startFrac) * dayPxH - 2);
+      const compact  = heightPx < 44;
       const div = document.createElement('div');
       div.className = 'apt-block' + (apt.status === 'cancelled' ? ' cancelled' : '') + (compact ? ' compact' : '')
         + (apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? ' by-bot' : '');
       div.style.cssText = `top:${topPx}px;height:${heightPx}px`;
       const autoTag = apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? '<span class="ab-auto">Asistente</span>' : '';
+      const who  = escNotice(apt.client_name || formatPhone(apt.customer_phone));
+      const work = escNotice(aptWork(apt));
       div.innerHTML = compact
-        ? `<div class="ab-name">${startTime} ${apt.client_name || formatPhone(apt.customer_phone)}${autoTag}</div>`
-        : `<div class="ab-time">${startTime}${autoTag}</div>
-           <div class="ab-name">${apt.client_name || formatPhone(apt.customer_phone)}</div>
-           ${apt.service_name ? `<div class="ab-svc">${apt.service_name}</div>` : ''}`;
+        ? `<div class="ab-name">${startTime} ${who}${work ? ` <span class="ab-work">· ${work}</span>` : ''}${autoTag}</div>`
+        : `<div class="ab-time">${startTime} – ${endTime}${autoTag}</div>
+           <div class="ab-name">${who}</div>
+           ${work ? `<div class="ab-svc">${work}</div>` : ''}`;
       div.addEventListener('click', () => openSheet(apt));
       col.appendChild(div);
     });
@@ -1869,9 +1909,12 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     // Scroll to show current time or first appointment
     const wrap = document.getElementById('timeline-wrap');
     if (wrap) {
-      const {h: nowH} = getNowMvd();
-      const target = Math.max(0, (Math.max(startH, nowH - 1) - startH) * PX_H);
-      wrap.scrollTop = target;
+      // Hoy: un rato antes de la hora actual. Otro día: donde empieza el primer turno.
+      const {h: nowH, m: nowM} = getNowMvd();
+      const first = confirmedApts.length ? utcToMvdHHMM(confirmedApts[0].starts_at).split(':').map(Number) : null;
+      const fromH = dateStr === today ? Math.max(startH, nowH + nowM / 60 - 0.5)
+        : first ? first[0] + first[1] / 60 - 0.25 : startH;
+      wrap.scrollTop = Math.max(0, (fromH - startH) * dayPxH);
     }
   }
 
@@ -2392,8 +2435,9 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       ${notifyFailed ? `<div class="apt-detail-warn">⚠ No se pudo avisar al cliente por WhatsApp${apt.wa_notify_reason ? ': <em>' + escNotice(apt.wa_notify_reason) + '</em>' : ''}. <a href="${waLink}${apt.client_notice_text ? '?text=' + encodeURIComponent(apt.client_notice_text) : ''}" target="_blank" rel="noopener">Avisale vos directamente</a>.${apt.client_notice_text ? ` <button type="button" class="btn-detail btn-detail-outline" id="btn-notice-done" style="margin-top:6px;">Ya le avisé</button>` : ''}</div>` : ''}
       <div class="apt-detail-row"><span class="apt-detail-label">Cliente</span><span class="apt-detail-val">${apt.client_name || '—'}</span></div>
       <div class="apt-detail-row"><span class="apt-detail-label">Teléfono</span><span class="apt-detail-val"><a href="${waLink}" target="_blank" rel="noopener">${formatPhone(apt.customer_phone)}</a></span></div>
-      ${apt.service_name ? `<div class="apt-detail-row"><span class="apt-detail-label">Servicio</span><span class="apt-detail-val">${apt.service_name}</span></div>` : ''}
-      <div class="apt-detail-row"><span class="apt-detail-label">Hora</span><span class="apt-detail-val">${utcToMvdHHMM(apt.starts_at)} – ${utcToMvdHHMM(apt.ends_at)}</span></div>
+      <div class="apt-detail-row"><span class="apt-detail-label">${notesWork(apt) || !apt.service_name ? 'Trabajo' : 'Servicio'}</span><span class="apt-detail-val" id="detail-work">${escNotice(aptWork(apt)) || '—'}</span></div>
+      <div class="apt-detail-row"><span class="apt-detail-label">Hora</span><span class="apt-detail-val">${utcToMvdHHMM(apt.starts_at)} – ${utcToMvdHHMM(apt.ends_at)} (${formatMin(Math.round((new Date(apt.ends_at) - new Date(apt.starts_at)) / 60000))})</span></div>
+      ${notesRest(apt) ? `<div class="apt-detail-row"><span class="apt-detail-label">Nota</span><span class="apt-detail-val">${escNotice(notesRest(apt))}</span></div>` : ''}
       <div class="apt-detail-row"><span class="apt-detail-label">Estado</span><span class="apt-detail-val"><span class="status-chip ${isConfirmed ? 'confirmed' : 'cancelled'}">${isConfirmed ? '✓ Confirmado' : '✗ Cancelado'}</span></span></div>
       ${apt.confirmed_by ? `<div class="apt-detail-row"><span class="apt-detail-label">Lo confirmó</span><span class="apt-detail-val">${apt.confirmed_by === 'bot' ? 'El asistente, solo' : 'Vos'}</span></div>` : ''}
       ${notifyOk ? `<div class="apt-detail-row"><span class="apt-detail-label">Aviso WA</span><span class="apt-detail-val" style="color:#2a9966">✓ Enviado</span></div>` : ''}
@@ -2401,8 +2445,79 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         <div class="apt-detail-actions">
           <button type="button" class="btn-detail btn-detail-danger" id="btn-detail-cancel">Cancelar turno</button>
           <button type="button" class="btn-detail btn-detail-outline" id="btn-detail-move">Mover</button>
+          <button type="button" class="btn-detail btn-detail-outline" id="btn-detail-edit">Editar</button>
+        </div>
+        <div class="apt-edit" id="apt-edit" hidden>
+          <div class="field"><label for="ae-svc">Servicio</label><select id="ae-svc"></select></div>
+          <div class="field"><label for="ae-work">Trabajo (qué se le hace)</label><input type="text" id="ae-work" maxlength="80" placeholder="Ej.: ajuste" /></div>
+          <div class="field"><label for="ae-dur">Duración</label><select id="ae-dur"></select></div>
+          <div class="field"><label for="ae-note">Nota</label><input type="text" id="ae-note" maxlength="200" placeholder="Opcional" /></div>
+          <p class="apt-edit-error" id="ae-error" role="alert"></p>
+          <div class="apt-detail-actions" style="border-top:0;padding-top:0;margin-top:0">
+            <button type="button" class="btn-detail" id="ae-save">Guardar cambios</button>
+            <button type="button" class="btn-detail btn-detail-outline" id="ae-cancel">No cambiar</button>
+          </div>
         </div>` : ''}
     `;
+  }
+
+  // Editar un turno sin moverlo: servicio, trabajo, duración y nota. La hora de inicio no
+  // cambia, así que no se le avisa nada al cliente.
+  function openAptEdit(apt) {
+    const box = document.getElementById('apt-edit');
+    if (!box) return;
+    const curMin = Math.round((new Date(apt.ends_at) - new Date(apt.starts_at)) / 60000);
+    const svcSel = document.getElementById('ae-svc');
+    svcSel.innerHTML = '<option value="">Sin servicio</option>';
+    services.forEach(s => {
+      const o = document.createElement('option');
+      o.value = s.id; o.textContent = `${s.name} (${formatMin(s.duration_min)})`;
+      if (s.id === apt.service_id) o.selected = true;
+      svcSel.appendChild(o);
+    });
+    const durSel = document.getElementById('ae-dur');
+    durSel.innerHTML = '';
+    [...new Set([5, 10, 15, 20, 30, 45, 60, 90, 120, curMin])].filter(m => m > 0).sort((a, b) => a - b).forEach(m => {
+      const o = document.createElement('option');
+      o.value = m; o.textContent = formatMin(m);
+      if (m === curMin) o.selected = true;
+      durSel.appendChild(o);
+    });
+    // Elegir un servicio propone su duración (se puede cambiar antes de guardar).
+    svcSel.onchange = () => {
+      const s = services.find(x => String(x.id) === svcSel.value);
+      if (!s) return;
+      document.getElementById('ae-error').textContent = '';
+      if (![...durSel.options].some(o => Number(o.value) === s.duration_min)) {
+        const o = document.createElement('option'); o.value = s.duration_min; o.textContent = formatMin(s.duration_min); durSel.appendChild(o);
+      }
+      durSel.value = String(s.duration_min);
+    };
+    document.getElementById('ae-work').value = notesWork(apt);
+    document.getElementById('ae-note').value = notesRest(apt);
+    document.getElementById('ae-error').textContent = '';
+    durSel.onchange = () => { document.getElementById('ae-error').textContent = ''; };
+    box.hidden = false;
+    document.getElementById('btn-detail-edit').style.display = 'none';
+    document.getElementById('ae-cancel').onclick = () => { box.hidden = true; document.getElementById('btn-detail-edit').style.display = ''; };
+    document.getElementById('ae-save').onclick = async () => {
+      const btn = document.getElementById('ae-save');
+      const work = document.getElementById('ae-work').value.replace(/·/g, ' ').trim();
+      const note = document.getElementById('ae-note').value.trim();
+      const body = {
+        durationMin: Number(durSel.value),
+        serviceId: svcSel.value ? Number(svcSel.value) : null,
+        notes: [work ? `Trabajo: ${work}` : '', note].filter(Boolean).join(' · '),
+      };
+      btn.disabled = true;
+      const res = await fetch(`/api/agenda/appointments/${apt.id}/details`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+      btn.disabled = false;
+      const d = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) { document.getElementById('ae-error').textContent = d.error || 'No se pudo guardar. Probá de nuevo.'; return; }
+      closeSheet();
+      await navigateTo(currentDate);
+      showToast('Turno actualizado.', 'success');
+    };
   }
 
   function attachDetailActions(apt) {
@@ -2431,6 +2546,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       closeSheet();
       openModal({ mode: 'reschedule', apt });
     });
+    document.getElementById('btn-detail-edit')?.addEventListener('click', () => openAptEdit(apt));
   }
 
   // ── Detail sheet / panel ──────────────────────────────────────────────────

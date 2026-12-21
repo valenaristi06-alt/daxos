@@ -4,12 +4,12 @@
  * Carga de una planilla de turnos (admin).
  *
  * Entra texto con una fila por turno, columnas separadas por TAB:
- *   fecha (AAAA-MM-DD) · hora (HH:MM) · nombre · trabajo · teléfono · nota · personas
+ *   fecha (AAAA-MM-DD) · hora (HH:MM) · nombre · trabajo · teléfono · nota · personas · minutos
  * Sale un plan: turnos y bloqueos con su hora de inicio y fin, listo para db.importAgendaPlan.
  *
  * Reglas:
  *  - Duración: hasta el turno siguiente del mismo día, con un máximo de 30 minutos. El último
- *    del día dura 30.
+ *    del día dura 30. Si la fila trae "minutos" (5 a 240), manda ese número.
  *  - Varias personas en una fila: una consulta por persona, seguidas, de 10 minutos. Si no
  *    entran antes del turno siguiente, se acortan a 5 minutos; si tampoco, queda un solo turno.
  *  - El teléfono es el dato que identifica al cliente. Fila sin teléfono válido: no se puede
@@ -44,7 +44,9 @@ function parseRows(text) {
     const name = clean(c[2], 80);
     if (!name) { errors.push(`Línea ${i + 1}: sin nombre`); return; }
     const people = Math.min(6, Math.max(1, parseInt(c[6], 10) || 1));
-    rows.push({ line: i + 1, date, time, name, work: clean(c[3], 80), phoneRaw: clean(c[4], 30), phone: normalizePhone(c[4]), note: clean(c[5], 120), people });
+    const mins = parseInt(c[7], 10);
+    if (c[7] != null && String(c[7]).trim() && !(mins >= 5 && mins <= 240)) { errors.push(`Línea ${i + 1}: los minutos tienen que ser entre 5 y 240`); return; }
+    rows.push({ line: i + 1, date, time, name, work: clean(c[3], 80), phoneRaw: clean(c[4], 30), phone: normalizePhone(c[4]), note: clean(c[5], 120), people, minutes: mins >= 5 ? mins : null });
   });
   return { rows, errors };
 }
@@ -68,7 +70,7 @@ function buildPlan(rows) {
         notes.push(`${date} ${r.time} ${r.name}: ${r.phoneRaw ? 'el teléfono no es válido' : 'no tiene teléfono'}; se bloquea el horario con su nombre.`);
         return;
       }
-      let parts = r.people, each = Math.min(gap, MAX_MIN);
+      let parts = r.people, each = r.minutes && r.people === 1 ? r.minutes : Math.min(gap, MAX_MIN);
       if (parts > 1) {
         if (gap >= parts * GROUP_MIN) each = GROUP_MIN;
         else if (gap >= parts * 5) { each = 5; notes.push(`${date} ${r.time} ${r.name}: ${parts} consultas de 5 minutos (no entraban de 10 antes del turno siguiente).`); }
@@ -95,6 +97,7 @@ function summarize(plan, result) {
   for (const a of result.created) perDay[a.date] = (perDay[a.date] || 0) + 1;
   return {
     turnos: result.created.length, ya_estaban: result.skipped.length, bloqueos: result.blocks, bloqueos_ya_estaban: result.blocksSkipped,
+    acortados: (result.shortened || []).map((s) => ({ nombre: s.name, empieza: s.startsAt, terminaba: s.oldEndsAt, termina: s.endsAt })),
     no_entraron: result.failed.map((f) => `${f.date} ${f.time} ${f.name}: ${f.reason}`),
     por_dia: perDay, notas: plan.notes,
   };

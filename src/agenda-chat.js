@@ -219,7 +219,7 @@ function checkOwnerTime(business, date, time, durationMin, { nowMs = Date.now(),
   if (!Number.isFinite(startMs)) return { ok: false, reason: 'bad_input' };
   if (startMs <= nowMs) return { ok: false, reason: 'past' };
   if (date > agenda.addDays(todayOf(nowMs), MAX_DAYS_AHEAD)) return { ok: false, reason: 'too_far' };
-  const intervals = agenda.getBizHoursForDow(business, agenda.getMvdDow(date));
+  const intervals = agenda.getBizHoursForDate(business, date);
   if (!intervals.length) return { ok: false, reason: 'closed_day' };
   const tMin = toMin(time);
   if (!intervals.some(([s, e]) => tMin >= toMin(s) && tMin + durationMin <= toMin(e))) return { ok: false, reason: 'outside_hours' };
@@ -241,7 +241,7 @@ function nearest(times, time, n = 4) {
   return [...times].sort((a, b) => Math.abs(toMin(a) - w) - Math.abs(toMin(b) - w)).slice(0, n).sort();
 }
 function hoursOfDay(business, date) {
-  return agenda.getBizHoursForDow(business, agenda.getMvdDow(date)).map(([s, e]) => `${s} a ${e}`).join(' y ');
+  return agenda.getBizHoursForDate(business, date).map(([s, e]) => `${s} a ${e}`).join(' y ');
 }
 
 // Botones con horarios: al tocarlos se manda "a las 10:00".
@@ -256,7 +256,7 @@ function slotProblemText(business, check, date, time, todayStr, durationMin) {
     case 'outside_hours': {
       const h = hoursOfDay(business, date);
       const tMin = toMin(time);
-      const opens = agenda.getBizHoursForDow(business, agenda.getMvdDow(date)).some(([a, b]) => tMin >= toMin(a) && tMin < toMin(b));
+      const opens = agenda.getBizHoursForDate(business, date).some(([a, b]) => tMin >= toMin(a) && tMin < toMin(b));
       return opens
         ? `A las ${time} el turno de ${durationMin} min termina después de tu horario (${h}).`
         : `A las ${time} no atendés: ${onDay(date, todayStr)} atendés de ${h}.`;
@@ -455,7 +455,7 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
     const time = saidTime(r.hora);
     if (!date) return { text: time ? '¿Qué día? (por ejemplo: mañana, el martes o 22/12)' : '¿Qué día y a qué hora? (por ejemplo: el martes a las 10)' };
     if (!time) {
-      if (!agenda.getBizHoursForDow(business, agenda.getMvdDow(date)).length) return { text: `${cap(onDay(date, todayStr))} no atendés. ¿Otro día?` };
+      if (!agenda.getBizHoursForDate(business, date).length) return { text: `${cap(onDay(date, todayStr))} no atendés. ¿Otro día?` };
       return askTime(date, dur, '');
     }
     const check = checkOwnerTime(business, date, time, dur, { nowMs });
@@ -530,7 +530,7 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
     if (!newDate && !time) return { text: `${whoOf(a)} tiene turno ${onDay(aptDate(a), todayStr)} a las ${aptTime(a)}. ¿Para qué día y hora lo paso?` };
     const day = newDate || aptDate(a);
     if (!time) {
-      if (!agenda.getBizHoursForDow(business, agenda.getMvdDow(day)).length) return { text: `${cap(onDay(day, todayStr))} no atendés. ¿Otro día?` };
+      if (!agenda.getBizHoursForDate(business, day).length) return { text: `${cap(onDay(day, todayStr))} no atendés. ¿Otro día?` };
       return askTime(day, dur, '', a.id);
     }
     const check = checkOwnerTime(business, day, time, dur, { nowMs, excludeAptId: a.id });
@@ -604,7 +604,7 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
     const date = saidDate(r.fecha);
     if (date) {
       if (date < todayStr) return { text: 'Ese día ya pasó.' };
-      if (!agenda.getBizHoursForDow(business, agenda.getMvdDow(date)).length) return { text: `${cap(onDay(date, todayStr))} no atendés.` };
+      if (!agenda.getBizHoursForDate(business, date).length) return { text: `${cap(onDay(date, todayStr))} no atendés.` };
       const free = freeTimes(business, date, dur, nowMs);
       if (!free.length) return { text: `${cap(onDay(date, todayStr))} no te queda nada libre${forWhat}.`, showDate: date };
       return { text: `Libres ${onDay(date, todayStr)}${forWhat}:\n${free.slice(0, 24).join(', ')}${free.length > 24 ? ' y más' : ''}`, showDate: date };
