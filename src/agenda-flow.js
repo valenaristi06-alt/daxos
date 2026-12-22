@@ -222,6 +222,21 @@ const MOVE_INTENT_RE = /cambi|mov|pas(a|ar|ame|alo)|reprogram|reagend|correr|otr
 // pide turno para algo de esto, el asistente no ofrece horarios ni anota el turno: avisa al
 // equipo. Lo decide el código, aunque el modelo haya ofrecido horarios.
 const TEAM_ONLY_REPLY = 'Ese tratamiento lo coordina directamente el equipo, porque el tiempo depende de cada caso. Ya les avisé y te escriben por acá para darte el día y la hora 😊';
+// Si eso ya se le dijo hace un momento y la persona sigue escribiendo sobre lo mismo (suma un dato,
+// agradece, pregunta de nuevo), no se repite el mismo texto: va una respuesta corta. Dos variantes
+// para que tampoco salga dos veces seguidas la misma.
+const TEAM_ONLY_FOLLOWUPS = [
+  'Anotado 😊 Se lo paso al equipo para que lo tenga en cuenta cuando te escriba.',
+  'Perfecto, eso también queda avisado al equipo 😊',
+];
+const TEAM_ONLY_TEXTS = [TEAM_ONLY_REPLY, ...TEAM_ONLY_FOLLOWUPS];
+// msgs: historial sin el mensaje que se está contestando. Mira los últimos 6 mensajes.
+function teamOnlyReplyFor(msgs) {
+  const recent = msgs.slice(-6).filter((m) => m.role === 'assistant').map((m) => String(m.content || '').trim());
+  if (!recent.some((t) => TEAM_ONLY_TEXTS.includes(t))) return TEAM_ONLY_REPLY;
+  const last = recent[recent.length - 1];
+  return last === TEAM_ONLY_FOLLOWUPS[0] ? TEAM_ONLY_FOLLOWUPS[1] : TEAM_ONLY_FOLLOWUPS[0];
+}
 const BOOKING_WORDS_RE = /\b(turno|turnos|turnito|agend\w*|coordin\w*|reserv\w*|hora|horas|horario|horarios|dia|dias|cuando|lunes|martes|miercoles|jueves|viernes|sabado|manana|pasado|semana|ir|pasar|venir|atender|atienden|cupo|lugar)\b/;
 function teamOnlyWords(business) {
   return String(business.agenda_team_only || '').split(/[,;\n]/).map((w) => auto.norm(w).trim()).filter((w) => w.length >= 3);
@@ -289,8 +304,9 @@ async function handleReply({ business, conversation, customerPhone, userText, re
 
   if (isTeamOnlyRequest({ business, services: ctx.services || [], userText, earlierUserTexts, visible, action })) {
     next.pendingConfirm = null;
-    audit(`tag=${action ? action.kind : 'none'} result=team_only`);
-    return { reply: TEAM_ONLY_REPLY, state: next, events: ['team_only'], byCode: true, handoff: true };
+    const teamReply = teamOnlyReplyFor(msgs);
+    audit(`tag=${action ? action.kind : 'none'} result=team_only${teamReply === TEAM_ONLY_REPLY ? '' : ':again'}`);
+    return { reply: teamReply, state: next, events: ['team_only'], byCode: true, handoff: true };
   }
 
   // Fresh availability: the model saw the list computed before its call; decisions use now.
@@ -642,4 +658,4 @@ function notifyOwnerOfAppointment({ business, apt, waCredentials, customerPhone,
   })();
 }
 
-module.exports = { modeFor, autoConfirmOn, buildContext, handleReply, notifyOwnerOfAppointment, computeAvailability, summary, STRIP_RE, isTeamOnlyRequest, TEAM_ONLY_REPLY };
+module.exports = { modeFor, autoConfirmOn, buildContext, handleReply, notifyOwnerOfAppointment, computeAvailability, summary, STRIP_RE, isTeamOnlyRequest, TEAM_ONLY_REPLY, TEAM_ONLY_FOLLOWUPS, teamOnlyReplyFor };

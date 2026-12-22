@@ -425,7 +425,7 @@ const { fixWeekdayDates } = require('./date-facts');
 const agendaReminders = require('./agenda-reminders');
 const { generateAudioBuffer, transcribeAudio, getSubscriptionUsage, generateNaturalAudio, usesNaturalRecipe, getCreditState, planTakes, onCreditsExhausted } = require('./elevenlabs');
 const { convertToOgg, analyzeVoiceNote } = require('./audio');
-const { mediaReply, mediaPlaceholder, readIncomingDocument, IMAGE_MAX_BYTES, DOC_MAX_BYTES } = require('./incoming-media');
+const { mediaReply, mediaPlaceholder, readIncomingDocument, isNoReplyMetaMessage, IMAGE_MAX_BYTES, DOC_MAX_BYTES } = require('./incoming-media');
 // Canal Instagram (mensajes directos). Ver src/instagram.js y las rutas /webhook/instagram,
 // /auth/instagram/* y /api/instagram/*.
 const instagram = require('./instagram');
@@ -6109,10 +6109,12 @@ app.post('/webhook', async (req, res) => {
         for (const msg of messages) {
           const msgType = msg.type;
 
-          // Reactions and system notices are not messages a person expects an answer to:
-          // log and skip — no reply, no dedup mark needed. Stickers are answered below.
-          if (msgType === 'reaction' || msgType === 'system' || msgType === 'request_welcome') {
-            logError('msg-discard', { message: `reason=unsupported_type type=${msgType} business_id=${business.id} msg_id=${msg.id || 'none'}`, stack: '' });
+          // Reactions, system notices, and a person deleting or editing a message they had
+          // already sent are not messages a person expects an answer to: log and skip — no
+          // reply, no dedup mark needed. Stickers are answered below.
+          if (isNoReplyMetaMessage(msg)) {
+            const _sub = msgType === 'unsupported' && msg.unsupported?.type ? `:${msg.unsupported.type}` : '';
+            logError('msg-discard', { message: `reason=unsupported_type type=${msgType}${_sub} business_id=${business.id} msg_id=${msg.id || 'none'}`, stack: '' });
             continue;
           }
 

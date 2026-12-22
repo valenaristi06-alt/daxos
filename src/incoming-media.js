@@ -40,6 +40,19 @@ function mediaReply(kind) {
   return MEDIA_REPLIES[kind] || MEDIA_REPLIES.other;
 }
 
+// Avisos de WhatsApp (Meta) que no son un mensaje nuevo de la persona: reaccionó, borró o editó
+// algo que ya había mandado, fijó un mensaje, votó una encuesta. No se contestan: decirle
+// "no puedo abrir ese tipo de mensaje" a alguien que borró un mensaje no tiene sentido.
+// Meta manda borrar/editar como type "revoke"/"edit" (números con la app de WhatsApp Business)
+// o como type "unsupported" con el tipo real en unsupported.type.
+const NO_REPLY_TYPES = new Set(['reaction', 'system', 'request_welcome', 'revoke', 'edit']);
+const NO_REPLY_UNSUPPORTED = new Set(['reaction', 'revoke', 'edit', 'pin', 'keep_in_chat', 'poll_update']);
+function isNoReplyMetaMessage(msg) {
+  if (!msg || !msg.type) return false;
+  if (NO_REPLY_TYPES.has(msg.type)) return true;
+  return msg.type === 'unsupported' && NO_REPLY_UNSUPPORTED.has(msg.unsupported?.type);
+}
+
 // What gets stored in the conversation for a media message the assistant could not read.
 function mediaPlaceholder(kind, caption) {
   const base = kind.split('_')[0];
@@ -148,6 +161,6 @@ function classifyBaileysMessage(message) {
 
 module.exports = {
   IMAGE_MAX_BYTES, DOC_MAX_BYTES, AUDIO_MAX_BYTES, DOC_MAX_CHARS, DOC_STORE_CHARS, IMG_ALLOWED,
-  MEDIA_REPLIES, mediaReply, mediaPlaceholder, readIncomingDocument,
+  MEDIA_REPLIES, mediaReply, mediaPlaceholder, readIncomingDocument, isNoReplyMetaMessage,
   classifyBaileysMessage, unwrapBaileysContent,
 };

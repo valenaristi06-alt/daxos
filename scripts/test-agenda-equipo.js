@@ -83,6 +83,29 @@ const sv = (biz, name) => { const built = flow.buildContext({ business: db.getBu
     ok('turno común → se agenda como siempre', !r.handoff && count(biz.id) === 2, JSON.stringify(r));
   }
   {
+    // Caso real: después del aviso, la persona agradece y suma un dato para el equipo. El asistente
+    // repitió el mismo texto entero dos veces seguidas.
+    const biz = makeBusiness('extracción, sacar una muela, sacarme una muela');
+    const c = conv(biz);
+    let r = await turn(biz, c, 'Buenas, podrás tener hora para verme? necesito sacarme una muela además de otras cosas', 'Claro, te cuento.');
+    ok('primer pedido → el aviso completo', r.reply === flow.TEAM_ONLY_REPLY && r.handoff === true, r.reply);
+    r = await turn(biz, c, 'Ok muchas gracias', '¡Gracias por escribirnos! Cuando el equipo te confirme, seguimos por acá 😊');
+    ok('"gracias" → sigue la respuesta normal del asistente', !r.handoff && /Gracias por escribirnos/.test(r.reply), r.reply);
+    r = await turn(biz, c, 'Te comento que tomo anticoagulante y el dr me dijo que 5 días antes tengo que dejar de tomar para sacarme la muela', 'Gracias por avisar.');
+    ok('suma un dato sobre lo mismo → respuesta corta, no el mismo texto otra vez', r.reply === flow.TEAM_ONLY_FOLLOWUPS[0] && r.reply !== flow.TEAM_ONLY_REPLY && r.handoff === true, r.reply);
+    ok('y sigue sin ofrecer día ni hora ni anotar nada', !/\d{1,2}:\d{2}|lunes|martes|mañana/.test(r.reply) && count(biz.id) === 0 && pend(biz.id) === 0, r.reply);
+    r = await turn(biz, c, '¿Y qué día sería para sacarme una muela?', 'Tengo el martes a las 10:00.');
+    ok('insiste enseguida → otra respuesta corta, distinta de la anterior', r.reply === flow.TEAM_ONLY_FOLLOWUPS[1] && r.handoff === true && !/10:00/.test(r.reply), r.reply);
+    r = await turn(biz, c, 'Dale, pero qué horario para la extracción?', 'A las 10.');
+    ok('y otra vez → nunca dos iguales seguidas', r.reply === flow.TEAM_ONLY_FOLLOWUPS[0], r.reply);
+    const replies = c.history.filter((m) => m.role === 'assistant').map((m) => m.content);
+    ok('en toda la charla el aviso completo salió una sola vez', replies.filter((t) => t === flow.TEAM_ONLY_REPLY).length === 1 && replies.every((t, i) => i === 0 || t !== replies[i - 1]), JSON.stringify(replies));
+    // Más adelante, con otra charla en el medio, vuelve a pedir: ahí sí va el aviso completo.
+    for (let i = 0; i < 3; i++) c.history.push({ role: 'user', content: 'Hola, ¿a qué hora abren?' }, { role: 'assistant', content: 'Abrimos de 9 a 18.' });
+    r = await turn(biz, c, 'Quiero turno para una extracción', 'Dale.');
+    ok('pedido nuevo más adelante → el aviso completo de nuevo', r.reply === flow.TEAM_ONLY_REPLY && r.handoff === true, r.reply);
+  }
+  {
     const biz = makeBusiness(null);
     const c = conv(biz);
     const r = await turn(biz, c, `Quiero turno para una extracción el ${D1.slice(8)}/${D1.slice(5, 7)} a las 10`, `[TURNO_RESERVAR:${sv(biz, 'Consulta')}|${D1}|10:00]`);

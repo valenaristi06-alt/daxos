@@ -481,6 +481,31 @@ const fakeExtract = async (buf, mime) => {
       await sleep(500);
       ok('reaction: no reply (not a message to answer)', sent.length === before && aiCalls.length === aiBefore);
 
+      // Real case: a client deleted a message they had sent and the assistant answered
+      // "No puedo abrir ese tipo de mensaje". Deleting or editing is not a new message.
+      {
+        r = await run('59891000060', { type: 'text', text: { body: 'hola, una consulta' } });
+        const sentB = sent.length, aiB = aiCalls.length, rowsB = stored('59891000060').length;
+        await post('59891000060', { type: 'revoke', revoke: { original_message_id: 'wamid.ORIG1' } });
+        await post('59891000060', { type: 'edit', edit: { original_message_id: 'wamid.ORIG1', message: { type: 'text', text: { body: 'hola, una consulta más' } } } });
+        for (const sub of ['edit', 'revoke', 'pin', 'keep_in_chat', 'poll_update', 'reaction'])
+          await post('59891000060', { type: 'unsupported', errors: [{ code: 131051 }], unsupported: { type: sub } });
+        await sleep(900);
+        ok('client deletes or edits a message: no reply at all', sent.length === sentB && aiCalls.length === aiB, JSON.stringify(sent.slice(sentB)));
+        ok('and nothing is added to the conversation', stored('59891000060').length === rowsB, JSON.stringify(stored('59891000060')));
+        await post('59891000060', { type: 'text', text: { body: 'sigo acá' } });
+        await waitFor(() => repliesTo('59891000060').length > 1, 7000);
+        ok('the next real message is answered as always', aiCalls.length === aiB + 1 && repliesTo('59891000060').length === 2, JSON.stringify(repliesTo('59891000060')));
+        // content the assistant cannot open still gets the honest reply
+        r = await run('59891000061', { type: 'unsupported', errors: [{ code: 131051 }], unsupported: { type: 'poll_creation' } }, { expectAi: false });
+        ok('a poll (unsupported content) still gets the honest reply', !r.aiCalled && r.replies[0] === media.MEDIA_REPLIES.other, JSON.stringify(r.replies));
+      }
+      ok('unit: which Meta notices are never answered', ['reaction', 'system', 'request_welcome', 'revoke', 'edit'].every((t) => media.isNoReplyMetaMessage({ type: t }))
+        && media.isNoReplyMetaMessage({ type: 'unsupported', unsupported: { type: 'edit' } })
+        && !media.isNoReplyMetaMessage({ type: 'unsupported', errors: [{ code: 131051 }] }) && !media.isNoReplyMetaMessage({ type: 'unsupported', unsupported: { type: 'gif' } })
+        && ['text', 'audio', 'image', 'document', 'video', 'sticker', 'location', 'contacts', 'order', 'button', 'interactive'].every((t) => !media.isNoReplyMetaMessage({ type: t }))
+        && !media.isNoReplyMetaMessage(null) && !media.isNoReplyMetaMessage({}));
+
       r = await run('59891000031', { type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: 'b1', title: 'Sí, confirmo' } } });
       ok('button reply: treated as text', r.ai === 'Sí, confirmo' && r.replies[0] === 'Recibido, gracias.');
 
