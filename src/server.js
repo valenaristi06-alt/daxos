@@ -198,7 +198,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
   setBusinessOwnerRules, setAgendaTeamOnly,
-  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, updateAppointmentDetails,
+  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, renameAgendaService, updateAppointmentDetails,
   getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
@@ -1975,7 +1975,7 @@ app.get('/api/agenda/requests', requireAuth, (req, res) => {
   res.json(getPendingBookingsByBusiness(user.business_id).map(b => {
     let meta = null; try { meta = b.agenda_meta ? JSON.parse(b.agenda_meta) : null; } catch (_) {}
     return { id: b.id, client_name: b.client_name, customer_phone: b.customer_phone, reason: b.reason, slots: b.slots,
-      created_at: b.created_at, conversation_id: b.conversation_id, starts_at: meta?.startsAt || null, kind: meta?.kind || null };
+      created_at: b.created_at, conversation_id: b.conversation_id, starts_at: meta?.startsAt || null, ends_at: meta?.endsAt || null, kind: meta?.kind || null };
   }));
 });
 
@@ -7496,19 +7496,67 @@ app.post('/admin/api/agenda-services/:id', requireAdmin, (req, res) => {
   const business = isNaN(id) ? null : getBusinessById(id);
   if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
   const items = [], errors = [];
+  const clean = (t) => t.replace(/\s+/g, ' ').trim();
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const current = getAgendaServices(id);
   String(req.body?.text || '').slice(0, 3000).split(/\r?\n/).forEach((line, i) => {
     if (!line.trim()) return;
-    const m = line.trim().match(/^(.{2,60}?)\s*[:=]\s*(\d{1,3})\s*(?:'|’|min(?:utos)?\.?)?$/i);
-    const mins = m ? parseInt(m[2], 10) : NaN;
-    if (!m || !(mins >= 5 && mins <= 480)) { errors.push(`Línea ${i + 1}: escribí "Nombre: minutos" (de 5 a 480).`); return; }
-    items.push({ name: m[1].replace(/\s+/g, ' ').trim(), durationMin: mins });
+    // "Nombre viejo -> Nombre nuevo: 15" le cambia el nombre a un servicio que ya existe.
+    const rn = line.trim().match(/^(.{2,60}?)\s*(?:->|=>|→)\s*(.{2,60}?)\s*[:=]\s*(\d{1,3})\s*(?:'|’|min(?:utos)?\.?)?$/i);
+    const m = rn ? null : line.trim().match(/^([^>→]{2,60}?)\s*[:=]\s*(\d{1,3})\s*(?:'|’|min(?:utos)?\.?)?$/i);
+    const mins = rn ? parseInt(rn[3], 10) : m ? parseInt(m[2], 10) : NaN;
+    if ((!rn && !m) || !(mins >= 5 && mins <= 480)) {
+      errors.push(`Línea ${i + 1}: escribí "Nombre: minutos" o "Nombre viejo -> Nombre nuevo: minutos" (de 5 a 480).`); return;
+    }
+    if (!rn) { items.push({ name: clean(m[1]), durationMin: mins }); return; }
+    const from = clean(rn[1]), to = clean(rn[2]);
+    if (!current.some((sv) => sameName(sv.name, from))) { errors.push(`Línea ${i + 1}: no hay un servicio llamado "${from}".`); return; }
+    if (!sameName(from, to) && current.some((sv) => sameName(sv.name, to))) { errors.push(`Línea ${i + 1}: ya hay un servicio llamado "${to}".`); return; }
+    items.push({ from, name: to, durationMin: mins });
   });
   if (errors.length) return res.status(400).json({ error: errors.slice(0, 4).join(' ') });
   if (!items.length) return res.status(400).json({ error: 'Escribí al menos un servicio.' });
   if (items.length > 30) return res.status(400).json({ error: 'Máximo 30 servicios por vez.' });
-  const done = items.map((it) => ({ ...it, ...upsertAgendaServiceByName(id, it.name, it.durationMin) }));
-  console.log(`[admin] agenda-services biz=${id} ${done.map((d) => `${d.name}=${d.durationMin}${d.created ? '(nuevo)' : ''}`).join(', ')}`);
-  res.json({ ok: true, nuevos: done.filter((d) => d.created).map((d) => d.name), services: getAgendaServices(id).map((s) => ({ id: s.id, name: s.name, duration_min: s.duration_min })) });
+  const done = [];
+  for (const it of items) {
+    if (!it.from) { done.push({ ...it, ...upsertAgendaServiceByName(id, it.name, it.durationMin) }); continue; }
+    const r = renameAgendaService(id, it.from, it.name, it.durationMin);
+    if (!r.ok) return res.status(400).json({ error: r.why === 'name_taken' ? `Ya hay un servicio llamado "${it.name}".` : `No hay un servicio llamado "${it.from}".` });
+    done.push({ ...it, id: r.id, created: false });
+  }
+  console.log(`[admin] agenda-services biz=${id} ${done.map((d) => `${d.from ? d.from + '->' : ''}${d.name}=${d.durationMin}${d.created ? '(nuevo)' : ''}`).join(', ')}`);
+  res.json({ ok: true, nuevos: done.filter((d) => d.created).map((d) => d.name),
+    renombrados: done.filter((d) => d.from).map((d) => `${d.from} → ${d.name}`),
+    services: getAgendaServices(id).map((s) => ({ id: s.id, name: s.name, duration_min: s.duration_min })) });
+});
+
+// Admin: pedidos de turno sin confirmar y turnos de un día, para dar soporte. Del celular solo se
+// devuelven los últimos 4 números.
+const _last4 = (phone) => { const d = String(phone || '').replace(/\D/g, ''); return d ? `…${d.slice(-4)}` : ''; };
+app.get('/admin/api/agenda-requests/:id', requireAdmin, (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  res.json({ requests: getPendingBookingsByBusiness(business.id).map((b) => {
+    let meta = null; try { meta = b.agenda_meta ? JSON.parse(b.agenda_meta) : null; } catch (_) {}
+    return { id: b.id, client_name: b.client_name, phone: _last4(b.customer_phone), reason: b.reason, slots: b.slots,
+      created_at: b.created_at, conversation_id: b.conversation_id, starts_at: meta?.startsAt || null };
+  }) });
+});
+app.get('/admin/api/agenda-turnos/:id', requireAdmin, (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const row = (a) => ({ id: a.id, starts_at: a.starts_at, ends_at: a.ends_at, status: a.status, client_name: a.client_name,
+    phone: _last4(a.customer_phone), service: a.service_name || null, notes: a.notes || null, confirmed_by: a.confirmed_by || null,
+    created_at: a.created_at, conversation_id: a.conversation_id || null });
+  if (req.query.apt) {
+    const apt = getAppointmentById(parseInt(req.query.apt, 10));
+    if (!apt || apt.business_id !== business.id) return res.status(404).json({ error: 'Turno no encontrado' });
+    return res.json({ turnos: [row(apt)] });
+  }
+  const date = typeof req.query.date === 'string' ? req.query.date : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Pasá date=AAAA-MM-DD o apt=número.' });
+  const from = agendaLib.mvdToUtcIso(date, '00:00'), to = agendaLib.mvdToUtcIso(agendaLib.addDays(date, 1), '00:00');
+  res.json({ date, turnos: getAppointmentsForBusiness(business.id, from, to).map(row) });
 });
 
 // Admin: ver qué contestó el asistente. Busca mensajes recientes de un negocio por un texto y

@@ -580,7 +580,7 @@
   function svcReset() { if (_svcArmed) { _svcArmed = false; document.getElementById('svc-save').textContent = 'Guardar servicios'; } }
   function renderSvc(list, extra) {
     const now = (list || []).length ? list.map((s) => `${s.name}: ${s.duration_min} min`).join(' · ') : 'ninguno';
-    document.getElementById('svc-status').textContent = `${extra ? extra + '\n' : ''}Servicios de hoy: ${now}.\nPara agregar uno o cambiarle la duración, escribí uno por línea ("Ajuste: 15"). Los que no nombres quedan como están.`;
+    document.getElementById('svc-status').textContent = `${extra ? extra + '\n' : ''}Servicios de hoy: ${now}.\nPara agregar uno o cambiarle la duración, escribí uno por línea ("Ajuste: 15"). Para cambiarle el nombre: "Nombre viejo -> Nombre nuevo: 15". Los que no nombres quedan como están.`;
   }
   async function loadSvc() {
     const r = await fetch(`/admin/api/agenda-services/${_bizId}`);
@@ -605,7 +605,7 @@
     btn.disabled = false;
     if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
     document.getElementById('svc-text').value = '';
-    renderSvc(j.services, `Guardado.${(j.nuevos || []).length ? ` Nuevos: ${j.nuevos.join(', ')}.` : ''}`);
+    renderSvc(j.services, `Guardado.${(j.nuevos || []).length ? ` Nuevos: ${j.nuevos.join(', ')}.` : ''}${(j.renombrados || []).length ? ` Con nombre nuevo: ${j.renombrados.join(', ')}.` : ''}`);
   }
 
   // Planilla de turnos: "Revisar" no guarda nada; recién "Sí, cargar" guarda.

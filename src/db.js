@@ -3047,6 +3047,17 @@ function upsertAgendaServiceByName(businessId, name, durationMin) {
   return { id: r.lastInsertRowid, created: true };
 }
 
+// Cambia el nombre de un servicio sin tocar sus turnos (los turnos lo siguen por id).
+// Devuelve { ok } o { ok: false, why: 'not_found' | 'name_taken' }.
+function renameAgendaService(businessId, oldName, newName, durationMin) {
+  const row = db.prepare('SELECT id FROM agenda_services WHERE business_id = ? AND active = 1 AND LOWER(name) = LOWER(?)').get(businessId, oldName);
+  if (!row) return { ok: false, why: 'not_found' };
+  const clash = db.prepare('SELECT id FROM agenda_services WHERE business_id = ? AND active = 1 AND LOWER(name) = LOWER(?) AND id != ?').get(businessId, newName, row.id);
+  if (clash) return { ok: false, why: 'name_taken' };
+  db.prepare("UPDATE agenda_services SET name = ?, duration_min = ?, updated_at = datetime('now') WHERE id = ?").run(newName, durationMin, row.id);
+  return { ok: true, id: row.id };
+}
+
 function getAgendaServices(businessId) {
   return db.prepare(`
     SELECT * FROM agenda_services
@@ -3810,7 +3821,7 @@ module.exports = {
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
   setBusinessOwnerRules, setAgendaTeamOnly,
-  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, updateAppointmentDetails,
+  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, renameAgendaService, updateAppointmentDetails,
   getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,

@@ -174,7 +174,20 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
   r = await req('PATCH', `/api/agenda/appointments/${bian.id}/details`, { customerPhone: '098 765 432' }, owner);
   fix = w.prepare('SELECT client_name, customer_phone, reminder_sent_at, reminder_error, starts_at, ends_at FROM agenda_appointments WHERE id = ?').get(bian.id);
   ok('cambiar el teléfono: queda el número nuevo y el turno no se mueve', r.status === 200 && fix.customer_phone === '59898765432' && hm(fix.starts_at) === '17:00' && hm(fix.ends_at) === '17:30', JSON.stringify(fix));
-  ok('y el recordatorio que había salido al número viejo vuelve a quedar pendiente', fix.reminder_sent_at === null && fix.reminder_error === null && r.body.reminder_again === true, JSON.stringify([fix, r.body.reminder_again]));
+  // El aviso "va a salir de nuevo" solo vale si todavía es antes de las 20 h del día anterior al turno
+  // (este turno es de mañana: después de las 20 de hoy ya no sale). Así la prueba da igual a cualquier hora.
+  const aTiempo = Date.now() < new Date(`${D(0)}T20:00:00-03:00`).getTime();
+  ok('y el recordatorio que había salido al número viejo vuelve a quedar pendiente', fix.reminder_sent_at === null && fix.reminder_error === null && r.body.reminder_again === aTiempo, JSON.stringify([fix, r.body.reminder_again, aTiempo]));
+  {
+    // Un turno más lejano (siempre a tiempo): ahí el aviso tiene que salir sí o sí.
+    const far = await req('POST', '/api/agenda/appointments', { customerPhone: '099 555 001', clientName: 'Turno Lejano', date: D4, time: '19:30' }, owner);
+    const farId = far.body?.id || w.prepare("SELECT id FROM agenda_appointments WHERE business_id = ? AND client_name = 'Turno Lejano'").get(id)?.id;
+    w.prepare(`UPDATE agenda_appointments SET reminder_sent_at = datetime('now'), conversation_id = NULL WHERE id = ?`).run(farId);
+    const rf = await req('PATCH', `/api/agenda/appointments/${farId}/details`, { customerPhone: '099 555 002' }, owner);
+    ok('con tiempo de sobra, cambiar el teléfono avisa que el recordatorio sale de nuevo', rf.status === 200 && rf.body.reminder_again === true
+      && w.prepare('SELECT reminder_sent_at FROM agenda_appointments WHERE id = ?').get(farId).reminder_sent_at === null, JSON.stringify([far.status, rf.body]));
+    w.prepare('DELETE FROM agenda_appointments WHERE id = ?').run(farId);
+  }
   w.prepare('UPDATE agenda_appointments SET client_name = ? WHERE id = ?').run('Biancriz (Luci)', bian.id);
 
   // ── 4. Servicios desde el admin ──────────────────────────────────────────────

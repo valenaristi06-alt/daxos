@@ -5,6 +5,7 @@ const {
   createAppointment,
   rescheduleAppointmentByOwner,
   getAppointmentById,
+  getAppointmentsForBusiness,
   confirmBooking,
   rejectBooking,
   expireBooking,
@@ -113,6 +114,12 @@ function _placeInAgenda(booking) {
       const apt = rescheduleAppointmentByOwner({ oldId: meta.oldId, businessId: booking.business_id, serviceId: old.service_id, startsAt: meta.startsAt, endsAt: meta.endsAt });
       return { ok: true, appointmentId: apt.id };
     }
+    // El equipo ya cargó a mano ese mismo turno (mismo celular, misma hora): el pedido queda
+    // resuelto con ese turno, sin duplicarlo ni dar "horario completo".
+    const tail = (ph) => String(ph || '').replace(/\D/g, '').slice(-8);
+    const same = getAppointmentsForBusiness(booking.business_id, meta.startsAt, meta.endsAt)
+      .find((a) => a.status === 'confirmed' && a.starts_at === meta.startsAt && tail(a.customer_phone).length === 8 && tail(a.customer_phone) === tail(booking.customer_phone));
+    if (same) return { ok: true, appointmentId: same.id };
     const apt = createAppointment({
       businessId: booking.business_id, conversationId: booking.conversation_id, serviceId: meta.serviceId ?? null,
       customerPhone: booking.customer_phone, clientName: booking.client_name, startsAt: meta.startsAt, endsAt: meta.endsAt,
