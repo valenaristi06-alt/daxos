@@ -139,8 +139,8 @@ const sv = (biz, name) => { const built = flow.buildContext({ business: db.getBu
   const admin = ck(await req('POST', '/admin/auth/login', { email: 'admin@test.com', password: 'Passw0rd!admin' }));
   let r = await req('POST', `/admin/api/owner-rules/${id}`, { owner_rules: 'x', agenda_team_only: '' }, owner);
   ok('el dueño no puede usar la ruta del admin', r.status !== 200, r.status);
-  r = await req('POST', `/admin/api/owner-rules/${id}`, { owner_rules: 'x'.repeat(6001), agenda_team_only: '' }, admin);
-  ok('reglas de más de 6.000 caracteres → no', r.status === 400);
+  r = await req('POST', `/admin/api/owner-rules/${id}`, { owner_rules: 'x'.repeat(8001), agenda_team_only: '' }, admin);
+  ok('reglas de más de 8.000 caracteres → no', r.status === 400);
   r = await req('POST', `/admin/api/owner-rules/${id}`, { owner_rules: 'Regla nueva: ofrecé horarios.\r\n', agenda_team_only: ' extracción ,sacar una muela\n raíz ' }, admin);
   ok('admin guarda reglas y lista (limpia espacios y comas)', r.status === 200 && r.body.owner_rules === 'Regla nueva: ofrecé horarios.' && r.body.agenda_team_only === 'extracción, sacar una muela, raíz', JSON.stringify(r.body));
   const own = (await req('GET', '/api/business', null, owner)).body;

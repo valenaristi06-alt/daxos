@@ -94,9 +94,12 @@ const hm = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Montev
   r = await req('GET', `/api/agenda/slots?date=${D2}`, null, owner);
   ok('día cerrado: el panel no tiene horarios para ese día', r.status === 200 && r.body.slots.length === 0, JSON.stringify(r.body).slice(0, 200));
   r = await req('GET', `/api/agenda/slots?date=${D3}`, null, owner);
-  ok('día con otro horario: solo horarios dentro de ese horario', r.body.slots.length === 4 && r.body.slots[0].time === '10:00' && r.body.slots[3].time === '11:30', JSON.stringify(r.body.slots.map((s) => s.time)));
+  // El formulario ofrece las horas cada 15 minutos (antes de a media hora): cambia la cantidad,
+  // no el horario. La primera y la última siguen siendo las de ese día (turno de media hora).
+  ok('día con otro horario: solo horarios dentro de ese horario', r.body.slots.length === 7 && r.body.slots[0].time === '10:00' && r.body.slots[6].time === '11:30'
+    && r.body.slots.every((x) => x.time >= '10:00' && x.time <= '11:30'), JSON.stringify(r.body.slots.map((s) => s.time)));
   r = await req('GET', `/api/agenda/slots?date=${D1}`, null, owner);
-  ok('día común: horario de siempre', r.body.slots.length === 22, r.body.slots.length);
+  ok('día común: horario de siempre', r.body.slots.length === 43 && r.body.slots[0].time === '09:00' && r.body.slots[42].time === '19:30', JSON.stringify([r.body.slots.length, r.body.slots[0]?.time, r.body.slots[r.body.slots.length - 1]?.time]));
   r = await req('POST', '/api/agenda/appointments', { customerPhone: '099111222', clientName: 'Ana', date: D2, time: '10:00' }, owner);
   ok('no se puede agendar a mano en el día cerrado', r.status === 400 && /no atiende ese día/.test(r.body.error), JSON.stringify(r.body));
   r = await req('POST', '/api/agenda/appointments', { customerPhone: '099111222', clientName: 'Ana', date: D3, time: '15:00' }, owner);

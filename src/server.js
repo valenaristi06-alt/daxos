@@ -1555,7 +1555,7 @@ async function fetchAndSummarizeWebsite(rawUrl) {
   throw new Error('Demasiados redirects');
 }
 
-const OWNER_RULES_MAX = 6000;
+const OWNER_RULES_MAX = 8000;
 async function _saveBusinessBody(req, res, body, opts = {}) {
   const { name, whatsapp_number, sales_examples, survey_answers, business_context, website_url, response_mode, pause_keywords, pause_reply_text, response_delay, pricing_info, urgent_keywords, urgent_alert_enabled, business_hours, after_hours_instructions, urgent_phone, owner_rules, owner_pause_hours } = body;
   if (!name || !name.trim()) return res.status(400).json({ error: 'El nombre del negocio es requerido' });
@@ -1581,7 +1581,7 @@ async function _saveBusinessBody(req, res, body, opts = {}) {
     // stored over the limit and come back untouched do not block saving other fields.
     const orClean = owner_rules ? String(owner_rules).trim() : '';
     if ('owner_rules' in body && orClean.length > OWNER_RULES_MAX && orClean !== String(currentBiz?.owner_rules || '').trim()) {
-      return res.status(400).json({ error: 'Las reglas superan los 6.000 caracteres, acortalas', field: 'owner_rules' });
+      return res.status(400).json({ error: 'Las reglas superan los 8.000 caracteres, acortalas', field: 'owner_rules' });
     }
     const prevWebsiteUrl = currentBiz?.website_url ?? null;
     const newUrl = website_url ? website_url.trim() : null;
@@ -2090,9 +2090,44 @@ app.get('/api/agenda/slots', requireAuth, (req, res) => {
 
   const svcs = getAgendaServices(user.business_id);
   const svc  = serviceId ? svcs.find(s => s.id === Number(serviceId)) : null;
-  const dur  = svc?.duration_min ?? biz.agenda_slot_min ?? 30;
-  res.json({ slots: getAllSlotsForDate(biz, date, dur) });
+  // dur: la duración elegida en el formulario (si no viene, la del servicio o la del negocio).
+  // apt: al mover un turno, se usa su duración real y su propio lugar no cuenta como ocupado.
+  let dur = svc?.duration_min ?? biz.agenda_slot_min ?? 30;
+  let excludeAptId = null;
+  if (req.query.apt) {
+    const moving = getAppointmentById(Number(req.query.apt));
+    if (moving && moving.business_id === user.business_id && moving.status === 'confirmed') {
+      const realMin = Math.round((new Date(moving.ends_at) - new Date(moving.starts_at)) / 60_000);
+      if (realMin > 0) dur = realMin;
+      excludeAptId = moving.id;
+    }
+  } else if (req.query.dur != null && req.query.dur !== '') {
+    const asked = _agendaDurationMin(req.query.dur);
+    if (asked == null) return res.status(400).json({ error: 'La duración tiene que ser de 5 a 240 minutos.' });
+    dur = asked;
+  }
+  // Las horas se ofrecen cada 15 minutos (o menos si el turno es más corto): con turnos de media
+  // hora también se puede empezar a y cuarto.
+  res.json({ slots: getAllSlotsForDate(biz, date, dur, { stepMin: Math.min(dur, 15), excludeAptId }), duration_min: dur, default_min: svc?.duration_min ?? biz.agenda_slot_min ?? 30 });
 });
+
+// Duración de un turno elegida a mano: número entero de 5 a 240 minutos. null si no sirve.
+function _agendaDurationMin(v) {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 5 && n <= 240 ? n : null;
+}
+// Cuando un horario se pisa con otro turno: dice con cuál, para que se entienda por qué no entra.
+function _agendaClashText(businessId, startsAt, endsAt, dur, excludeId = null) {
+  const hhmm = (iso) => new Intl.DateTimeFormat('es-UY', { timeZone: 'America/Montevideo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+  const from = new Date(new Date(startsAt).getTime() - 12 * 3_600_000).toISOString();
+  const clash = getAppointmentsForBusiness(businessId, from, endsAt)
+    .filter((a) => a.status === 'confirmed' && a.id !== excludeId && a.starts_at < endsAt && a.ends_at > startsAt)
+    .sort((a, b) => (a.starts_at < b.starts_at ? -1 : 1))[0];
+  const mine = `Este turno dura ${dur} minutos: iría de ${hhmm(startsAt)} a ${hhmm(endsAt)}`;
+  if (!clash) return `Ese horario ya está ocupado. ${mine}.`;
+  const who = clash.client_name ? ` de ${clash.client_name}` : '';
+  return `${mine} y se pisa con el turno${who} (${hhmm(clash.starts_at)} a ${hhmm(clash.ends_at)}). Elegí otra hora o una duración más corta.`;
+}
 
 app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
   const user = getUserById(reqUserId(req));
@@ -2101,7 +2136,7 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
   if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
   if (!biz.agenda_enabled) return res.status(403).json({ error: 'La agenda está apagada.' });
 
-  const { serviceId, customerPhone, clientName, date, time, notes } = req.body;
+  const { serviceId, customerPhone, clientName, date, time, notes, durationMin } = req.body;
   if (!customerPhone || !date || !time)
     return res.status(400).json({ error: 'customerPhone, date y time son requeridos' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time))
@@ -2112,7 +2147,11 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
 
   const svcs = getAgendaServices(user.business_id);
   const svc  = serviceId ? svcs.find(s => s.id === Number(serviceId)) : null;
-  const dur  = svc?.duration_min ?? biz.agenda_slot_min ?? 30;
+  // La duración elegida en el formulario manda; si no viene, la del servicio o la del negocio.
+  const askedDur = durationMin == null || durationMin === '' ? null : _agendaDurationMin(durationMin);
+  if (durationMin != null && durationMin !== '' && askedDur == null)
+    return res.status(400).json({ error: 'La duración tiene que ser de 5 a 240 minutos.' });
+  const dur  = askedDur ?? svc?.duration_min ?? biz.agenda_slot_min ?? 30;
   const startsAt = new Date(`${date}T${time}:00-03:00`).toISOString();
   const endsAt   = new Date(new Date(startsAt).getTime() + dur * 60_000).toISOString();
 
@@ -2142,7 +2181,7 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
       startsAt, endsAt, confirmedBy: 'owner',
     });
   } catch (err) {
-    if (err.message === 'SLOT_TAKEN') return res.status(409).json({ error: 'Ese horario ya tiene un turno confirmado.' });
+    if (err.message === 'SLOT_TAKEN') return res.status(409).json({ error: _agendaClashText(user.business_id, startsAt, endsAt, dur) });
     if (err.message === 'SLOT_BLOCKED') return res.status(409).json({ error: 'Ese horario está bloqueado. Sacá el bloqueo para cargar un turno ahí.' });
     logError('agenda-create-manual', { message: err.message, stack: err.stack || '' });
     return res.status(500).json({ error: 'Error al crear el turno.' });
@@ -2274,7 +2313,7 @@ app.patch('/api/agenda/appointments/:id/reschedule', requireAuth, async (req, re
       serviceId: oldApt.service_id, startsAt, endsAt,
     });
   } catch (err) {
-    if (err.message === 'SLOT_TAKEN')     return res.status(409).json({ error: 'Ese horario ya tiene un turno confirmado.' });
+    if (err.message === 'SLOT_TAKEN')     return res.status(409).json({ error: _agendaClashText(user.business_id, startsAt, endsAt, dur, oldApt.id) });
     if (err.message === 'SLOT_BLOCKED')   return res.status(409).json({ error: 'Ese horario está bloqueado. Sacá el bloqueo para mover el turno ahí.' });
     if (err.message === 'APPOINTMENT_NOT_FOUND') return res.status(404).json({ error: 'Turno no encontrado.' });
     logError('agenda-reschedule-owner', { message: err.message, stack: err.stack || '' });
@@ -7430,7 +7469,7 @@ app.post('/admin/api/owner-rules/:id', requireAdmin, (req, res) => {
   const body = req.body || {};
   if (typeof body.owner_rules !== 'string' || typeof body.agenda_team_only !== 'string') return res.status(400).json({ error: 'Faltan las reglas.' });
   const rules = body.owner_rules.replace(/\r\n/g, '\n').trim();
-  if (rules.length > OWNER_RULES_MAX) return res.status(400).json({ error: 'Las reglas superan los 6.000 caracteres, acortalas.' });
+  if (rules.length > OWNER_RULES_MAX) return res.status(400).json({ error: 'Las reglas superan los 8.000 caracteres, acortalas.' });
   const words = body.agenda_team_only.replace(/[\r\n]+/g, ',').split(',').map((w) => w.trim()).filter(Boolean).join(', ');
   if (words.length > 300) return res.status(400).json({ error: 'La lista de tratamientos es demasiado larga.' });
   const rulesChanged = rules !== String(business.owner_rules || '').trim();

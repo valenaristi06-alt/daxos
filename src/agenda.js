@@ -147,14 +147,17 @@ function getFreeSlots(business, durationMin) {
 }
 
 // All slots for a date (available + occupied), used by GET /api/agenda/slots panel UI
-function getAllSlotsForDate(business, dateStr, durationMin) {
+// Horas para el formulario del panel. stepMin: cada cuántos minutos se ofrece una hora de inicio
+// (por defecto, la duración). excludeAptId: al mover un turno, su propio lugar no cuenta como ocupado.
+function getAllSlotsForDate(business, dateStr, durationMin, { stepMin = null, excludeAptId = null } = {}) {
   const intervals = getBizHoursForDate(business, dateStr);
   if (!intervals.length) return [];
 
   const dayStartUtc = mvdToUtcIso(dateStr, '00:00');
   const dayEndUtc   = mvdToUtcIso(addDays(dateStr, 1), '00:00');
-  const occ         = getOccupancy(business, dayStartUtc, dayEndUtc);
+  const occ         = getOccupancy(business, dayStartUtc, dayEndUtc, excludeAptId);
   const minStartMs  = Date.now() + MIN_ADVANCE_MS;
+  const stepMs      = (stepMin > 0 ? stepMin : durationMin) * 60_000;
 
   const slots = [];
   for (const [startTime, endTime] of intervals) {
@@ -167,7 +170,7 @@ function getAllSlotsForDate(business, dateStr, durationMin) {
       const isPast     = cursor < minStartMs;
       const isOccupied = isRangeTaken(occ, startsAt, endsAt);
       slots.push({ time: utcIsoToMvdHHMM(startsAt), available: !isPast && !isOccupied });
-      cursor = slotEndMs;
+      cursor += stepMs;
     }
   }
   return slots;

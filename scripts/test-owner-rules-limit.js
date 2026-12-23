@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Owner rules limit (6000 characters): over the limit the save is refused with a clear
+ * Owner rules limit (8000 characters): over the limit the save is refused with a clear
  * message. Nothing is cut in silence.
  *
  * Run: node scripts/test-owner-rules-limit.js
@@ -31,7 +31,7 @@ async function waitFor(fn, ms = 8000) {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'dashboard.html'), 'utf8');
   const ta = html.match(/<textarea id="owner_rules"[^>]*>/);
   ok('panel: the rules box no longer cuts the text by itself (no maxlength)', !!ta && !/maxlength/i.test(ta[0]));
-  ok('panel: shows the message when over the limit', html.includes('Las reglas superan los 6.000 caracteres, acortalas'));
+  ok('panel: shows the message when over the limit', html.includes('Las reglas superan los 8.000 caracteres, acortalas'));
 
   const server = spawn(process.execPath, ['src/server.js'], {
     cwd: path.join(__dirname, '..'),
@@ -73,14 +73,14 @@ async function waitFor(fn, ms = 8000) {
       const id = r.body?.id;
       ok('short rules are saved', r.status === 200 && storedRules(id).r === 'Regla corta.');
 
-      const exact = rule(6000);
+      const exact = rule(8000);
       r = await req('PUT', '/api/business', { name: 'Reglas', owner_rules: exact }, cookie);
-      ok('exactly 6000 characters are saved whole', r.status === 200 && storedRules(id).r === exact && storedRules(id).r.length === 6000);
+      ok('exactly 8000 characters are saved whole', r.status === 200 && storedRules(id).r === exact && storedRules(id).r.length === 8000);
 
-      const over = rule(6001);
+      const over = rule(8001);
       r = await req('PUT', '/api/business', { name: 'Nombre nuevo', owner_rules: over }, cookie);
-      ok('6001 characters → refused with 400', r.status === 400, `status=${r.status}`);
-      ok('the message says what to do', r.body?.error === 'Las reglas superan los 6.000 caracteres, acortalas' && r.body?.field === 'owner_rules', JSON.stringify(r.body));
+      ok('8001 characters → refused with 400', r.status === 400, `status=${r.status}`);
+      ok('the message says what to do', r.body?.error === 'Las reglas superan los 8.000 caracteres, acortalas' && r.body?.field === 'owner_rules', JSON.stringify(r.body));
       ok('nothing was saved: rules stay as they were, not cut', storedRules(id).r === exact);
       ok('nothing was saved: the other fields of that request neither', storedRules(id).name === 'Reglas');
 
@@ -88,7 +88,7 @@ async function waitFor(fn, ms = 8000) {
       ok('spaces around do not count towards the limit', r.status === 200 && storedRules(id).r === exact);
 
       // Rules stored over the limit by other means are not cut and do not block other changes.
-      const legacy = rule(6500);
+      const legacy = rule(8500);
       sql.prepare('UPDATE businesses SET owner_rules = ? WHERE id = ?').run(legacy, id);
       sql.pragma('wal_checkpoint(FULL)');
       r = await req('PUT', '/api/business', { name: 'Reglas 2', owner_rules: legacy }, cookie);

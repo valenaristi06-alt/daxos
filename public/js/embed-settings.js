@@ -175,7 +175,7 @@
           ${[...new Set([0, 2, 5, 10, 15, 20, Number(b.response_delay ?? 5)])].sort((x, y) => x - y).map((v) => `<option value="${v}" ${Number(b.response_delay ?? 5) === v ? 'selected' : ''}>${v === 0 ? 'Al instante' : `Espera ${v} segundos`}</option>`).join('')}
         </select></label>` +
         field('s-examples', 'Mensajes tuyos reales (separá cada uno con una línea en blanco)', examples, { area: true, rows: 5 }) +
-        field('s-rules', 'Reglas para tu asistente', b.owner_rules, { area: true, rows: 4, max: 6000, placeholder: 'Ej: Nunca prometas envíos en el día.' }) +
+        field('s-rules', 'Reglas para tu asistente', b.owner_rules, { area: true, rows: 4, max: 8000, placeholder: 'Ej: Nunca prometas envíos en el día.' }) +
         (b.owner_rules_warning ? `<p class="set-warn">${esc(b.owner_rules_warning)}</p>` : '') +
         saveRow('save-style') +
         switchRow('s-split', 'Mandar en mensajes separados', !!style.mensajes_separados, 'Como una persona: varios mensajes cortos en vez de uno largo.') +

@@ -172,7 +172,13 @@ function strip(v) {
   // isOnFreeTrial (Crecimiento trials). Undo exactly that change; everything else must be equal.
   // Intended difference (owner rules limit): over 6000 characters the panel no longer cuts the
   // text in silence — no maxlength, a red counter and a message. Undo exactly that change.
+  // Intended difference (tope de reglas 6.000 → 8.000): solo cambia el número que se muestra y se
+  // compara en el panel. Se vuelve al número anterior de los dos lados.
   const undoRulesLimit = (html) => String(html)
+    .split('</span> / 8000</p>').join('</span> / 6000</p>')
+    .split('Las reglas superan los 8.000 caracteres').join('Las reglas superan los 6.000 caracteres')
+    .split('Máximo 8.000 caracteres.').join('Máximo 6.000 caracteres.')
+    .split('const over = n > 8000;').join('const over = n > 6000;')
     .split('<textarea id="owner_rules" rows="8" placeholder=').join('<textarea id="owner_rules" rows="8" maxlength="6000" placeholder=')
     .replace(/<p id="owner-rules-count-line" (style="[^"]*">.*?<\/p>)\n[^\n]*<p id="err-owner-rules"[^\n]*<\/p>/, '<p $1')
     .replace(/    \/\/ Over the limit: the text is never cut[^\n]*\n    function updateOwnerRulesCount\(\) \{\n(?:[^\n]*\n)*?    \}\n    document\.getElementById\('owner_rules'\)\.addEventListener\('input', updateOwnerRulesCount\);/,
