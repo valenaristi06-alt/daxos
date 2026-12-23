@@ -278,6 +278,19 @@
       <div class="action-row"><button class="btn-action" id="special-save" onclick="saveSpecial()">Guardar días</button></div>
     </div>
     <div class="action-card">
+      <div class="action-card-title">Horario de todas las semanas</div>
+      <div class="action-status" id="hours-status" style="white-space:pre-line">Cargando…</div>
+      <textarea class="action-input" id="hours-text" rows="3" maxlength="1500" style="width:100%;font-family:monospace;font-size:13px" placeholder="lunes: 10:00 a 13:00 y 15:00 a 20:30" oninput="hoursReset()"></textarea>
+      <div class="action-row"><button class="btn-action" id="hours-save" onclick="saveHours()">Guardar horario</button></div>
+    </div>
+    <div class="action-card">
+      <div class="action-card-title">Corregir un texto del negocio</div>
+      <div class="action-status" id="btx-status" style="white-space:pre-line">Cambia un pedazo de lo que el asistente lee del negocio: la descripción, el mensaje de fuera de horario o los precios. Copiá el pedazo tal cual está hoy; tiene que aparecer una sola vez.</div>
+      <input class="action-input" id="btx-find" maxlength="400" style="width:100%;margin-bottom:8px" placeholder="Lo que dice hoy (ej: de 10 a 12:30)" oninput="btxReset()" autocomplete="off">
+      <input class="action-input" id="btx-replace" maxlength="600" style="width:100%" placeholder="Lo que tiene que decir (ej: de 10 a 13)" oninput="btxReset()" autocomplete="off">
+      <div class="action-row"><button class="btn-action" id="btx-save" onclick="saveBtx()">Cambiar texto</button></div>
+    </div>
+    <div class="action-card">
       <div class="action-card-title">Servicios de la agenda y su duración</div>
       <div class="action-status" id="svc-status" style="white-space:pre-line">Cargando…</div>
       <textarea class="action-input" id="svc-text" rows="4" maxlength="3000" style="width:100%;font-family:monospace;font-size:13px" placeholder="Ajuste: 15" oninput="svcReset()"></textarea>
@@ -575,6 +588,78 @@
     status.textContent = `Guardado: ${Object.keys(j.days || {}).length} días especiales.\n${j.text || '(ninguno)'}`;
   }
 
+  // Horario de todas las semanas: se escribe solo el día que cambia. El primer toque le pregunta al
+  // servidor qué cambiaría y lo muestra; el segundo ("Sí, guardar") guarda.
+  let _hoursArmed = false;
+  function hoursReset() { if (_hoursArmed) { _hoursArmed = false; document.getElementById('hours-save').textContent = 'Guardar horario'; } }
+  function renderHours(j, extra) {
+    const also = (j.mentions || []).length
+      ? `\nOjo: el asistente también lee estos textos, que nombran horarios a mano. Si cambiás el horario, corregilos abajo en "Corregir un texto del negocio":\n${j.mentions.map((m) => `· ${m.where}: ${m.text}`).join('\n')}`
+      : '';
+    document.getElementById('hours-status').textContent = `${extra ? extra + '\n' : ''}Horario de hoy:\n${j.text}\nPara cambiar un día escribí solo ese día ("lunes: 10:00 a 13:00 y 15:00 a 20:30" o "sábado: cerrado"). Los que no nombres quedan como están.${also}`;
+  }
+  async function loadHours() {
+    const r = await fetch(`/admin/api/hours/${_bizId}`);
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) renderHours(j);
+  }
+  async function saveHours() {
+    const btn = document.getElementById('hours-save');
+    const status = document.getElementById('hours-status');
+    const text = document.getElementById('hours-text').value;
+    const send = (dry) => fetch(`/admin/api/hours/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, dry }) });
+    btn.disabled = true;
+    if (!_hoursArmed) {
+      const r = await send(true);
+      const j = await r.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!r.ok) { status.textContent = j.error || 'No se pudo revisar.'; return; }
+      _hoursArmed = true;
+      btn.textContent = 'Sí, guardar';
+      status.textContent = `Va a cambiar esto, para todas las semanas:\n${(j.changed || []).join('\n')}\nEl asistente y la agenda lo usan desde el próximo mensaje. Tocá "Sí, guardar" para confirmar.`;
+      return;
+    }
+    _hoursArmed = false;
+    btn.textContent = 'Guardar horario';
+    const r = await send(false);
+    const j = await r.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!r.ok) { status.textContent = j.error || 'No se pudo guardar.'; return; }
+    document.getElementById('hours-text').value = '';
+    renderHours(j, `Guardado. Cambió: ${(j.changed || []).join(' · ')}.`);
+  }
+
+  // Corregir un texto del negocio: mismo esquema (primero muestra cómo quedaría, después guarda).
+  const BTX_HELP = 'Cambia un pedazo de lo que el asistente lee del negocio: la descripción, el mensaje de fuera de horario o los precios. Copiá el pedazo tal cual está hoy; tiene que aparecer una sola vez.';
+  let _btxArmed = false;
+  function btxReset() { if (_btxArmed) { _btxArmed = false; document.getElementById('btx-save').textContent = 'Cambiar texto'; } }
+  async function saveBtx() {
+    const btn = document.getElementById('btx-save');
+    const status = document.getElementById('btx-status');
+    const body = { find: document.getElementById('btx-find').value, replace: document.getElementById('btx-replace').value };
+    const send = (dry) => fetch(`/admin/api/business-text/${_bizId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, dry }) });
+    btn.disabled = true;
+    if (!_btxArmed) {
+      const r = await send(true);
+      const j = await r.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!r.ok) { status.textContent = j.error || 'No se pudo revisar.'; return; }
+      _btxArmed = true;
+      btn.textContent = 'Sí, cambiar';
+      status.textContent = `En "${j.where}" va a quedar así:\nAntes: …${j.before}…\nDespués: …${j.after}…\nTocá "Sí, cambiar" para confirmar.`;
+      return;
+    }
+    _btxArmed = false;
+    btn.textContent = 'Cambiar texto';
+    const r = await send(false);
+    const j = await r.json().catch(() => ({}));
+    btn.disabled = false;
+    if (!r.ok) { status.textContent = j.error || 'No se pudo cambiar.'; return; }
+    document.getElementById('btx-find').value = ''; document.getElementById('btx-replace').value = '';
+    status.textContent = `Cambiado en "${j.where}": …${j.after}…\n${BTX_HELP}`;
+    loadHours();
+  }
+
   // Servicios de la agenda: agrega o corrige duraciones. No quita ninguno.
   let _svcArmed = false;
   function svcReset() { if (_svcArmed) { _svcArmed = false; document.getElementById('svc-save').textContent = 'Guardar servicios'; } }
@@ -770,6 +855,7 @@
     renderRules(d);
     loadMpPending();
     loadSpecial();
+    loadHours();
     loadSvc();
     loadReminders();
     if (d.plan && document.querySelector(`#plan-transfer-plan option[value="${d.plan}"]`)) document.getElementById('plan-transfer-plan').value = d.plan;

@@ -291,10 +291,58 @@ function parseSpecialDaysText(text) {
   return { days, errors };
 }
 
+// ── Horario semanal como texto, un día por línea (para el admin) ─────────────────────────────
+// "lunes: 10:00 a 13:00 y 15:00 a 20:30" · "sábado: cerrado". Los días que no se nombran quedan
+// como están. Devuelve { value: JSON canónico, changed: [{ day, before, after }], errors }.
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const WEEK_NAMES = { 0: 'domingo', 1: 'lunes', 2: 'martes', 3: 'miércoles', 4: 'jueves', 5: 'viernes', 6: 'sábado' };
+const _dayLine = (slots) => (slots && slots.length ? slots.map(([a, b]) => `${a} a ${b}`).join(' y ') : 'cerrado');
+function weeklyHoursToText(json) {
+  let obj = {};
+  try { obj = isValidHoursJSON(json) ? JSON.parse(typeof json === 'string' ? json : JSON.stringify(json)) : {}; } catch (_) { obj = {}; }
+  return WEEK_ORDER.map((d) => `${WEEK_NAMES[d]}: ${_dayLine(obj[d])}`).join('\n');
+}
+function applyWeeklyHoursText(currentJson, text) {
+  let obj = {};
+  try { obj = isValidHoursJSON(currentJson) ? JSON.parse(typeof currentJson === 'string' ? currentJson : JSON.stringify(currentJson)) : {}; } catch (_) { obj = {}; }
+  const before = JSON.parse(JSON.stringify(obj));
+  const errors = [], seen = new Set();
+  String(text || '').split(/\r?\n/).forEach((line, i) => {
+    const l = _strip(line).trim();
+    if (!l) return;
+    const m = l.match(/^(lunes|martes|miercoles|jueves|viernes|sabado|domingo)(?![a-z])\s*:?\s*(.*)$/);
+    if (!m) { errors.push(`Línea ${i + 1}: empezá con el día (lunes: 10:00 a 13:00).`); return; }
+    const day = Number(Object.keys(WEEK_NAMES).find((k) => _strip(WEEK_NAMES[k]) === m[1]));
+    if (seen.has(day)) { errors.push(`Línea ${i + 1}: ${WEEK_NAMES[day]} está dos veces.`); return; }
+    seen.add(day);
+    const rest = m[2].trim();
+    if (/^(cerrado|cerrada|no se atiende|no atiende)\b/.test(rest)) { delete obj[day]; return; }
+    const slots = [];
+    const re = /(\d{1,2})(?:[:.](\d{2}))?\s*(?:hs?\.?)?\s*(?:a|-|–|hasta)\s*(?:las\s*)?(\d{1,2})(?:[:.](\d{2}))?/g;
+    let x, bad = false;
+    while ((x = re.exec(rest))) {
+      const a = _toHHMM(x[1], x[2], null), b = _toHHMM(x[3], x[4], null);
+      if (!a || !b || a >= b) { bad = true; break; }
+      slots.push([a, b]);
+    }
+    if (bad) { errors.push(`Línea ${i + 1}: horario raro.`); return; }
+    if (!slots.length) { errors.push(`Línea ${i + 1}: poné "cerrado" o el horario (10:00 a 13:00 y 15:00 a 20:30).`); return; }
+    if (slots.length > 3) { errors.push(`Línea ${i + 1}: máximo 3 tramos.`); return; }
+    slots.sort((p, q) => p[0].localeCompare(q[0]));
+    if (slots.some((sl, k) => k > 0 && sl[0] < slots[k - 1][1])) { errors.push(`Línea ${i + 1}: los tramos se pisan.`); return; }
+    obj[day] = slots;
+  });
+  if (errors.length) return { value: null, changed: [], errors };
+  const changed = WEEK_ORDER.filter((d) => _dayLine(before[d]) !== _dayLine(obj[d])).map((d) => ({ day: WEEK_NAMES[d], before: _dayLine(before[d]), after: _dayLine(obj[d]) }));
+  const value = Object.keys(obj).length ? canonicalHours(obj) : null;
+  if (value && validateHoursJSON(value)) return { value: null, changed: [], errors: ['El horario no quedó válido.'] };
+  return { value, changed, errors: [] };
+}
+
 function specialDaysToText(raw) {
   const days = parseSpecialDays(raw);
   return Object.keys(days).sort().map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}: ${days[d].length ? days[d].map(([a, b]) => `${a} a ${b}`).join(' y ') : 'cerrado'}`).join('\n');
 }
 
 module.exports = {
-  parseSpecialDays, specialHoursFor, parseSpecialDaysText, specialDaysToText, validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };
+  parseSpecialDays, specialHoursFor, parseSpecialDaysText, specialDaysToText, weeklyHoursToText, applyWeeklyHoursText, validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };

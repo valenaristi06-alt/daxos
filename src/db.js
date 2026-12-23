@@ -2426,6 +2426,31 @@ function setBusinessSpecialDays(businessId, json) {
   db.prepare('UPDATE businesses SET special_days = ? WHERE id = ?').run(json || null, businessId);
 }
 
+// Admin: horario de todas las semanas (JSON ya validado por quien llama).
+function setBusinessHours(businessId, json) {
+  db.prepare('UPDATE businesses SET business_hours = ? WHERE id = ?').run(json || null, businessId);
+}
+
+// Admin: corrige un pedazo de un texto del negocio (por ejemplo un horario escrito a mano en la
+// descripción). Busca en los textos que lee el asistente; el pedazo tiene que aparecer UNA sola
+// vez en total, así no se cambia algo sin querer. dry: no guarda, solo dice qué pasaría.
+const ADMIN_TEXT_FIELDS = ['business_context', 'after_hours_instructions', 'pricing_info'];
+function adminReplaceBusinessText(businessId, find, replace, { dry = false } = {}) {
+  const row = db.prepare(`SELECT ${ADMIN_TEXT_FIELDS.join(', ')} FROM businesses WHERE id = ?`).get(businessId);
+  if (!row) return { ok: false, why: 'no_business' };
+  const hits = ADMIN_TEXT_FIELDS.map((f) => ({ field: f, text: typeof row[f] === 'string' ? row[f] : '' }))
+    .map((x) => ({ ...x, count: x.text.split(find).length - 1 })).filter((x) => x.count > 0);
+  const total = hits.reduce((n, x) => n + x.count, 0);
+  if (total === 0) return { ok: false, why: 'not_found' };
+  if (total > 1) return { ok: false, why: 'many', count: total };
+  const { field, text } = hits[0];
+  const at = text.indexOf(find);
+  const next = text.slice(0, at) + replace + text.slice(at + find.length);
+  const around = (t, i, len) => t.slice(Math.max(0, i - 40), i + len + 40).replace(/\s+/g, ' ').trim();
+  if (!dry) db.prepare(`UPDATE businesses SET ${field} = ? WHERE id = ?`).run(next, businessId);
+  return { ok: true, field, before: around(text, at, find.length), after: around(next, at, replace.length), length: next.length };
+}
+
 // Admin: mensajes recientes de un negocio que contienen un texto, y los últimos mensajes de una
 // conversación. Para revisar qué contestó el asistente y a qué.
 function adminFindMessages(businessId, text, sinceIso, limit = 20) {
@@ -3821,7 +3846,7 @@ module.exports = {
   getConfirmedAppointmentsInRange,
   getAppointmentsForBusiness,
   setBusinessOwnerRules, setAgendaTeamOnly,
-  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, renameAgendaService, updateAppointmentDetails,
+  setBusinessSpecialDays, setBusinessHours, adminReplaceBusinessText, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, renameAgendaService, updateAppointmentDetails,
   getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,

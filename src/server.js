@@ -198,7 +198,7 @@ const { createUser, getUserByEmail, changeUserEmail, setPlanCortesia, getUserByI
   deactivateAgendaService, createAgendaService,
   getUpcomingAppointmentsForPhone, getAppointmentsForBusiness, getAppointmentById, getAgendaKnownClients,
   setBusinessOwnerRules, setAgendaTeamOnly,
-  setBusinessSpecialDays, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, renameAgendaService, updateAppointmentDetails,
+  setBusinessSpecialDays, setBusinessHours, adminReplaceBusinessText, adminFindMessages, adminConversationTail, upsertAgendaServiceByName, renameAgendaService, updateAppointmentDetails,
   getBusinessIdByPayerEmail, addMpPayerEmail, getUnassignedPendingPayments, assignPendingPayment,
   importAgendaPlan, getAgendaClients, getAgendaClientAppointments, setAgendaReminders, getBusinessesWithAgendaReminders,
   getAppointmentsNeedingReminder, markAppointmentReminder, countAgendaReminderStats,
@@ -7523,6 +7523,65 @@ app.post('/admin/api/special-days/:id', requireAdmin, (req, res) => {
   console.log(`[admin] special-days biz=${id} dias=${Object.keys(days).length}`);
   const fresh = getBusinessById(id);
   res.json({ ok: true, text: hours.specialDaysToText(fresh.special_days), days: hours.parseSpecialDays(fresh.special_days) });
+});
+
+// Admin: horario de todas las semanas, un día por línea ("lunes: 10:00 a 13:00 y 15:00 a 20:30",
+// "sábado: cerrado"). Los días que no se nombran quedan como están. dry: no guarda, solo dice qué
+// cambiaría. Además avisa dónde más se nombran horarios a mano (descripción, mensaje de fuera de
+// horario), porque el asistente también lee esos textos y tienen que decir lo mismo.
+const _ADMIN_TEXT_LABELS = { business_context: 'Qué hace el negocio', after_hours_instructions: 'Mensaje de fuera de horario', pricing_info: 'Precios' };
+function _hoursMentions(business) {
+  const out = [];
+  for (const f of ['business_context', 'after_hours_instructions']) {
+    const t = typeof business[f] === 'string' ? business[f] : '';
+    for (const line of t.split(/\r?\n/)) {
+      if (/\d{1,2}(?:[:.]\d{2})?\s*(?:hs\.?\s*)?(?:a|–|-)\s*(?:las\s*)?\d{1,2}(?:[:.]\d{2})?/i.test(line) && /lun|mar|mi[eé]|jue|vie|s[aá]b|dom|horario/i.test(line))
+        out.push({ where: _ADMIN_TEXT_LABELS[f], text: line.trim().slice(0, 400) });
+    }
+  }
+  return out.slice(0, 6);
+}
+app.get('/admin/api/hours/:id', requireAdmin, (req, res) => {
+  const business = getBusinessById(parseInt(req.params.id, 10));
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  res.json({ text: hours.weeklyHoursToText(business.business_hours), mentions: _hoursMentions(business) });
+});
+app.post('/admin/api/hours/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const { value, changed, errors } = hours.applyWeeklyHoursText(business.business_hours, typeof req.body?.text === 'string' ? req.body.text.slice(0, 1500) : '');
+  if (errors.length) return res.status(400).json({ error: errors.slice(0, 4).join(' ') });
+  if (!changed.length) return res.status(400).json({ error: 'Con eso no cambia nada: el horario ya es ese.' });
+  if (!value) return res.status(400).json({ error: 'Tiene que quedar al menos un día abierto.' });
+  const summary = changed.map((c) => `${c.day}: ${c.before} → ${c.after}`);
+  if (req.body?.dry === true) return res.json({ ok: true, dry: true, changed: summary });
+  setBusinessHours(id, value);
+  console.log(`[admin] hours biz=${id} ${summary.join(' | ')}`);
+  const fresh = getBusinessById(id);
+  res.json({ ok: true, changed: summary, text: hours.weeklyHoursToText(fresh.business_hours), mentions: _hoursMentions(fresh) });
+});
+
+// Admin: corregir un pedazo de un texto del negocio (el pedazo tiene que aparecer una sola vez).
+app.post('/admin/api/business-text/:id', requireAdmin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const business = isNaN(id) ? null : getBusinessById(id);
+  if (!business) return res.status(404).json({ error: 'Negocio no encontrado' });
+  const find = typeof req.body?.find === 'string' ? req.body.find : '';
+  const replace = typeof req.body?.replace === 'string' ? req.body.replace : '';
+  if (find.trim().length < 4 || find.length > 400) return res.status(400).json({ error: 'Escribí el pedazo de texto que está hoy (de 4 a 400 letras).' });
+  if (!replace.trim() || replace.length > 600) return res.status(400).json({ error: 'Escribí el texto nuevo (hasta 600 letras).' });
+  if (find === replace) return res.status(400).json({ error: 'El texto nuevo es igual al que está.' });
+  // Primero se prueba sin guardar; recién si todo está bien (y no es una prueba) se guarda.
+  const dry = req.body?.dry === true;
+  let r = adminReplaceBusinessText(id, find, replace, { dry: true });
+  if (!r.ok) return res.status(400).json({ error: r.why === 'many' ? `Ese pedazo aparece ${r.count} veces. Escribí un pedazo más largo, que aparezca una sola vez.` : 'Ese pedazo no aparece en los textos del negocio. Copialo tal cual está (mayúsculas, tildes y espacios).' });
+  if (r.length > 20000) return res.status(400).json({ error: 'El texto quedaría demasiado largo.' });
+  if (!dry) {
+    r = adminReplaceBusinessText(id, find, replace);
+    console.log(`[admin] business-text biz=${id} campo=${r.field} largo=${r.length}`);
+  }
+  res.json({ ok: true, dry, where: _ADMIN_TEXT_LABELS[r.field], before: r.before, after: r.after });
 });
 
 // Admin: servicios de la agenda con su duración. Una línea por servicio: "Ajuste: 15".
