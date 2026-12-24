@@ -527,6 +527,7 @@
     .clients-apt { padding: 9px 4px; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.45; }
     .clients-apt small { display: block; color: var(--muted-2); font-size: 13px; }
     .clients-empty { padding: 18px 4px; color: var(--muted-2); font-size: 14px; }
+    .clients-new-turno { display: block; width: 100%; margin: 10px 0 6px; padding: 11px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-family: var(--sans); font-size: 15px; font-weight: 600; cursor: pointer; }
     .clients-back { background: none; border: 0; color: var(--muted-2); font-family: var(--sans); font-size: 13px; cursor: pointer; padding: 4px 0 10px; text-decoration: underline; }
     .achat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .modal .field-row .field { flex: 1; }
@@ -1075,6 +1076,16 @@
     }
     .slot-other-btn:hover { opacity: 0.8; }
     .field-hint { font-size: 11px; color: var(--muted-2); margin-top: 4px; }
+    #m-name-hint { font-size: 12px; }
+    .known-list { margin-top: 6px; border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; }
+    .known-list[hidden] { display: none; }
+    .known-title { padding: 6px 10px; font-size: 12px; color: var(--muted-2); border-bottom: 1px solid var(--border); }
+    .known-row { display: block; width: 100%; text-align: left; padding: 10px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font-family: var(--sans); cursor: pointer; }
+    .known-row:last-child { border-bottom: 0; }
+    .known-row:hover, .known-row:focus-visible { background: var(--accent-dim); }
+    .known-row b { display: block; font-size: 15px; font-weight: 600; }
+    .known-row span { display: block; font-size: 13px; color: var(--muted-2); margin-top: 1px; }
+    #m-phone-hint.ok { font-size: 12px; color: var(--text); }
     #m-date-full { font-size: 13px; color: var(--text); }
     #m-date-full.warn { color: var(--danger); font-weight: 600; }
     .btn-modal-cancel {
@@ -1505,13 +1516,15 @@
   </div>
   <div id="modal-body">
     <div class="field">
-      <label for="m-phone">Teléfono del cliente</label>
-      <input type="tel" id="m-phone" placeholder="098 123 456" autocomplete="off" />
-      <p class="field-hint">Ej: 098 123 456</p>
-    </div>
-    <div class="field">
       <label for="m-name">Nombre</label>
       <input type="text" id="m-name" placeholder="Nombre del cliente" autocomplete="off" />
+      <p class="field-hint" id="m-name-hint">Si ya vino antes, escribí el nombre y elegilo de la lista: el celular se completa solo.</p>
+      <div id="m-known" class="known-list" role="listbox" aria-label="Clientes que ya vinieron" hidden></div>
+    </div>
+    <div class="field">
+      <label for="m-phone">Teléfono del cliente</label>
+      <input type="tel" id="m-phone" placeholder="098 123 456" autocomplete="off" />
+      <p class="field-hint" id="m-phone-hint">Ej: 098 123 456</p>
     </div>
     <div class="field">
       <label for="m-svc">Servicio</label>
@@ -2787,11 +2800,118 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     }
   }
 
-  function openModal({ mode = 'create', apt = null } = {}) {
+  // ── Cliente que ya vino: se busca por el nombre y el celular se completa solo ──────────
+  // (pedido de un consultorio: el formulario pedía el celular cada vez, aunque el paciente ya
+  // estuviera cargado). La lista sale de la base de clientes de la agenda. Elegir a alguien
+  // muestra su celular en el formulario: nunca se completa a escondidas, porque a ese número
+  // le llega el aviso del turno.
+  const knownNorm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function knownPhoneText(p) {
+    const d = String(p || '').replace(/\D/g, '');
+    if (/^598\d{8}$/.test(d)) { const l = '0' + d.slice(3); return `${l.slice(0, 3)} ${l.slice(3, 6)} ${l.slice(6)}`; }
+    return d;
+  }
+  let knownList = [], knownAt = 0, knownLoading = null, knownPick = null;
+  function loadKnown() {
+    if (knownLoading) return knownLoading;
+    if (knownAt && Date.now() - knownAt < 60000) return Promise.resolve();
+    knownLoading = fetch('/api/agenda/clients').then(r => (r.ok ? r.json() : { clients: [] })).then(d => {
+      const out = [], seen = new Set();
+      (d.clients || []).forEach(c => {
+        const digits = String(c.phone || '');
+        if (!/^\d{7,15}$/.test(digits)) return;           // sin celular (o de Instagram): no sirve para completar
+        const names = String(c.names || c.name || '').split(' | ').map(n => n.trim()).filter(Boolean);
+        names.forEach(name => {
+          const key = knownNorm(name) + '|' + digits;
+          if (!knownNorm(name) || seen.has(key)) return;
+          seen.add(key);
+          out.push({ name, phone: digits, n: knownNorm(name), text: knownPhoneText(digits) });
+        });
+      });
+      knownList = out; knownAt = Date.now();
+    }).catch(() => {}).finally(() => { knownLoading = null; renderKnown(); });
+    return knownLoading;
+  }
+  function knownMatches(q) {
+    const n = knownNorm(q);
+    if (n.length < 2) return [];
+    const words = n.split(' ');
+    const rank = (c) => (c.n.startsWith(n) ? 0 : (' ' + c.n).includes(' ' + n) ? 1 : c.n.includes(n) ? 2 : words.every(w => (' ' + c.n).includes(' ' + w)) ? 3 : 9);
+    return knownList.map(c => ({ c, r: rank(c) })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || a.c.n.localeCompare(b.c.n)).map(x => x.c);
+  }
+  function setPhoneHint(pick) {
+    const h = document.getElementById('m-phone-hint');
+    h.classList.toggle('ok', !!pick);
+    h.textContent = pick ? `Es el celular de ${pick.name}, ya estaba cargado ✓` : 'Ej: 098 123 456';
+  }
+  function hideKnown() { const box = document.getElementById('m-known'); box.hidden = true; box.replaceChildren(); }
+  function renderKnown() {
+    const box = document.getElementById('m-known');
+    const input = document.getElementById('m-name');
+    if (!box || input.disabled || !document.getElementById('apt-modal').classList.contains('open')) { if (box) hideKnown(); return; }
+    if (knownPick && knownNorm(input.value) === knownPick.n) { hideKnown(); return; }
+    const found = knownMatches(input.value);
+    if (!found.length) { hideKnown(); return; }
+    box.replaceChildren();
+    const title = document.createElement('div');
+    title.className = 'known-title';
+    title.textContent = found.length === 1 ? 'Ya vino antes. Tocalo y se completa el celular:' : 'Ya vinieron antes. Tocá el que es y se completa el celular:';
+    box.appendChild(title);
+    found.slice(0, 6).forEach(c => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'known-row'; b.setAttribute('role', 'option');
+      const nm = document.createElement('b'); nm.textContent = c.name;
+      const ph = document.createElement('span'); ph.textContent = c.text;
+      b.append(nm, ph);
+      b.addEventListener('click', () => pickKnown(c));
+      box.appendChild(b);
+    });
+    if (found.length > 6) {
+      const more = document.createElement('div');
+      more.className = 'known-title'; more.style.borderBottom = '0';
+      more.textContent = `Hay ${found.length - 6} más. Escribí más letras del nombre.`;
+      box.appendChild(more);
+    }
+    box.hidden = false;
+  }
+  function pickKnown(c) {
+    knownPick = c;
+    document.getElementById('m-name').value = c.name;
+    document.getElementById('m-phone').value = c.text;
+    setPhoneHint(c);
+    hideKnown();
+    const err = document.getElementById('modal-error');
+    if (/tel[eé]fono/i.test(err.textContent)) err.style.display = 'none';
+  }
+  document.getElementById('m-name').addEventListener('input', () => {
+    // Si después de elegir a alguien se escribe OTRO nombre, el celular elegido se saca: si
+    // quedara, el aviso del turno le llegaría a la persona equivocada.
+    if (knownPick) {
+      const n = knownNorm(document.getElementById('m-name').value);
+      const same = n.length >= 3 && (n.startsWith(knownPick.n) || knownPick.n.startsWith(n));
+      if (!same) {
+        const ph = document.getElementById('m-phone');
+        if (ph.value.replace(/\D/g, '') === knownPick.text.replace(/\D/g, '')) ph.value = '';
+        knownPick = null; setPhoneHint(null);
+      }
+    }
+    renderKnown();
+  });
+  document.getElementById('m-phone').addEventListener('input', () => {
+    if (knownPick && document.getElementById('m-phone').value.replace(/\D/g, '') !== knownPick.text.replace(/\D/g, '')) { knownPick = null; setPhoneHint(null); }
+  });
+
+  function openModal({ mode = 'create', apt = null, client = null } = {}) {
     const isResched = mode === 'reschedule';
     document.getElementById('modal-title').textContent = isResched ? 'Mover turno' : 'Agregar turno';
-    document.getElementById('m-phone').value = isResched ? (apt?.customer_phone || '') : '';
-    document.getElementById('m-name').value  = isResched ? (apt?.client_name || '') : '';
+    const pre = !isResched && client && /^\d{7,15}$/.test(String(client.phone || '')) ? { name: String(client.name || '').trim(), phone: String(client.phone), n: knownNorm(client.name), text: knownPhoneText(client.phone) } : null;
+    document.getElementById('m-phone').value = isResched ? (apt?.customer_phone || '') : (pre ? pre.text : '');
+    document.getElementById('m-name').value  = isResched ? (apt?.client_name || '') : (pre ? pre.name : '');
+    knownPick = pre && pre.n ? pre : null;
+    setPhoneHint(knownPick);
+    hideKnown();
+    document.getElementById('m-name-hint').style.display = isResched ? 'none' : '';
+    if (!isResched) loadKnown();
     document.getElementById('m-svc').value   = isResched ? (apt?.service_id ?? '') : '';
     document.getElementById('m-date').value  = currentDate;
     document.getElementById('modal-error').style.display = 'none';
@@ -2831,6 +2951,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
   function closeModal() {
     document.getElementById('modal-backdrop').classList.remove('open');
     document.getElementById('apt-modal').classList.remove('open');
+    hideKnown();
   }
   document.getElementById('btn-add-apt-header').addEventListener('click', () => openModal());
   document.getElementById('btn-add-apt-fab').addEventListener('click', () => openModal());
@@ -2909,7 +3030,13 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         const phone = document.getElementById('m-phone').value.trim();
         const name  = document.getElementById('m-name').value.trim();
         const svcId = document.getElementById('m-svc').value || null;
-        if (!phone) { errEl.textContent = 'Ingresá el teléfono. Ej: 098 123 456.'; errEl.style.display = 'block'; errEl.scrollIntoView({ block: 'nearest' }); return; }
+        if (!phone) {
+          const known = knownMatches(name).length > 0;
+          errEl.textContent = known ? 'Falta el teléfono. Si ya vino antes, tocá su nombre en la lista de arriba y se completa solo.' : 'Ingresá el teléfono. Ej: 098 123 456.';
+          errEl.style.display = 'block'; errEl.scrollIntoView({ block: 'nearest' });
+          if (known) { renderKnown(); document.getElementById('m-known').scrollIntoView({ block: 'nearest' }); }
+          return;
+        }
         const res = await fetch('/api/agenda/appointments', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ serviceId: svcId ? Number(svcId) : null, customerPhone: phone, clientName: name || null, date, time,
@@ -2920,6 +3047,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
           closeModal();
           await navigateTo(date);
           await updateSubtitle();
+          knownAt = 0;
           showToast('Turno agregado.', 'success');
           showClientNoticeFailed(d.id, d.client_notice);
         } else {
@@ -3164,7 +3292,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
   // ── Chat "Agendá escribiendo" ─────────────────────────────────────────────
   if (window.AgendaChat) window.AgendaChat.init({ navigateTo, updateSubtitle, showClientNoticeFailed });
-  if (window.AgendaClients) window.AgendaClients.init({ navigateTo });
+  if (window.AgendaClients) window.AgendaClients.init({ navigateTo, newTurno: (c) => openModal({ mode: 'create', client: c }) });
 
   // ── Link del aviso al dueño: /agenda.html?turno=ID&accion=cancelar|mover ────
   // Abrir el link NUNCA cambia nada por sí solo (WhatsApp abre los links para armar la vista

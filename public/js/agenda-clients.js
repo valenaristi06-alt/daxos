@@ -83,6 +83,13 @@
     list.appendChild(back);
     const names = String(c.names || '').split(' | ').filter(Boolean);
     list.appendChild(el('div', 'clients-apt', `Celular: ${showPhone(c.phone)}`));
+    // Agendarle un turno sin volver a escribir el nombre ni el celular.
+    if (hooks.newTurno && /^\d{7,15}$/.test(String(c.phone || ''))) {
+      const add = el('button', 'clients-new-turno', '+ Agendarle un turno');
+      add.type = 'button';
+      add.addEventListener('click', () => { close(); hooks.newTurno({ name: c.name || '', phone: String(c.phone) }); });
+      list.appendChild(add);
+    }
     if (names.length > 1) list.appendChild(el('div', 'clients-apt', `Nombres usados con este celular: ${names.join(', ')}`));
     const wait = el('p', 'clients-empty', 'Cargando turnos…');
     list.appendChild(wait);
