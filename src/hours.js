@@ -261,6 +261,44 @@ function specialHoursFor(business, dateStr) {
   return Object.prototype.hasOwnProperty.call(days, dateStr) ? days[dateStr] : null;
 }
 
+/**
+ * Cambia el horario de UNA fecha (o lo devuelve al de siempre) en los días especiales.
+ * Lo usa el chat de la agenda cuando el dueño confirma. No toca los otros días.
+ * @param {string|object|null} raw  businesses.special_days
+ * @param {object} change  { date: 'AAAA-MM-DD', intervals: [['HH:MM','HH:MM'], …] }  o  { date, reset: true }
+ * @param {string} todayStr  hoy en Montevideo (AAAA-MM-DD)
+ * @returns {{ value: string|null, date: string, slots: Array|null, reset: boolean } | { error: string }}
+ */
+function setSpecialDay(raw, change, todayStr) {
+  const c = change && typeof change === 'object' ? change : {};
+  const date = typeof c.date === 'string' ? c.date : '';
+  if (!_realDate(date)) return { error: 'No entendí el día.' };
+  if (date < todayStr) return { error: 'Ese día ya pasó.' };
+  const limit = new Date(`${todayStr}T12:00:00Z`);
+  limit.setUTCDate(limit.getUTCDate() + 366);
+  if (date > limit.toISOString().slice(0, 10)) return { error: 'Se puede cambiar el horario hasta un año para adelante.' };
+  const days = parseSpecialDays(raw);
+  const reset = c.reset === true;
+  if (reset) {
+    delete days[date];
+  } else {
+    if (!Array.isArray(c.intervals) || c.intervals.length < 1 || c.intervals.length > 3) return { error: 'Decime de qué hora a qué hora atendés ese día.' };
+    const slots = [];
+    for (const it of c.intervals) {
+      if (!Array.isArray(it) || it.length !== 2 || !HHMM_RE.test(it[0]) || !HHMM_RE.test(it[1])) return { error: 'No entendí las horas. Escribilas así: de 9 a 17.' };
+      if (it[0] >= it[1]) return { error: 'La hora «hasta» tiene que ser después de la hora «desde».' };
+      slots.push([it[0], it[1]]);
+    }
+    slots.sort((a, b) => a[0].localeCompare(b[0]));
+    for (let i = 1; i < slots.length; i++) if (slots[i][0] < slots[i - 1][1]) return { error: 'Los horarios de ese día se pisan entre sí.' };
+    days[date] = slots;
+  }
+  // Si se junta mucho, se sacan los días que ya pasaron (no cambian nada).
+  if (Object.keys(days).length > 60) for (const d of Object.keys(days)) if (d < todayStr) delete days[d];
+  if (Object.keys(days).length > 60) return { error: 'Ya tenés muchos días con un horario distinto. Avisale a soporte para ordenarlos.' };
+  return { value: Object.keys(days).length ? JSON.stringify(days) : null, date, slots: reset ? null : days[date], reset };
+}
+
 // Texto del admin → días especiales. Una línea por día:
 //   "25/12/2026: cerrado"   "2026-12-31: 10:00 a 12:15"   "24/12/2026: 9 a 13 y 15 a 17"
 // Devuelve { days, errors }. Si hay errores no se guarda nada.
@@ -345,4 +383,4 @@ function specialDaysToText(raw) {
 }
 
 module.exports = {
-  parseSpecialDays, specialHoursFor, parseSpecialDaysText, specialDaysToText, weeklyHoursToText, applyWeeklyHoursText, validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };
+  parseSpecialDays, specialHoursFor, setSpecialDay, parseSpecialDaysText, specialDaysToText, weeklyHoursToText, applyWeeklyHoursText, validateHoursJSON, isValidHoursJSON, canonicalHours, parseHoursText, mergeHours, describeHours };

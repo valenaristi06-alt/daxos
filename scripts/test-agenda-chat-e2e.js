@@ -59,6 +59,8 @@ const READINGS = [
   [/^Agendá a Pedro Martínez/i, { accion: 'agendar', nombre: 'Pedro Martínez', telefono: '099 444 555', servicio: 'corte', fecha: TOMORROW, hora: '11:00' }],
   [/^¿Qué tengo el/i, { accion: 'ver_turnos', fecha: TOMORROW }],
   [/^Cancelá el turno de Pedro/i, { accion: 'cancelar', turno_de: 'Pedro' }],
+  [/atiendo de 9 a 20/i, { accion: 'horario_dia', fecha: TOMORROW, hora: '09:00', hora_hasta: '20:00' }],
+  [/horario de siempre/i, { accion: 'horario_dia', fecha: TOMORROW, horario_normal: true }],
   [/poema/i, { accion: 'otra_cosa' }],
 ];
 const modelCalls = [];
@@ -135,7 +137,7 @@ function startModel() {
   await page.waitForSelector('#achat:not([hidden])', { timeout: 10000 });
   const sub = await page.textContent('.achat-sub');
   ok('el chat dice para qué sirve', /lo cargo yo/.test(sub) && /Sirve solo para tu agenda/.test(sub), sub);
-  ok('muestra ejemplos para tocar', (await page.$$('.achat-chip:visible')).length === 4);
+  ok('muestra ejemplos para tocar, también el de cambiar el horario de un día', (await page.$$('.achat-chip:visible')).length === 5 && !!(await page.$('.achat-chip[data-fill="Cambiá el horario del "]')));
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'chat-vacio.png') });
 
   const lastBot = async () => page.evaluate(() => { const b = [...document.querySelectorAll('.achat-msg.bot:not(.wait)')]; return b.length ? b[b.length - 1].textContent : ''; });
@@ -183,6 +185,45 @@ function startModel() {
   await page.click('#notice-failed-overlay [data-n="later"]').catch(() => {});
   const after2 = await req('GET', `/api/agenda/appointments?date=${TOMORROW}`, null, cookie);
   ok('el turno quedó cancelado', after2.body[0] && after2.body[0].status === 'cancelled', JSON.stringify(after2.body));
+
+  // ── Cambiar el horario de un día (caso real: "habilitame el 31 hasta las 17") ──
+  const slotTimes = async () => { const r = await req('GET', `/api/agenda/slots?date=${TOMORROW}&dur=30`, null, cookie); return (r.body.slots || []).map((x) => x.time); };
+  const noSession = await req('POST', '/api/agenda/day-hours', { date: TOMORROW, intervals: [['09:00', '20:00']] });
+  ok('guardar el horario de un día sin sesión → no entra', noSession.status === 401 || noSession.status === 302, noSession.status);
+  const badBody = await req('POST', '/api/agenda/day-hours', { date: TOMORROW, intervals: [['20:00', '09:00']] }, cookie);
+  const pastDay = await req('POST', '/api/agenda/day-hours', { date: '2020-01-01', intervals: [['09:00', '20:00']] }, cookie);
+  ok('horas al revés o día pasado → no guarda y explica', badBody.status === 400 && /después/.test(badBody.body.error || '') && pastDay.status === 400 && /ya pasó/.test(pastDay.body.error || ''), JSON.stringify([badBody.body, pastDay.body]));
+  ok('antes del cambio ese día se atiende hasta las 18', (await slotTimes()).includes('17:30') && !(await slotTimes()).includes('19:30'), (await slotTimes()).slice(-4).join(','));
+
+  await page.click('#achat-clear');
+  await page.click('.achat-chip[data-fill="Cambiá el horario del "]');
+  ok('el ejemplo deja escrito el comienzo del pedido', (await page.inputValue('#achat-input')) === 'Cambiá el horario del ');
+  await page.fill('#achat-input', `El ${DDMM} atiendo de 9 a 20`);
+  await page.press('#achat-input', 'Enter');
+  await page.waitForSelector('.achat-card:not(.closed)', { timeout: 10000 });
+  const hcard = await page.textContent('.achat-card:not(.closed)');
+  ok('tarjeta con el antes y el después', /¿Cambio el horario de este día\?/.test(hcard) && /Antes: de 09:00 a 18:00/.test(hcard) && /Ahora: de 09:00 a 20:00/.test(hcard) && /Vale solo para ese día/.test(hcard) && /Sí, cambiar/.test(hcard), hcard);
+  ok('todavía no cambió nada', !(await slotTimes()).includes('19:30'));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'chat-horario.png') });
+  await page.click('.achat-card:not(.closed) .achat-yes');
+  const hdone = await waitBot(/cambié el horario/);
+  ok('"Sí, cambiar" → guardado', /Listo, cambié el horario de ese día\./.test(hdone), hdone);
+  ok('la tarjeta queda marcada con palabras', /Horario cambiado ✓/.test(await page.evaluate(() => { const c = [...document.querySelectorAll('.achat-card.closed')]; return c[c.length - 1].textContent; })));
+  ok('ese día ahora se pueden dar turnos hasta las 20', (await slotTimes()).includes('19:30'), (await slotTimes()).slice(-4).join(','));
+  const outside = await req('POST', '/api/agenda/appointments', { customerPhone: '099 444 556', clientName: 'Ana Tarde', date: TOMORROW, time: '19:00', durationMin: 30 }, cookie);
+  ok('y se puede agendar a mano en la hora nueva', outside.status === 200, JSON.stringify(outside.body).slice(0, 200));
+  await page.click('#notice-failed-overlay [data-n="later"]').catch(() => {});
+
+  await page.fill('#achat-input', `El ${DDMM} dejalo con el horario de siempre`);
+  await page.press('#achat-input', 'Enter');
+  await page.waitForSelector('.achat-card:not(.closed)', { timeout: 10000 });
+  const rcard = await page.textContent('.achat-card:not(.closed)');
+  ok('volver al de siempre → tarjeta, y avisa del turno que queda afuera', /Ahora: el horario de siempre \(de 09:00 a 18:00\)/.test(rcard) && /ya tenés 1 turno fuera de ese horario/.test(rcard), rcard);
+  const calls2 = modelCalls.length;
+  await page.fill('#achat-input', 'sí, cambialo');
+  await page.press('#achat-input', 'Enter');
+  ok('escribir "sí, cambialo" confirma, sin otra lectura', /cambié el horario/.test(await waitBot(/cambié el horario/)) && modelCalls.length === calls2, modelCalls.length - calls2);
+  ok('ese día volvió a terminar a las 18', !(await slotTimes()).includes('19:30') && (await slotTimes()).includes('17:30'), (await slotTimes()).slice(-4).join(','));
 
   await page.fill('#achat-input', 'Escribime un poema para mis clientes');
   await page.press('#achat-input', 'Enter');

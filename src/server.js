@@ -1961,6 +1961,22 @@ app.post('/api/agenda/blocks', requireAuth, (req, res) => {
   res.json({ ...block, appointments_inside: inside.length });
 });
 
+// Horario de UN día (día especial). Lo pide el dueño en el chat de la agenda y se guarda recién
+// cuando confirma la tarjeta. Pisa al horario de todas las semanas solo en esa fecha.
+app.post('/api/agenda/day-hours', requireAuth, (req, res) => {
+  const user = getUserById(reqUserId(req));
+  if (!user?.business_id) return res.status(400).json({ error: 'No business' });
+  const biz = getBusinessById(user.business_id);
+  if (!_agendaAccessOk(biz)) return res.status(403).json({ error: 'La agenda está disponible desde el plan Crecimiento.' });
+  if (!biz.agenda_enabled) return res.status(403).json({ error: 'La agenda está apagada.' });
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date());
+  const r = hours.setSpecialDay(biz.special_days, { date: req.body?.date, intervals: req.body?.intervals, reset: req.body?.reset === true }, today);
+  if (r.error) return res.status(400).json({ error: r.error });
+  setBusinessSpecialDays(biz.id, r.value);
+  console.log(`[agenda] day-hours biz=${biz.id} fecha=${r.date} ${r.reset ? 'horario de siempre' : r.slots.map(([a, b]) => `${a}-${b}`).join(' y ')}`);
+  res.json({ ok: true, date: r.date, special: !r.reset, hours: getBizHoursForDate(getBusinessById(biz.id), r.date) });
+});
+
 app.delete('/api/agenda/blocks/:id', requireAuth, (req, res) => {
   const user = getUserById(reqUserId(req));
   if (!user?.business_id) return res.status(400).json({ error: 'No business' });

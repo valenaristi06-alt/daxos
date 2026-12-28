@@ -250,7 +250,8 @@ const utc = (d, hhmm) => new Date(`${d}T${hhmm}:00-03:00`).toISOString();
     // Un día sin turnos pero con un pedido no dice "Sin turnos este día".
     mkReq('AD', 'Solo Pedido', D2, '11:00', '11:30');
     await page.click('#btn-next');
-    await page.waitForSelector('#timeline .apt-block.pending', { timeout: 8000 });
+    // Se espera el pedido de ESE día: el del día anterior sigue dibujado un instante.
+    await page.waitForFunction(() => [...document.querySelectorAll('#timeline .apt-block.pending')].some((b) => /Solo Pedido/.test(b.textContent)), null, { timeout: 8000 }).catch(() => {});
     ok('un día con solo un pedido lo muestra y no dice "Sin turnos este día"', await page.$eval('#view-no-apts', (e) => getComputedStyle(e).display === 'none')
       && /11:00 Solo Pedido · Por confirmar/.test((await page.textContent('#timeline .apt-block.pending')).replace(/\s+/g, ' ')),
       (await page.textContent('#timeline .apt-block.pending')).replace(/\s+/g, ' '));

@@ -6,6 +6,7 @@
 //  - valida el horario (cerrado, fuera de hora, ocupado, bloqueado, pasado) y ofrece libres;
 //  - busca el celular de un cliente conocido por el nombre;
 //  - arma la tarjeta para confirmar (agendar, mover, cancelar, bloquear) sin guardar nada;
+//  - cambia el horario de UN día (abrir, empezar o terminar a otra hora) con el antes y el después;
 //  - fuera de tema contesta un texto fijo; si el modelo falla, no rompe.
 // Run: node scripts/test-agenda-chat.js
 
@@ -301,6 +302,143 @@ const optSends = (r) => (r.options || []).map((o) => o.send);
     ok('el lector recibe el calendario con fechas', /hoy lunes 01\/03\/2027 = 2027-03-01/.test(sys) && /mañana martes 02\/03\/2027 = 2027-03-02/.test(sys));
     ok('el lector recibe horario y servicios', /Lun a Vie 09:00–18:00/.test(sys) && /Corte de pelo \(30 min\)/.test(sys), sys.slice(-1200, -900));
     ok('el pedido del lector es corto (gasto bajo)', sys.length < 4500, sys.length);
+  }
+
+  // ── Horario de un día ──────────────────────────────────────────────────────
+  // Caso real: la dueña le escribía a soporte "habilitame el 31 hasta las 17". Ahora lo pide acá.
+  console.log('\n--- Cambiar el horario de un día ---');
+  const hoursLib = require('../src/hours');
+  const special = () => hoursLib.parseSpecialDays(db.getBusinessById(biz.id).special_days);
+  {
+    const r = await say('El sábado atiendo de 9 a 17', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '17:00' });
+    ok('"de 9 a 17" → tarjeta con el horario completo de ese día', r.card && r.card.kind === 'hours' && JSON.stringify(r.card.payload) === JSON.stringify({ date: '2027-03-06', intervals: [['09:00', '17:00']] }), JSON.stringify(r));
+    ok('muestra el día, el antes y el después', r.card && r.card.lines.join(' | ') === 'Sábado 06/03 | Antes: de 09:00 a 13:00 | Ahora: de 09:00 a 17:00', JSON.stringify(r.card && r.card.lines));
+    ok('avisa que vale solo para ese día y que el asistente lo usa', r.card && /Vale solo para ese día/.test(r.card.note) && /El asistente ofrece turnos en ese horario/.test(r.card.note) && r.card.confirm === 'Sí, cambiar' && r.card.date === '2027-03-06', r.card && r.card.note);
+    ok('no guarda nada hasta confirmar', Object.keys(special()).length === 0);
+  }
+  {
+    const r = await say('El domingo abro de 10 a 14', { accion: 'horario_dia', fecha: '2027-03-07', hora: '10:00', hora_hasta: '14:00' });
+    ok('abrir un día que estaba cerrado', r.card && r.card.lines[1] === 'Antes: cerrado' && r.card.lines[2] === 'Ahora: de 10:00 a 14:00', JSON.stringify(r.card && r.card.lines));
+  }
+  {
+    // El caso de la captura: "que mañana el horario de atención empiece a las 9" (acá, a las 8).
+    const r = await say('Quisiera que mañana, 2 de marzo el horario de atencion empiece a las 8:00 hs', { accion: 'horario_dia', fecha: '2027-03-02', hora: '08:00' });
+    ok('"empiece a las 8" → mueve solo el comienzo', r.card && JSON.stringify(r.card.payload.intervals) === '[["08:00","18:00"]]' && r.card.lines[0] === 'Mañana martes 02/03' && r.card.lines[1] === 'Antes: de 09:00 a 18:00', JSON.stringify(r));
+  }
+  {
+    const r = await say('El jueves atiendo hasta las 20', { accion: 'horario_dia', fecha: '2027-03-04', hora_hasta: '20:00' });
+    ok('"hasta las 20" → mueve solo el final', r.card && JSON.stringify(r.card.payload.intervals) === '[["09:00","20:00"]]', JSON.stringify(r));
+    const wrong = await say('El jueves atiendo hasta las 20', { accion: 'horario_dia', fecha: '2027-03-04', hora: '20:00' });
+    ok('si el lector pone esa hora como comienzo, por el "hasta" se toma como final', wrong.card && JSON.stringify(wrong.card.payload.intervals) === '[["09:00","20:00"]]', JSON.stringify(wrong));
+    const wrong2 = await say('El jueves arranco a las 8', { accion: 'horario_dia', fecha: '2027-03-04', hora_hasta: '08:00' });
+    ok('y al revés: "arranco a las 8" es el comienzo', wrong2.card && JSON.stringify(wrong2.card.payload.intervals) === '[["08:00","18:00"]]', JSON.stringify(wrong2));
+  }
+  {
+    const r = await say('El jueves termino a las 12', { accion: 'horario_dia', fecha: '2027-03-04', hora_hasta: '12:00' });
+    ok('si queda un turno afuera, lo avisa y no lo toca', r.card && /ya tenés 1 turno fuera de ese horario: no se toca, lo movés o cancelás vos/.test(r.card.note), r.card && r.card.note);
+  }
+  {
+    const first = await say('El domingo empiezo a las 9', { accion: 'horario_dia', fecha: '2027-03-07', hora: '09:00' });
+    ok('día cerrado y solo dice a qué hora empieza → pregunta hasta qué hora', !first.card && /figura cerrado\. ¿Hasta qué hora atendés ese día\?/.test(first.text), JSON.stringify(first));
+    const r = await say('hasta las 13', { accion: 'horario_dia', fecha: '2027-03-07', hora: '09:00', hora_hasta: '13:00' },
+      [{ role: 'owner', text: 'El domingo empiezo a las 9' }, { role: 'bot', text: first.text }]);
+    ok('con la respuesta arma el horario', r.card && JSON.stringify(r.card.payload) === JSON.stringify({ date: '2027-03-07', intervals: [['09:00', '13:00']] }), JSON.stringify(r));
+  }
+  {
+    const r = await say('El sábado 9 a 12 y 15 a 19:30', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '12:00', hora2: '15:00', hora2_hasta: '19:30' });
+    ok('dos tramos, también escritos sin "de"', r.card && JSON.stringify(r.card.payload.intervals) === '[["09:00","12:00"],["15:00","19:30"]]' && r.card.lines[2] === 'Ahora: de 09:00 a 12:00 y de 15:00 a 19:30', JSON.stringify(r));
+    const bad = await say('El sábado de 9 a 14 y de 13 a 19', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '14:00', hora2: '13:00', hora2_hasta: '19:00' });
+    ok('tramos que se pisan → pide que los escriba de nuevo', !bad.card && /No entendí los dos tramos/.test(bad.text), JSON.stringify(bad));
+  }
+  {
+    const r = await say('El sábado cambiame el horario', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '17:00' });
+    ok('horas que el dueño no escribió → no las usa: pregunta y muestra cómo está', !r.card && /El sábado 06\/03 figura con horario de 09:00 a 13:00\. ¿Qué horario le pongo\?/.test(r.text), JSON.stringify(r));
+    const nd = await say('Quiero atender de 9 a 17', { accion: 'horario_dia', fecha: '2027-03-02', hora: '09:00', hora_hasta: '17:00' });
+    ok('día que el dueño no escribió → pregunta qué día', !nd.card && /¿De qué día querés cambiar el horario\?/.test(nd.text), JSON.stringify(nd));
+    const past = await say('El 28/02 atiendo de 9 a 17', { accion: 'horario_dia', fecha: '2027-02-28', hora: '09:00', hora_hasta: '17:00' });
+    ok('día que ya pasó → lo dice', !past.card && past.text === 'Ese día ya pasó.', JSON.stringify(past));
+    const inv = await say('El sábado de 17 a 9', { accion: 'horario_dia', fecha: '2027-03-06', hora: '17:00', hora_hasta: '09:00' });
+    ok('"hasta" antes que "desde" → lo dice', !inv.card && /tiene que ser después/.test(inv.text), JSON.stringify(inv));
+    const same = await say('El martes atiendo de 9 a 18', { accion: 'horario_dia', fecha: '2027-03-02', hora: '09:00', hora_hasta: '18:00' });
+    ok('si ya tiene ese horario → lo dice, sin tarjeta', !same.card && /ya tiene ese horario: de 09:00 a 18:00/.test(same.text), JSON.stringify(same));
+  }
+  {
+    const a = await say('Todos los sábados atiendo de 9 a 17', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '17:00', todas_las_semanas: true });
+    const b = await say('Los sábados atiendo de 9 a 17', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '17:00' });
+    const c = await say('De lunes a viernes atiendo hasta las 20', { accion: 'horario_dia', hora_hasta: '20:00' });
+    ok('horario de todas las semanas → no lo cambia acá y dice dónde', [a, b, c].every((x) => !x.card && x.text === chat.WEEKLY_HOURS_TEXT) && /Configuración → Horarios/.test(a.text), JSON.stringify([a.text, b.text, c.text]));
+    const one = await say('El sábado atiendo de 9 a 17', { accion: 'horario_dia', fecha: '2027-03-06', hora: '09:00', hora_hasta: '17:00' });
+    ok('"el sábado" (uno solo) sí es un día puntual', !!one.card);
+  }
+  {
+    const r = await say('El sábado no atiendo', { accion: 'horario_dia', fecha: '2027-03-06' });
+    ok('"no atiendo" leído como horario → tarjeta de bloqueo de todo el día', r.card && r.card.kind === 'block' && r.card.payload.from === '00:00' && r.card.payload.to === '24:00', JSON.stringify(r));
+  }
+  {
+    const r = await say('El viernes atiendo de 9 a 20', { accion: 'horario_dia', fecha: '2027-03-05', hora: '09:00', hora_hasta: '20:00' });
+    ok('si ese día hay un horario bloqueado, lo avisa', r.card && /tenés un horario bloqueado/.test(r.card.note), r.card && r.card.note);
+  }
+  {
+    // Un día que ya tiene dos tramos: si escribe uno solo, se pregunta qué hace con el otro.
+    db.setBusinessSpecialDays(biz.id, JSON.stringify({ '2027-03-03': [['09:00', '12:00'], ['15:00', '18:00']] }));
+    const q = await say('El miércoles a partir de las 14 y hasta las 21', { accion: 'horario_dia', fecha: '2027-03-03', hora: '14:00', hora_hasta: '21:00' });
+    ok('un tramo dicho y otro que queda afuera → pregunta cómo lo deja', !q.card && /figura con horario de 09:00 a 12:00 y de 15:00 a 18:00\. ¿Cómo lo dejo\?/.test(q.text)
+      && optSends(q).join(' | ') === 'El 03/03 solo de 14:00 a 21:00 | El 03/03 de 09:00 a 12:00 y de 14:00 a 21:00', JSON.stringify(q));
+    const hist = [{ role: 'owner', text: 'El miércoles a partir de las 14 y hasta las 21' }, { role: 'bot', text: q.text }];
+    const both = await say(optSends(q)[1], { accion: 'horario_dia', fecha: '2027-03-03', hora: '09:00', hora_hasta: '12:00', hora2: '14:00', hora2_hasta: '21:00' }, hist);
+    ok('elige los dos tramos → tarjeta con los dos', both.card && JSON.stringify(both.card.payload.intervals) === '[["09:00","12:00"],["14:00","21:00"]]'
+      && both.card.lines[1] === 'Antes: de 09:00 a 12:00 y de 15:00 a 18:00', JSON.stringify(both));
+    const only = await say(optSends(q)[0], { accion: 'horario_dia', fecha: '2027-03-03', hora: '14:00', hora_hasta: '21:00' }, hist);
+    ok('elige "solo" → tarjeta con ese tramo, y avisa del turno que queda afuera', only.card && JSON.stringify(only.card.payload.intervals) === '[["14:00","21:00"]]' && /ya tenés 1 turno fuera/.test(only.card.note), JSON.stringify(only));
+    const edge = await say('El miércoles hasta las 13', { accion: 'horario_dia', fecha: '2027-03-03', hora_hasta: '13:00' });
+    ok('"hasta las 13" con dos tramos → queda el de la mañana hasta las 13', edge.card && JSON.stringify(edge.card.payload.intervals) === '[["09:00","13:00"]]', JSON.stringify(edge));
+
+    const back = await say('El miércoles dejalo con el horario de siempre', { accion: 'horario_dia', fecha: '2027-03-03', horario_normal: true });
+    ok('volver al horario de siempre → tarjeta', back.card && JSON.stringify(back.card.payload) === JSON.stringify({ date: '2027-03-03', reset: true })
+      && back.card.lines[2] === 'Ahora: el horario de siempre (de 09:00 a 18:00)', JSON.stringify(back));
+    const noNeed = await say('El martes dejalo con el horario de siempre', { accion: 'horario_dia', fecha: '2027-03-02', horario_normal: true });
+    ok('si ya tiene el de siempre → lo dice', !noNeed.card && /ya tiene el horario de siempre: de 09:00 a 18:00/.test(noNeed.text), JSON.stringify(noNeed));
+    ok('nada de esto guardó: sigue el día especial que había', JSON.stringify(special()) === JSON.stringify({ '2027-03-03': [['09:00', '12:00'], ['15:00', '18:00']] }));
+    db.setBusinessSpecialDays(biz.id, null);
+  }
+  {
+    // Guardar (lo que hace la ruta al confirmar): solo toca ese día.
+    const T = '2027-03-01';
+    const a = hoursLib.setSpecialDay(JSON.stringify({ '2027-03-10': [] }), { date: '2027-03-06', intervals: [['15:00', '19:00'], ['09:00', '12:00']] }, T);
+    ok('guardar: agrega el día, ordenado, sin tocar los otros', a.value === JSON.stringify({ '2027-03-10': [], '2027-03-06': [['09:00', '12:00'], ['15:00', '19:00']] }) && !a.reset, JSON.stringify(a));
+    const b = hoursLib.setSpecialDay(a.value, { date: '2027-03-06', reset: true }, T);
+    ok('guardar: volver al de siempre saca solo ese día', b.value === JSON.stringify({ '2027-03-10': [] }) && b.reset === true && b.slots === null, JSON.stringify(b));
+    const c = hoursLib.setSpecialDay(b.value, { date: '2027-03-10', reset: true }, T);
+    ok('guardar: sin días especiales queda vacío', c.value === null);
+    const errs = [
+      hoursLib.setSpecialDay(null, { date: '2027-02-28', intervals: [['09:00', '12:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-13-40', intervals: [['09:00', '12:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2028-06-01', intervals: [['09:00', '12:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-03-06', intervals: [] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-03-06', intervals: [['12:00', '09:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-03-06', intervals: [['09:00', '25:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-03-06', intervals: [['09:00', '13:00'], ['12:00', '18:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-03-06', intervals: [['08:00', '09:00'], ['10:00', '11:00'], ['12:00', '13:00'], ['14:00', '15:00']] }, T),
+      hoursLib.setSpecialDay(null, { date: '2027-03-06' }, T),
+      hoursLib.setSpecialDay(null, null, T),
+    ];
+    ok('guardar: día pasado, fecha rara, muy lejos, sin horas, horas al revés, hora rara, tramos pisados o de más → no guarda', errs.every((e) => typeof e.error === 'string' && e.error.length > 10 && !('value' in e)), JSON.stringify(errs));
+    const many = {};
+    for (let i = 1; i <= 60; i++) many[`2027-04-${String(((i - 1) % 30) + 1).padStart(2, '0')}`.replace('2027-04', i <= 30 ? '2027-04' : '2027-06')] = [];
+    const full = hoursLib.setSpecialDay(JSON.stringify(many), { date: '2027-03-06', intervals: [['09:00', '12:00']] }, T);
+    ok('guardar: con 60 días cargados no agrega otro y lo explica', Object.keys(many).length === 60 && /muchos días/.test(full.error || ''), JSON.stringify(full).slice(0, 200));
+    const old = { ...many }; delete old['2027-04-01']; old['2027-02-01'] = [];
+    const pruned = hoursLib.setSpecialDay(JSON.stringify(old), { date: '2027-03-06', intervals: [['09:00', '12:00']] }, T);
+    ok('guardar: si sobra lugar sacando días que ya pasaron, los saca y guarda', pruned.value && !/2027-02-01/.test(pruned.value) && /2027-03-06/.test(pruned.value), JSON.stringify(pruned).slice(0, 120));
+  }
+  {
+    ok('la ayuda y el "fuera de tema" nombran el cambio de horario', /Cambiar el horario de un día: «El 31 atiendo de 9 a 17»/.test(chat.HELP_TEXT) && /cambiar el horario de un día\.$/.test(chat.OFF_TOPIC_TEXT));
+    const sys = chat.readerSystem(db.getBusinessById(biz.id), services, NOW);
+    const props = chat.READ_TOOL.input_schema.properties;
+    ok('el lector conoce el pedido y sus datos', /- horario_dia: cambiar el horario de atención de UN día puntual/.test(sys) && chat.READ_TOOL.input_schema.properties.accion.enum.includes('horario_dia')
+      && ['hora2', 'hora2_hasta', 'horario_normal', 'todas_las_semanas'].every((k) => props[k]));
+    ok('las horas cuentan solo si están escritas', chat.hourSaid('17:00', ['el 31 de 9 a 17']) && chat.hourSaid('09:00', ['el 15 a las 9']) && !chat.hourSaid('15:00', ['el 15 a las 9'])
+      && !chat.hourSaid('12:00', ['28/12 a 14']) && chat.hourSaid('20:30', ['10 a 13 y 15 a 20:30']) && !chat.hourSaid('17:00', ['el 31 abrí más horas']));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

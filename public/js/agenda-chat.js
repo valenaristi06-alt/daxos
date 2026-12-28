@@ -2,7 +2,7 @@
 // Chat "Agendá escribiendo" de la Agenda.
 // El servidor (/api/agenda/chat) lee lo que escribió el dueño y contesta. Si hay algo para
 // guardar, manda una tarjeta; recién al tocar "Sí" se guarda, con las mismas rutas que el
-// formulario (agregar, mover, cancelar, bloquear), y se refresca la agenda.
+// formulario (agregar, mover, cancelar, bloquear, horario de un día), y se refresca la agenda.
 // Todo lo que se muestra va con textContent (nunca como HTML).
 (function () {
   const STORE = 'daxos_agenda_chat_v1';      // conversación (se borra al cerrar la pestaña)
@@ -10,7 +10,7 @@
   const MAX_KEEP = 40;
 
   // "Sí" o "no" escritos con una tarjeta abierta: se resuelven acá, sin gastar una lectura.
-  const YES = /^(s[ií]+|sip|dale|ok(ey)?|okay|listo|perfecto|de una|confirm(o|ar|ado|alo)|s[ií],? (dale|confirm\w*|agend\w*|mov\w*|cancel\w*|bloque\w*|perfecto|esta bien|está bien))[\s!.]*$/i;
+  const YES = /^(s[ií]+|sip|dale|ok(ey)?|okay|listo|perfecto|de una|confirm(o|ar|ado|alo)|s[ií],? (dale|confirm\w*|agend\w*|mov\w*|cancel\w*|bloque\w*|cambi\w*|perfecto|esta bien|está bien))[\s!.]*$/i;
   const NO = /^(no+|nop|mejor no|nada|dej[aá]lo|dej[aá]|olvidalo|no,? gracias)[\s!.]*$/i;
   // "cancelá" con una tarjeta de agendar, mover o bloquear abierta = no guardar eso.
   const NO_UNLESS_CANCEL = /^(cancel[aá](lo)?|cancel[aá] eso|borr[aá](lo)?)[\s!.]*$/i;
@@ -20,6 +20,7 @@
     move: { state: 'Movido ✓', text: 'Listo, turno movido.' },
     cancel: { state: 'Cancelado ✓', text: 'Listo, turno cancelado.' },
     block: { state: 'Bloqueado ✓', text: 'Listo, horario bloqueado.' },
+    hours: { state: 'Horario cambiado ✓', text: 'Listo, cambié el horario de ese día.' },
   };
 
   let hooks = {};
@@ -207,6 +208,7 @@
       else if (c.kind === 'move') res = await json('PATCH', `/api/agenda/appointments/${Number(p.aptId)}/reschedule`, { date: p.date, time: p.time });
       else if (c.kind === 'cancel') res = await json('PATCH', `/api/agenda/appointments/${Number(p.aptId)}/cancel`, {});
       else if (c.kind === 'block') res = await json('POST', '/api/agenda/blocks', { date: p.date, from: p.from, to: p.to, reason: p.reason });
+      else if (c.kind === 'hours') res = await json('POST', '/api/agenda/day-hours', p.reset ? { date: p.date, reset: true } : { date: p.date, intervals: p.intervals });
       d = res ? await res.json().catch(() => ({})) : {};
     } catch (_) { res = null; }
     busy = false;
