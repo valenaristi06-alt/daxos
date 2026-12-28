@@ -420,6 +420,8 @@ const { sendWhatsAppMessage, sendWhatsAppTemplate, createMessageTemplate, getMes
 const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getBizHoursForDate, getAllSlotsForDate, getOwnerMaxDate, ownerMaxDateText } = require('./agenda');
 const agendaFlow = require('./agenda-flow');
 const agendaChat = require('./agenda-chat');
+const report = require('./report');
+const { getReportMessageStats, getReportCustomerMessageTimes, getReportAiReplyTimes, getReportAppointments, getReportFirstActivity } = require('./db');
 const agendaImport = require('./agenda-import');
 const { fixWeekdayDates } = require('./date-facts');
 const agendaReminders = require('./agenda-reminders');
@@ -2457,6 +2459,32 @@ app.post('/api/agenda/chat', requireAuth, rateLimitWith(30, 5 * 60 * 1000, req =
   } catch (err) {
     logError('agenda-chat', { message: err.message, stack: err.stack || '' });
     res.json({ reply: { text: agendaChat.MODEL_ERROR_TEXT } });
+  }
+});
+
+// Informe mensual del negocio (sección "Informe" del panel): qué hizo el asistente y qué pasó en
+// la agenda ese mes. Solo números del propio negocio; nunca costos. Se guarda un minuto en
+// memoria para que recargar la página no vuelva a recorrer todos los mensajes del mes.
+const _reportCache = new Map();
+app.get('/api/report/monthly', requireAuth, (req, res) => {
+  const business = getBusinessByUserId(reqUserId(req));
+  if (!business) return res.status(400).json({ error: 'No business' });
+  const month = typeof req.query.month === 'string' ? req.query.month : '';
+  const key = `${business.id}:${month || 'actual'}`;
+  const hit = _reportCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return res.json(hit.data);
+  try {
+    const data = report.buildMonthlyReport({
+      business, month, nowMs: Date.now(),
+      deps: { getReportMessageStats, getReportCustomerMessageTimes, getReportAiReplyTimes, getReportAppointments, getReportFirstActivity },
+    });
+    if (data.error) return res.status(400).json({ error: data.error });
+    if (_reportCache.size > 500) _reportCache.clear();
+    _reportCache.set(key, { at: Date.now(), data });
+    res.json(data);
+  } catch (err) {
+    logError('report-monthly', { message: err.message, stack: err.stack || '' });
+    res.status(500).json({ error: 'No pudimos armar el informe. Probá de nuevo en un ratito.' });
   }
 });
 

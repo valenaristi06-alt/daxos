@@ -3870,6 +3870,7 @@ module.exports = {
   getConfigDraft,
   clearConfigDraft,
   getWeeklyStats,
+  getReportMessageStats, getReportCustomerMessageTimes, getReportAiReplyTimes, getReportAppointments, getReportFirstActivity,
   getBusinessesWithWeeklySummary,
   setRuntimeConfig,
   getRuntimeConfig,
@@ -4199,6 +4200,91 @@ function getWeeklyStats(businessId) {
   `).get(businessId).n;
 
   return { aiReplies, escalated, avgSeconds: avgSeconds ? Math.round(avgSeconds) : null, autoResumed };
+}
+
+// ── Informe mensual (panel del dueño) ─────────────────────────────────────────
+// Números crudos de un rango [desde, hasta). Los mensajes y el uso de IA guardan la hora como
+// 'AAAA-MM-DD HH:MM:SS' en UTC; los turnos, como ISO con Z. Nunca se devuelve nada de costos.
+function getReportMessageStats(businessId, fromSql, toSql) {
+  // Conversaciones: la misma cuenta que el tope del plan (clientes distintos que escribieron).
+  const conversations = db.prepare(`
+    SELECT COUNT(DISTINCT m.conversation_id) AS n FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.role = 'user' AND c.silent = 0 AND m.created_at >= ? AND m.created_at < ?
+  `).get(businessId, fromSql, toSql).n;
+  const customerMessages = db.prepare(`
+    SELECT COUNT(*) AS n FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.role = 'user' AND c.silent = 0 AND m.created_at >= ? AND m.created_at < ?
+  `).get(businessId, fromSql, toSql).n;
+  // Personas que escribieron por primera vez: su primer mensaje cae en el rango.
+  const newContacts = db.prepare(`
+    SELECT COUNT(*) AS n FROM (
+      SELECT MIN(m.created_at) AS first_at FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.business_id = ? AND m.role = 'user' AND c.silent = 0
+      GROUP BY m.conversation_id
+    ) WHERE first_at >= ? AND first_at < ?
+  `).get(businessId, fromSql, toSql).n;
+  // Respuestas del asistente: una fila de uso por respuesta en una conversación (lo que escribe
+  // el dueño a mano también se guarda como 'assistant', por eso no se cuenta por mensajes).
+  const aiReplies = db.prepare(`
+    SELECT COUNT(*) AS n FROM claude_usage u
+    JOIN conversations c ON c.id = u.conversation_id
+    WHERE u.business_id = ? AND c.business_id = u.business_id AND c.silent = 0 AND u.created_at >= ? AND u.created_at < ?
+  `).get(businessId, fromSql, toSql).n;
+  // Cuánto tarda en contestar: del mensaje del cliente a la respuesta siguiente (hasta 2 minutos;
+  // más que eso es una conversación en pausa, no el asistente).
+  const avg = db.prepare(`
+    SELECT AVG(diff) AS avg FROM (
+      SELECT (julianday(a.created_at) - julianday(u.created_at)) * 86400 AS diff
+      FROM messages u
+      JOIN conversations c ON c.id = u.conversation_id
+      JOIN messages a ON a.conversation_id = u.conversation_id AND a.id = (
+        SELECT id FROM messages
+        WHERE conversation_id = u.conversation_id AND role = 'assistant' AND id > u.id
+        ORDER BY id ASC LIMIT 1
+      )
+      WHERE c.business_id = ? AND u.role = 'user' AND c.silent = 0 AND u.created_at >= ? AND u.created_at < ?
+        AND (julianday(a.created_at) - julianday(u.created_at)) * 86400 < 120
+    )
+  `).get(businessId, fromSql, toSql).avg;
+  return { conversations, customerMessages, newContacts, aiReplies, avgReplySeconds: avg == null ? null : Math.max(1, Math.round(avg)) };
+}
+// Hora de cada mensaje de cliente y de cada respuesta del asistente del rango (para saber qué
+// se contestó fuera del horario de atención).
+function getReportCustomerMessageTimes(businessId, fromSql, toSql) {
+  return db.prepare(`
+    SELECT m.conversation_id, m.created_at FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.role = 'user' AND c.silent = 0 AND m.created_at >= ? AND m.created_at < ?
+    ORDER BY m.created_at ASC LIMIT 200000
+  `).all(businessId, fromSql, toSql);
+}
+function getReportAiReplyTimes(businessId, fromSql, toSql) {
+  return db.prepare(`
+    SELECT u.conversation_id, u.created_at FROM claude_usage u
+    JOIN conversations c ON c.id = u.conversation_id
+    WHERE u.business_id = ? AND c.business_id = u.business_id AND c.silent = 0 AND u.created_at >= ? AND u.created_at < ?
+    ORDER BY u.created_at ASC LIMIT 200000
+  `).all(businessId, fromSql, toSql);
+}
+// Turnos cuya fecha cae en el rango (confirmados y cancelados), con el nombre del servicio.
+function getReportAppointments(businessId, fromIso, toIso) {
+  return db.prepare(`
+    SELECT a.id, a.status, a.cancelled_by, a.cancel_reason, a.conversation_id, a.starts_at, a.reminder_sent_at, s.name AS service_name
+    FROM agenda_appointments a LEFT JOIN agenda_services s ON s.id = a.service_id
+    WHERE a.business_id = ? AND a.starts_at >= ? AND a.starts_at < ?
+  `).all(businessId, fromIso, toIso);
+}
+// Desde cuándo hay algo para mostrar: el primer mensaje de un cliente o el primer turno.
+function getReportFirstActivity(businessId) {
+  const m = db.prepare(`
+    SELECT MIN(m.created_at) AS t FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.business_id = ? AND m.role = 'user' AND c.silent = 0
+  `).get(businessId).t;
+  const a = db.prepare('SELECT MIN(starts_at) AS t FROM agenda_appointments WHERE business_id = ?').get(businessId).t;
+  return { firstMessageAt: m || null, firstAppointmentAt: a || null };
 }
 
 function getBusinessesWithWeeklySummary() {

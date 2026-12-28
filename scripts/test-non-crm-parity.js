@@ -207,10 +207,15 @@ function strip(v) {
     for (let prev = ''; prev !== out;) { prev = out; out = out.replace(/var\(--[a-z0-9-]+(?:,\s*[^()]*)?\)/g, 'COLOR'); }
     return out;
   };
+  // Intended difference (informe mensual): el link "Informe" al final del menú lateral y, en
+  // Inicio, la línea que lleva al informe (en el celular no hay menú lateral). Undo exactly that.
+  const undoInforme = (html) => String(html)
+    .replace(/[ \t]*<a href="\/informe\.html" class="sidebar-link" id="nav-informe-link">[\s\S]*?<\/a>\n/, '')
+    .replace(/[ \t]*<!-- 5b\. Informe del mes[^\n]*-->\n[ \t]*<p class="inicio-summary" id="inicio-informe">[^\n]*<\/p>\n/, '');
   for (const pg of Object.keys(M.pages)) {
     if (pg === '/dashboard.html' || pg === '/inicio.html') {
-      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTheme(undoTrialPanel(undoRulesLimit(undoInstagram(M.pages[pg])))) === undoTheme(undoTrialPanel(undoRulesLimit(undoInstagram(B.pages[pg])))));
-    } else ok(`panel page unchanged: ${pg}`, undoTheme(undoInstagram(M.pages[pg])) === undoTheme(undoInstagram(B.pages[pg])));
+      ok(`panel page unchanged except the trial-notice rule: ${pg}`, undoTheme(undoTrialPanel(undoRulesLimit(undoInstagram(undoInforme(M.pages[pg]))))) === undoTheme(undoTrialPanel(undoRulesLimit(undoInstagram(undoInforme(B.pages[pg]))))));
+    } else ok(`panel page unchanged: ${pg}`, undoTheme(undoInstagram(undoInforme(M.pages[pg]))) === undoTheme(undoInstagram(undoInforme(B.pages[pg]))));
   }
   ok('/api/business: same fields and values', JSON.stringify(strip(M.biz)) === JSON.stringify(strip(B.biz)));
   ok('tags (panel): same as main', JSON.stringify(strip(M.tags.body)) === JSON.stringify(strip(B.tags.body)));
