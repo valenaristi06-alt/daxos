@@ -24,7 +24,7 @@ const MAX_MESSAGE_CHARS = 400;      // lo que se lee de cada mensaje del dueño
 const HISTORY_MESSAGES = 8;         // mensajes previos que ve el lector
 const HISTORY_CHARS = 300;          // largo máximo de cada mensaje previo
 const CALENDAR_DAYS = 28;           // días que el lector tiene escritos con su fecha
-const MAX_DAYS_AHEAD = 366;         // hasta dónde se puede agendar desde el chat
+const MAX_DAYS_AHEAD = 366;         // hasta dónde se puede cambiar el horario de un día (los turnos: agenda.getOwnerMaxDate)
 const LOOKUP_DAYS = 120;            // turnos que se buscan para mover / cancelar / consultar
 
 const DOW_FULL = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -258,7 +258,7 @@ function checkOwnerTime(business, date, time, durationMin, { nowMs = Date.now(),
   const startMs = new Date(agenda.mvdToUtcIso(date, time)).getTime();
   if (!Number.isFinite(startMs)) return { ok: false, reason: 'bad_input' };
   if (startMs <= nowMs) return { ok: false, reason: 'past' };
-  if (date > agenda.addDays(todayOf(nowMs), MAX_DAYS_AHEAD)) return { ok: false, reason: 'too_far' };
+  if (date > agenda.getOwnerMaxDate(todayOf(nowMs))) return { ok: false, reason: 'too_far' };
   const intervals = agenda.getBizHoursForDate(business, date);
   if (!intervals.length) return { ok: false, reason: 'closed_day' };
   const tMin = toMin(time);
@@ -291,7 +291,7 @@ function slotProblemText(business, check, date, time, todayStr, durationMin) {
   const day = cap(onDay(date, todayStr));
   switch (check.reason) {
     case 'past': return `${day} a las ${time} ya pasó.`;
-    case 'too_far': return 'Desde acá se puede agendar hasta un año para adelante.';
+    case 'too_far': return agenda.ownerMaxDateText(todayStr);
     case 'closed_day': return `${day} no atendés.`;
     case 'outside_hours': {
       const h = hoursOfDay(business, date);

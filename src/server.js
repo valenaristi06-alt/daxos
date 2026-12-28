@@ -417,7 +417,7 @@ async function extractTextFromFile(buffer, mimetype, originalname) {
 
 const fs = require('fs');
 const { sendWhatsAppMessage, sendWhatsAppTemplate, createMessageTemplate, getMessageTemplate, uploadMedia, sendWhatsAppAudio, sendWhatsAppDocument, sendWhatsAppImage, markAsRead, sendTypingIndicator, markReadAndTyping, downloadKapsoMedia, downloadMetaMedia, parseSplitParts, splitAndSend, sanitizeForClient } = require('./whatsapp');
-const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getBizHoursForDate, getAllSlotsForDate } = require('./agenda');
+const { getFreeSlots, formatSlotsForPrompt, formatSlotsForClient, formatAppointmentsBlock, getMaxBookingDate, isSlotsMapFresh, utcIsoToMvdHHMM, getMvdDow, DOW_LABELS, getBizHoursForDow, getBizHoursForDate, getAllSlotsForDate, getOwnerMaxDate, ownerMaxDateText } = require('./agenda');
 const agendaFlow = require('./agenda-flow');
 const agendaChat = require('./agenda-chat');
 const agendaImport = require('./agenda-import');
@@ -453,13 +453,12 @@ function _agendaApptSummary(startsAt) {
   return `${DOW_LABELS[getMvdDow(d)]} ${dd}/${mm}${far ? '/' + yyyy : ''} a las ${utcIsoToMvdHHMM(startsAt)}`;
 }
 
-// Fecha de un turno cargado o movido a mano: ni un día que ya pasó ni un año equivocado.
-// Devuelve el mensaje de error o null.
+// Fecha de un turno cargado o movido a mano: ni un día que ya pasó ni más de dos meses para
+// adelante (así tampoco queda un turno en el año equivocado). Devuelve el mensaje de error o null.
 function _agendaDateProblem(date) {
   const todayStr = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date());
   if (date < todayStr) return 'Esa fecha ya pasó. Elegí hoy o un día que viene.';
-  const days = Math.round((new Date(`${date}T12:00:00-03:00`) - new Date(`${todayStr}T12:00:00-03:00`)) / 86_400_000);
-  if (days > 731) return 'Esa fecha es dentro de más de dos años. Revisá el año.';
+  if (date > getOwnerMaxDate(todayStr)) return `${ownerMaxDateText(todayStr)} Revisá la fecha.`;
   return null;
 }
 
@@ -2124,7 +2123,12 @@ app.get('/api/agenda/slots', requireAuth, (req, res) => {
   }
   // Las horas se ofrecen cada 15 minutos (o menos si el turno es más corto): con turnos de media
   // hora también se puede empezar a y cuarto.
-  res.json({ slots: getAllSlotsForDate(biz, date, dur, { stepMin: Math.min(dur, 15), excludeAptId }), duration_min: dur, default_min: svc?.duration_min ?? biz.agenda_slot_min ?? 30 });
+  // Más allá de dos meses no se cargan turnos a mano: no se ofrecen horas y se dice hasta cuándo.
+  const _today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Montevideo' }).format(new Date());
+  const max_date = getOwnerMaxDate(_today);
+  const tooFar = date > max_date;
+  res.json({ slots: tooFar ? [] : getAllSlotsForDate(biz, date, dur, { stepMin: Math.min(dur, 15), excludeAptId }), duration_min: dur, default_min: svc?.duration_min ?? biz.agenda_slot_min ?? 30,
+    max_date, ...(tooFar ? { too_far: true, message: ownerMaxDateText(_today) } : {}), ...(!tooFar && getBizHoursForDate(biz, date).length === 0 ? { closed: true } : {}) });
 });
 
 // Duración de un turno elegida a mano: número entero de 5 a 240 minutos. null si no sirve.

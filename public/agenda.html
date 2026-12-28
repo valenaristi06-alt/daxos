@@ -2764,18 +2764,25 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     const loading = document.getElementById('m-slots-loading');
     wrap.innerHTML = '';
     empty.style.display = 'none';
-    loading.style.display = '';
+    loading.style.display = 'block';   // .slot-hint arranca escondido por CSS: hay que mostrarlo con 'block'
     try {
       const saveBtn = document.getElementById('modal-save');
       const moving  = saveBtn.dataset.mode === 'reschedule' && saveBtn.dataset.aptId;
       const qs  = `date=${encodeURIComponent(date)}${serviceId ? `&serviceId=${serviceId}` : ''}`
         + (moving ? `&apt=${encodeURIComponent(saveBtn.dataset.aptId)}` : durTouched ? `&dur=${encodeURIComponent(document.getElementById('m-dur').value)}` : '');
       const res = await fetch(`/api/agenda/slots?${qs}`);
-      const { slots = [], duration_min } = await res.json().catch(() => ({}));
+      const { slots = [], duration_min, max_date, too_far, closed } = await res.json().catch(() => ({}));
       if (gen !== _slotsGen) return; // stale — a newer load superseded this one
+      if (max_date) { setOwnerMaxDate(max_date); showDateFull(); }
       if (!moving && !durTouched && duration_min) setDurSelect(duration_min);
       loading.style.display = 'none';
-      if (!slots.length) { empty.style.display = ''; return; }
+      // Pasa de los dos meses: no hay horas para elegir y el aviso va en rojo debajo de la fecha.
+      // Día cerrado: se dice, y cómo abrirlo (el chat de la agenda cambia el horario de un día).
+      const [, cm, cd] = String(date).split('-');
+      empty.textContent = too_far ? 'Elegí una fecha más cercana.'
+        : closed ? `Ese día figura cerrado. Si vas a atender, escribí en el chat de la agenda: «El ${cd}/${cm} atiendo de 9 a 13».`
+          : 'Sin disponibilidad para este día.';
+      if (!slots.length) { empty.style.display = 'block'; return; }
       const hasUnavail = slots.some(s => !s.available);
       document.getElementById('m-slots-unavail-legend').style.display = hasUnavail ? '' : 'none';
       slots.forEach(s => {
@@ -2797,7 +2804,8 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     } catch {
       if (gen !== _slotsGen) return;
       loading.style.display = 'none';
-      empty.style.display = '';
+      empty.textContent = 'No pudimos cargar los horarios. Probá de nuevo.';
+      empty.style.display = 'block';
     }
   }
 
@@ -2914,6 +2922,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     document.getElementById('m-name-hint').style.display = isResched ? 'none' : '';
     if (!isResched) loadKnown();
     document.getElementById('m-svc').value   = isResched ? (apt?.service_id ?? '') : '';
+    if (!ownerMaxDate) setOwnerMaxDate(calcOwnerMaxDate(today));
     document.getElementById('m-date').value  = currentDate;
     document.getElementById('modal-error').style.display = 'none';
     document.getElementById('m-time-manual').style.display = 'none';
@@ -2933,9 +2942,25 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     loadSlots(currentDate, document.getElementById('m-svc').value || '', preselectTime);
   }
 
+  // Hasta qué día se cargan turnos a mano: dos meses para adelante (misma cuenta que el servidor,
+  // que es el que manda y la devuelve con las horas libres).
+  function calcOwnerMaxDate(t) {
+    const [y, m, d] = t.split('-').map(Number);
+    const first = new Date(Date.UTC(y, m - 1 + 2, 1));
+    const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+    return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`;
+  }
+  let ownerMaxDate = '';
+  const tooFarDate = (v) => !!ownerMaxDate && /^\d{4}-\d{2}-\d{2}$/.test(v) && v > ownerMaxDate;
+  function setOwnerMaxDate(v) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return;
+    ownerMaxDate = v;
+    document.getElementById('m-date').max = v;
+  }
+
   // La fecha elegida, escrita entera (día de la semana y año). Al cargar turnos de enero y
   // volver a diciembre es fácil dejar el año siguiente sin darse cuenta: si la fecha ya pasó o
-  // falta más de medio año, se avisa en rojo.
+  // pasa de los dos meses que se pueden cargar, se avisa en rojo.
   function showDateFull() {
     const el = document.getElementById('m-date-full');
     const v = document.getElementById('m-date').value;
@@ -2945,7 +2970,11 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     const full = `${DOW_ES_FULL[mvdDow(v)]} ${d} de ${MONTHS_FULL[m - 1]} de ${y}`;
     const days = Math.round((new Date(`${v}T12:00:00-03:00`) - new Date(`${today}T12:00:00-03:00`)) / 86400000);
     if (days < 0) { el.textContent = `${full}. Esa fecha ya pasó.`; el.classList.add('warn'); }
-    else if (days > 183) { el.textContent = `${full}. Ojo: faltan ${Math.round(days / 30.4)} meses. Si no es lo que querías, revisá el año.`; el.classList.add('warn'); }
+    else if (tooFarDate(v)) {
+      const [my, mm, md] = ownerMaxDate.split('-');
+      el.textContent = `${full}. Se pueden cargar turnos hasta dos meses para adelante (hasta el ${md}/${mm}/${my}). Revisá la fecha.`;
+      el.classList.add('warn');
+    }
     else el.textContent = full;
   }
 

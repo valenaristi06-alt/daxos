@@ -42,6 +42,22 @@ function addDays(dateStr, n) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(d);
 }
 
+// Hasta qué día se pueden cargar o mover turnos a mano (formulario y chat de la agenda): dos
+// meses para adelante. Mismo número de día dos meses después; si ese mes no lo tiene (31 → febrero),
+// el último día de ese mes. El asistente de WhatsApp tiene su propia ventana (BOOKING_DAYS).
+const OWNER_MAX_MONTHS_AHEAD = 2;
+function getOwnerMaxDate(todayStr) {
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + OWNER_MAX_MONTHS_AHEAD, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`;
+}
+// "Se pueden cargar turnos hasta dos meses para adelante (hasta el 28/02/2027)."
+function ownerMaxDateText(todayStr) {
+  const [y, m, d] = getOwnerMaxDate(todayStr).split('-');
+  return `Se pueden cargar turnos hasta dos meses para adelante (hasta el ${d}/${m}/${y}).`;
+}
+
 // "Lun 17/11" label for a MVD date string
 function formatDayLabel(dateStr) {
   const dow    = getMvdDow(dateStr);
@@ -289,6 +305,9 @@ module.exports = {
   mvdToUtcIso,
   getMvdDow,
   addDays,
+  getOwnerMaxDate,
+  ownerMaxDateText,
+  OWNER_MAX_MONTHS_AHEAD,
   formatDayLabel,
   getBizHoursForDow,
   getBizHoursForDate,

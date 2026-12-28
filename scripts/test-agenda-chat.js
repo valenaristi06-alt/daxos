@@ -304,6 +304,22 @@ const optSends = (r) => (r.options || []).map((o) => o.send);
     ok('el pedido del lector es corto (gasto bajo)', sys.length < 4500, sys.length);
   }
 
+  // ── Tope de dos meses ──────────────────────────────────────────────────────
+  console.log('\n--- Hasta dos meses para adelante ---');
+  {
+    const far = await say('Agendá a Pedro Martínez 099 444 555 el 15/06 a las 11 para corte',
+      { accion: 'agendar', nombre: 'Pedro Martínez', telefono: '099 444 555', servicio: 'corte', fecha: '2027-06-15', hora: '11:00' });
+    ok('agendar a más de dos meses → no arma la tarjeta y dice hasta qué día se puede', !far.card && far.text === 'Se pueden cargar turnos hasta dos meses para adelante (hasta el 01/05/2027).', JSON.stringify(far));
+    const near = await say('Agendá a Pedro Martínez 099 444 555 el 20/04 a las 11 para corte',
+      { accion: 'agendar', nombre: 'Pedro Martínez', telefono: '099 444 555', servicio: 'corte', fecha: '2027-04-20', hora: '11:00' });
+    ok('dentro de los dos meses → tarjeta', near.card && near.card.kind === 'create' && near.card.payload.date === '2027-04-20', JSON.stringify(near));
+    const mv = await say('Pasá a María al 15/06 a las 11', { accion: 'mover', turno_de: 'María', fecha: '2027-06-15', hora: '11:00' });
+    ok('mover a más de dos meses → tampoco', !mv.card && /hasta dos meses para adelante \(hasta el 01\/05\/2027\)/.test(mv.text), JSON.stringify(mv));
+    const agendaLib = require('../src/agenda');
+    ok('el tope es el mismo día dos meses después (o el último día de ese mes)', agendaLib.getOwnerMaxDate('2026-12-28') === '2027-02-28' && agendaLib.getOwnerMaxDate('2026-12-31') === '2027-02-28'
+      && agendaLib.getOwnerMaxDate('2027-01-31') === '2027-03-31' && agendaLib.getOwnerMaxDate('2027-11-15') === '2028-01-15' && agendaLib.getOwnerMaxDate('2027-12-31') === '2028-02-29');
+  }
+
   // ── Horario de un día ──────────────────────────────────────────────────────
   // Caso real: la dueña le escribía a soporte "habilitame el 31 hasta las 17". Ahora lo pide acá.
   console.log('\n--- Cambiar el horario de un día ---');
