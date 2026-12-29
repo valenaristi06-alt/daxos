@@ -268,6 +268,7 @@ const { buildSources: buildGroundingSources, groundReply, findUngrounded, summar
 const replyGuards = require('./reply-guards');
 // Freno de salida: nunca mandarle al cliente un texto dirigido al dueño o al equipo.
 const outboundGuard = require('./outbound-guard');
+const repeatGuard = require('./repeat-guard');
 const catalogLib = require('./catalog');
 const partnerCatalog = require('./partner-catalog');
 const { handleDemoFlow, processFollowups } = require('./demo-flow');
@@ -4937,6 +4938,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
   // ── Agenda level 2: the code validates and confirms (src/agenda-flow.js) ──
   let _agendaByCode = false;
+  let _agendaHandoff = false;
   if (agendaV2) {
     try {
       const _r = await agendaFlow.handleReply({
@@ -4948,6 +4950,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
       reply = _r.reply;
       // Tratamiento que agenda el equipo: se pausa la conversación y se avisa, como [NEEDS_HUMAN].
       if (_r.handoff) needsHuman = true;
+      _agendaHandoff = !!_r.handoff;
       // The code wrote the answer (result of a booking, an offer, a pending request): an
       // "unloaded data" marker from the model's discarded text must not alert the owner.
       if (_r.byCode) dataPendingMarker = false;
@@ -5286,6 +5289,26 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     }
   }
 
+  // ── No repetir "ya le avisé al equipo" (src/repeat-guard.js) ─────────────
+  // Si lo último que recibió el cliente (hace menos de 10 minutos) fue el aviso de que el equipo
+  // le escribe, y esta respuesta es otra vez solo ese aviso, no se manda nada: el mensaje del cliente queda
+  // guardado y los avisos al dueño siguen como siempre. Nunca calla la respuesta a una pregunta
+  // nueva, una que hizo el código de la agenda (un pedido anotado, horarios), una urgencia, ni
+  // una con imagen o PDF.
+  let _quiet = false;
+  try {
+    const _codeAnswer = _agendaByCode && !_agendaHandoff;
+    if (!_codeAnswer && !isUrgente && !imageToSend && !sendDoc && flyersToSend.length === 0 && partnerCardsToSend.length === 0) {
+      const _q = repeatGuard.shouldStayQuiet({ reply, userText: text || '', history: getRecentConversationHistory(conversation.id, 8) });
+      if (_q.quiet) {
+        _quiet = true;
+        logError('repeat-guard', { message: `quiet biz=${business.id} conv=${conversation.id} reason=${_q.reason} last_notice_min_ago=${_q.agoMin} chars=${reply.length}`, stack: '' });
+      }
+    }
+  } catch (rgErr) {
+    logError('repeat-guard-error', { message: `biz=${business.id} conv=${conversation.id} ${rgErr.message}`, stack: rgErr.stack || '' });
+  }
+
   // ── Split-message mode ──────────────────────────────────────────────────
   // parseSplitParts returns null if no "|||" or only one non-empty part.
   const _splitEnabled = business.style_profile?.mensajes_separados === true;
@@ -5299,7 +5322,8 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
 
   if (conversation.silent) setConversationSilent(conversation.id, 0);
   addMessage(conversation.id, 'user', text);
-  const _replyMessageId = addMessage(conversation.id, 'assistant', reply);
+  // Callado: no se guarda una respuesta que no se mandó.
+  const _replyMessageId = _quiet ? null : addMessage(conversation.id, 'assistant', reply);
 
   if (sendDoc && business.document_path && fs.existsSync(business.document_path)) {
     try {
@@ -5390,7 +5414,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // business on turbo gets more audio for the same cap. When hit, the bot keeps replying in
   // TEXT (never goes silent) and the owner is told once per month.
   const audioMonthlyCapUsd = business.plan_cortesia ? Infinity : _getAudioMonthlyCapUsd(business.plan);
-  const audioCandidate = wantsAudio && !!business.voice_id && planAllowsAudio && replyFitsAudio;
+  const audioCandidate = !_quiet && wantsAudio && !!business.voice_id && planAllowsAudio && replyFitsAudio;
   // ElevenLabs credits decide 4 takes / 1 take / text before the plan cap is checked.
   const audioPlan = audioCandidate ? await _audioPlanFor(business, _replyForTTS) : null;
   const creditsBlockAudio = !!audioPlan && audioPlan.mode === 'text';
@@ -5431,7 +5455,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // Timing: typing fires at max(now, _delayEnd - typingMs) so the indicator is visible
   // for 1-3 s before the first part without exceeding max(delayEnd, claudeMs + typingMs).
   let _readAndTypingDone = false;
-  if (!needsHuman && waCredentials?.provider === 'meta' && msgId) {
+  if (_quiet) {
+    // Callado: ni "escribiendo…" ni visto; el mensaje queda sin leer para que el equipo lo vea.
+  } else if (!needsHuman && waCredentials?.provider === 'meta' && msgId) {
     if (delayMs > 0) {
       // Show typing for 1-3 s proportional to first part length, within the delay budget.
       const _firstPart  = _splitParts ? _splitParts[0] : reply;
@@ -5455,7 +5481,9 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   }
 
   try {
-    if (audioCandidate && !creditsBlockAudio && !ttsCapHit) {
+    if (_quiet) {
+      // Callado: no sale nada para el cliente.
+    } else if (audioCandidate && !creditsBlockAudio && !ttsCapHit) {
       try {
         logError('tts-text', { message: `business_id=${business.id} chars=${_replyForTTS.length} takes=${audioPlan.takes} natural=${audioPlan.natural}`, stack: '' });
         const { mp3, billedChars } = await _buildReplyAudio(business, _replyForTTS, audioPlan);
@@ -5506,7 +5534,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
         logError('webhook-send-result', { message: `mode=text body=${JSON.stringify(sendResult).slice(0, 300)}`, stack: '' });
       }
     }
-    if (!_splitParts) replySent = true;
+    if (!_splitParts && !_quiet) replySent = true;
   } catch (sendErr) {
     logError(sendCtxErr, sendErr);
     // Skip owner alert for client-side errors (expired window, invalid number, etc.)

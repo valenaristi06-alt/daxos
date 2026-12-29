@@ -131,6 +131,9 @@ function requestMeta(business, svc, text, todayStr) {
 
 // The code offered "si preferís ese horario, le paso el pedido al equipo" and the customer insists.
 const OFFERED_REQUEST_RE = /le paso el pedido al equipo/;
+// The customer names a day beyond the calendar AND is asking for an appointment. Whole words only:
+// "ahora no estoy, vuelvo el 5" is not a request ("ahora" used to match "hora").
+const FAR_DATE_ASK_RE = /\b(turnos?|turnito|reserv\w*|agend\w*|citas?|lugar|hora|horas|horarios?|anot\w*)\b/;
 const INSIST_RE = /\b(igual|ese dia|esa fecha|ese horario|esa hora|prefiero|pasale|pasalo|pasa el pedido|pedido|si o si|no puedo otro|no puedo en otr|solo puedo)\b/;
 
 // Which service the customer is talking about: the only one, or the one they named.
@@ -261,9 +264,38 @@ function isTeamOnlyRequest({ business, services, userText, earlierUserTexts, vis
   const before = !now && earlierUserTexts.slice(-2).some((t) => mentionsAny(words, t))
     && !services.some((s) => auto.norm(userText).includes(auto.norm(s.name)));
   if (!now && !before) return false;
-  return !!(action && (action.kind === 'book' || action.kind === 'request'))
-    || BOOKING_WORDS_RE.test(auto.norm(userText))
-    || auto.parseTimes(visible).length > 0;
+  if (action && (action.kind === 'book' || action.kind === 'request')) return true;
+  return asksForAppointment(userText) || auto.parseTimes(visible).length > 0;
+}
+// The customer talks about an appointment as already theirs: "¿a las 12.30 tengo hora?", "a qué hora
+// era mi turno", "estaba agendada para hoy". Not: "no tengo turno", "tengo que sacar turno",
+// "quiero sacar mi turno" — and not "el viernes tengo consulta en la mutualista", which is the
+// customer saying when they cannot come: "tengo hora / turno / consulta" only counts as a question.
+const OWN_APT_RES = [
+  /\ba que hora (tengo|tenia|tenemos|teniamos|me toca|nos toca|quede|quedamos)\b/,
+  /\ba que hora (es|era) (mi|el|la|nuestro|nuestra) (turno|hora|cita|consulta)\b/,
+  /\b(estoy|estaba|estamos|estabamos|quede|quedamos|sigo) (agendad|anotad|reservad)[ao]s?\b/,
+  /\bcuando me toca\b/,
+  /(?<!\b(sacar|pedir|reservar|agendar|quiero|quisiera|necesito|coordinar|para) )\bmi (turno|cita)\b/,
+];
+const OWN_APT_REPLY = 'No encuentro un turno con este número de WhatsApp. Ya le avisé al equipo para que lo revise y te escriben por acá.';
+const OWN_APT_QUESTION_RE = /\b(tengo|tenemos)\s+(hora|turno|cita|consulta)\b/;
+function refersToOwnAppointment(text) {
+  const t = auto.norm(text || '');
+  if (/\bno (tengo|tenemos|tenia|estoy|estaba)\b/.test(t)) return false;
+  if (OWN_APT_RES.some((re) => re.test(t))) return true;
+  return t.split(/(?<=[!?\n])/).some((s) => /\?\s*$/.test(s.trim()) && OWN_APT_QUESTION_RE.test(s));
+}
+// "Buen día" is a greeting, not a day; "¿cuánto sale la extracción? te transfiero ahora" is a
+// question about money, not a request for an appointment (unless it also says turno / agendar).
+const GREETING_RE = /\b(muy )?(buen dia|buenos dias|buenas tardes|buenas noches|feliz dia|lindo dia|que tengas[a-z ]{0,12} dia|todo el dia|hoy en dia|el otro dia|otro dia te|dia a dia)\b/g;
+const STRONG_BOOKING_RE = /\b(turno|turnos|turnito|agend\w*|coordin\w*|reserv\w*|cita|citas|cupo)\b/;
+const MONEY_QUESTION_RE = /\b(cuanto|precio|precios|cuesta|cuestan|sale|salen|vale|valen|costo|costos|presupuesto|transfer\w*|pago|pagar|pague|pagos|abon\w*|sena|cuota|cuotas|financ\w*|debo|deuda|saldo)\b/;
+function asksForAppointment(text) {
+  const t = auto.norm(text || '').replace(GREETING_RE, ' ');
+  if (STRONG_BOOKING_RE.test(t)) return true;
+  if (MONEY_QUESTION_RE.test(t)) return false;
+  return BOOKING_WORDS_RE.test(t);
 }
 
 /**
@@ -324,7 +356,15 @@ async function handleReply({ business, conversation, customerPhone, userText, re
   let confirmedByCustomer = false;
   const pc = next.pendingConfirm && (nowMs - (next.pendingConfirm.at || 0) < PENDING_CONFIRM_TTL_MS) ? next.pendingConfirm : null;
   next.pendingConfirm = null;
-  if (pc && auto.isAffirmative(userText)) {
+  // A plain yes, or — for a booking or a change, never for a cancellation — a clear yes with a
+  // few more words ("sí, para Atlántida") as long as any day or time in it is the one asked about.
+  const yesWithExtra = () => {
+    if (!pc || pc.kind === 'cancel' || !auto.isYesWithExtra(userText)) return false;
+    const ut = auto.parseTimes(userText);
+    const ud = auto.parseDays(userText, todayStr).dates;
+    return (ut.length === 0 || ut.some((m) => m.options.includes(auto.toMin(pc.time)))) && (ud.size === 0 || ud.has(pc.date));
+  };
+  if (pc && (auto.isAffirmative(userText) || yesWithExtra())) {
     const same = !action || (action.kind === pc.kind && (pc.kind === 'cancel'
       ? action.aptCode === pc.aptCode
       : action.date === pc.date && action.time === pc.time));
@@ -355,6 +395,28 @@ async function handleReply({ business, conversation, customerPhone, userText, re
     if (ms - nowMs < cancelMin * 60_000) return `Los cambios y cancelaciones se aceptan hasta ${formatMinutes(cancelMin)} antes del turno. Para este turno escribile directamente al equipo.`;
     return null;
   };
+
+  // ── The customer talks about an appointment they already have ("¿a las 12.30 tengo hora?",
+  // "¿a qué hora era mi turno?") and there is none for this number — typically one the team wrote
+  // down by hand. The assistant must not answer by offering or booking new times: the team checks.
+  if (upcoming.length === 0 && !ctx.pendingRequestText && !pc && refersToOwnAppointment(userText)) {
+    const userMin = new Set(auto.parseTimes(userText).flatMap((m) => m.options));
+    const offersNew = auto.slotsMentioned(visible, todayStr).some((sl) => {
+      if (sl.options.some((o) => userMin.has(o))) return false;
+      const pool = sl.date ? days.filter((d) => d.date === sl.date) : days;
+      return pool.some((d) => d.times.some((t) => sl.options.includes(auto.toMin(t))));
+    });
+    if (offersNew || (action && (action.kind === 'book' || action.kind === 'request'))) {
+      // Already told a moment ago: not the same paragraph twice (and src/repeat-guard.js keeps
+      // the short notice from going out again right after the first one).
+      const again = prevAssistantText.trim() === OWN_APT_REPLY;
+      audit(`tag=${action ? action.kind : 'none'} result=own_appointment_not_found${again ? ':again' : ''}`);
+      return {
+        reply: again ? 'Ya le avisé al equipo, te escriben por acá.' : OWN_APT_REPLY,
+        state: next, events: ['own_appointment_not_found'], byCode: true, handoff: true,
+      };
+    }
+  }
 
   const unavailableReply = (reason, duration, date, excludeAptId = null) => {
     const sameDay = offerFor(duration, new Set([date]), excludeAptId);
@@ -418,7 +480,11 @@ async function handleReply({ business, conversation, customerPhone, userText, re
           && auto.parseTimes(userText).length === 0 && auto.parseDays(userText, todayStr).dates.size === 0;
         const grounded = confirmedByCustomer ? { ok: true }
           : vagueAfterQuestion ? { ok: false, why: 'no_clear_yes' }
-          : auto.groundSlotChoice({ date: action.date, time: action.time, userText, prevAssistantText, earlierUserTexts, todayStr });
+          : auto.groundSlotChoice({
+            date: action.date, time: action.time, userText, prevAssistantText, earlierUserTexts, todayStr,
+            freeByDate: new Map(agenda.getAvailability(business, svc.duration, { nowMs, excludeAptId: apt ? apt.id : null })
+              .map((d) => [d.date, new Set(d.times.map(auto.toMin))])),
+          });
         const moveBacked = !isMove || confirmedByCustomer || MOVE_INTENT_RE.test(auto.norm(userText))
           || MOVE_INTENT_RE.test(auto.norm(prevAssistantText)) || earlierUserTexts.slice(-3).some((t) => MOVE_INTENT_RE.test(auto.norm(t)));
         if (!grounded.ok || !moveBacked) {
@@ -528,7 +594,7 @@ async function handleReply({ business, conversation, customerPhone, userText, re
       const asked = [...earlierUserTexts.slice(-3), userText].filter((t) => auto.parseDays(t, todayStr).dates.size || auto.parseTimes(t).length).pop() || userText;
       action = { kind: 'request', svcCode: null, text: asked, fromCode: true };
     } else if (farDates(userText, todayStr).length
-      && (/turno|reserv|agend|cita|lugar|hora|anot/.test(auto.norm(userText)) || serviceInTexts(services.length > 1 ? services : [], [userText]) || /horario|turno/.test(auto.norm(prevAssistantText)))) {
+      && (FAR_DATE_ASK_RE.test(auto.norm(userText)) || serviceInTexts(services.length > 1 ? services : [], [userText]) || /\b(horarios?|turnos?)\b/.test(auto.norm(prevAssistantText)))) {
       const far = farDates(userText, todayStr)[0];
       const svcF = serviceInTexts(services, [userText, ...earlierUserTexts.slice(-3)]);
       const offer = svcF ? offerFor(svcF.duration) : anyOffer();
@@ -585,6 +651,14 @@ async function handleReply({ business, conversation, customerPhone, userText, re
 
   let out = serverReply !== null ? serverReply : visible;
   if (serverReply === null) {
+    // The model corrected itself inside the message ("…dejame revisar, el último es 18:30"):
+    // only its final answer goes out.
+    const rethink = auto.dropThinkingAloud(out);
+    if (rethink.changed) {
+      db.logError('agenda-guard', { message: `rule=thinking_aloud biz=${business.id} conv=${conversation.id} chars=${out.length}->${rethink.text.length}`, stack: '' });
+      events.push('guard:thinking_aloud');
+      out = rethink.text;
+    }
     const aptTimes = upcoming.map(([, a]) => agenda.utcIsoToMvdHHMM(a.starts_at));
     const describesOwnApt = aptTimes.some((t) => out.includes(t));
     if (auto.claimsBooking(out) && !describesOwnApt) {
@@ -601,10 +675,23 @@ async function handleReply({ business, conversation, customerPhone, userText, re
         hoursText: businessTexts.join('\n'),
       });
       const bad = auto.findUnofferedTimes(out, { days, allowed, todayStr });
+      // A day offered with no time next to it ("tengo lugar el jueves 31 y el viernes 1") must
+      // have room too: not a closed day, a full day or one beyond the calendar.
+      const badDays = bad.length ? [] : auto.findUnofferedDays(out, {
+        days, todayStr, allowedDates: new Set(upcoming.map(([, a]) => mvdDateOf(a.starts_at))),
+      });
       if (bad.length) {
         const offer = anyOffer();
         db.logError('agenda-guard', { message: `rule=unoffered_time biz=${business.id} conv=${conversation.id} times=[${bad.map((b) => b.raw).join(',')}]`, stack: '' });
         events.push('guard:unoffered_time');
+        out = offer ? `Los horarios que tengo libres: ${offer}. ¿Cuál te queda mejor?`
+          : 'No me quedan horarios libres en los próximos días. Le aviso al equipo para que te escriba.';
+      } else if (badDays.length) {
+        // Prefer the days of the reply that do have room.
+        const good = new Set([...auto.parseDays(out, todayStr).dates].filter((d) => days.some((x) => x.date === d && x.times.length > 0)));
+        const offer = auto.renderOffer(days, { part, dates: good });
+        db.logError('agenda-guard', { message: `rule=unoffered_day biz=${business.id} conv=${conversation.id} days=[${badDays.map((b) => b.date).join(',')}]`, stack: '' });
+        events.push('guard:unoffered_day');
         out = offer ? `Los horarios que tengo libres: ${offer}. ¿Cuál te queda mejor?`
           : 'No me quedan horarios libres en los próximos días. Le aviso al equipo para que te escriba.';
       }
@@ -658,4 +745,4 @@ function notifyOwnerOfAppointment({ business, apt, waCredentials, customerPhone,
   })();
 }
 
-module.exports = { modeFor, autoConfirmOn, buildContext, handleReply, notifyOwnerOfAppointment, computeAvailability, summary, STRIP_RE, isTeamOnlyRequest, TEAM_ONLY_REPLY, TEAM_ONLY_FOLLOWUPS, teamOnlyReplyFor };
+module.exports = { modeFor, autoConfirmOn, buildContext, handleReply, notifyOwnerOfAppointment, computeAvailability, summary, STRIP_RE, isTeamOnlyRequest, refersToOwnAppointment, OWN_APT_REPLY, TEAM_ONLY_REPLY, TEAM_ONLY_FOLLOWUPS, teamOnlyReplyFor };

@@ -23,6 +23,11 @@ const WORD_HOURS = {
   diez: 10, once: 11, doce: 12,
 };
 const WORD_ALT = Object.keys(WORD_HOURS).join('|');
+const MONTH_ALT = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre';
+// Two numbers that are not a time: two days ("el 15 y 20"), a street corner ("calle 9 y 15"),
+// an amount ("10 y 15 años").
+const NOT_A_TIME_BEFORE = /\b(el|los|dia|dias|del|calle|calles|ruta|km|avenida|av|esquina|esq|entre|casi|numero|nro|tel|telefono|cel|celular)\.?\s*$/;
+const NOT_A_TIME_AFTER = new RegExp(`^\\s*((de\\s+)?(${MONTH_ALT})|anos?|meses|dias|personas|pesos|usd|dolares|cuotas|minutos|min|kilos|kg|%)\\b`);
 const WEEKDAYS = { domingo: 0, lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6 };
 
 const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
@@ -72,14 +77,29 @@ function parseTimes(text) {
   each(new RegExp(`(?<![\\d/.,$])([01]?\\d|2[0-3])[:.]([0-5]\\d)(?![\\d/])${TAIL}`, 'g'), (m) => add(m, m[1], m[2], markerOf(m[3])));
   // mediodía
   each(/\b(?:al |el )?mediodia\b/g, (m) => add(m, 12, 0, 'am12'));
+  // "10y45" · "10 y 45" · "a las 18y30" (before "a las 10", so the minutes are not lost): minutes in steps of 5. Not two days: "el 15 y 20", "15 y 20 de enero".
+  each(new RegExp(`(?<![\\d/.,$:])([01]?\\d|2[0-3])\\s*y\\s*([0-5][05])(?![\\d/:.,])${TAIL}`, 'g'), (m) => {
+    const before = t.slice(Math.max(0, m.index - 14), m.index);
+    const after = t.slice(m.index + m[0].length, m.index + m[0].length + 16);
+    if (NOT_A_TIME_BEFORE.test(before) || NOT_A_TIME_AFTER.test(after)) return;
+    add(m, m[1], m[2], markerOf(m[3]));
+  });
   // "a las 10 y media" · "las 3 de la tarde" · "a la 1"
-  each(new RegExp(`\\b(?:a\\s+)?las?\\s+(\\d{1,2})(?![\\d/:.])(\\s+y\\s+media|\\s+y\\s+cuarto|\\s+menos\\s+cuarto)?${TAIL}`, 'g'),
+  // (a full stop or comma right after the hour is fine: "el miércoles a las 10." — only "10.30" / "10,5" is not)
+  each(new RegExp(`\\b(?:a\\s+)?las?\\s+(\\d{1,2})(?![\\d/:]|[.,]\\d)(\\s+y\\s+media|\\s+y\\s+cuarto|\\s+menos\\s+cuarto)?${TAIL}`, 'g'),
     (m) => withFraction(m, m[1], m[2], markerOf(m[3])));
   each(new RegExp(`\\b(?:a\\s+)?las?\\s+(${WORD_ALT})\\b(\\s+y\\s+media|\\s+y\\s+cuarto|\\s+menos\\s+cuarto)?${TAIL}`, 'g'),
     (m) => withFraction(m, WORD_HOURS[m[1]], m[2], markerOf(m[3])));
   // "10 y media" · "diez y media"
   each(new RegExp(`(?<![\\d/.,$])(\\d{1,2})\\s+y\\s+(media|cuarto)\\b${TAIL}`, 'g'), (m) => withFraction(m, m[1], m[2], markerOf(m[3])));
   each(new RegExp(`\\b(${WORD_ALT})\\s+y\\s+(media|cuarto)\\b${TAIL}`, 'g'), (m) => withFraction(m, WORD_HOURS[m[1]], m[2], markerOf(m[3])));
+  // "15 30" · "bien 10 45" (hour, space, minutes in steps of 5), never inside a run of numbers (a phone).
+  each(new RegExp(`(?<![\\d/.,$:]|\\d\\s)(1\\d|2[0-3]|0?[7-9])\\s([0-5][05])(?![\\d/:.,]|\\s\\d)${TAIL}`, 'g'), (m) => {
+    const before = t.slice(Math.max(0, m.index - 14), m.index);
+    const after = t.slice(m.index + m[0].length, m.index + m[0].length + 16);
+    if (NOT_A_TIME_BEFORE.test(before) || NOT_A_TIME_AFTER.test(after)) return;
+    add(m, m[1], m[2], markerOf(m[3]));
+  });
   // "10hs" · "10 hs" · "15 horas" · "10 am" · "3 de la tarde"
   each(/(?<![\d/.,$:])(\d{1,2})\s*(hs|hrs|h|horas)\b\s*(pm|am|de la tarde|de la noche|de la manana)?/g, (m) => add(m, m[1], 0, markerOf(m[3])));
   each(/(?<![\d/.,$:])(\d{1,2})\s*(pm|p\.m\.?|am|a\.m\.?|de la tarde|de la noche|de la manana|de la madrugada)(?![a-z])/g, (m) => add(m, m[1], 0, markerOf(m[2])));
@@ -159,10 +179,12 @@ const ORDINAL_RE = /\b(primer[oa]?|segund[oa]|tercer[oa]?|ultim[oa]|mas temprano
  * @param {string} p.prevAssistantText   last assistant message (may be '')
  * @param {string[]} p.earlierUserTexts  customer messages before the current one (most recent last)
  * @param {string} p.todayStr
+ * @param {Map<string, Set<number>>} [p.freeByDate]  free minutes per day for this service; when
+ *   given, only times the customer could really take count as "several options"
  * @returns {{ ok: true } | { ok: false, why }}
  *   why: 'time_mismatch' | 'time_missing' | 'several_options' | 'day_mismatch' | 'day_missing'
  */
-function groundSlotChoice({ date, time, userText, prevAssistantText = '', earlierUserTexts = [], todayStr }) {
+function groundSlotChoice({ date, time, userText, prevAssistantText = '', earlierUserTexts = [], todayStr, freeByDate = null }) {
   const want = toMin(time);
   const userTimes = parseTimes(userText);
   const userDays = parseDays(userText, todayStr);
@@ -180,7 +202,20 @@ function groundSlotChoice({ date, time, userText, prevAssistantText = '', earlie
       const earlierHas = earlier.some((tx) => parseTimes(tx).some((m) => m.options.includes(want)));
       if (!earlierHas) return { ok: false, why: 'time_missing' };
     } else {
-      const distinct = new Set(prevTimes.map((m) => m.options.join('|')));
+      // How many different times did the assistant really put on the table? With the free list
+      // at hand (freeByDate), a time it only mentioned as NOT available ("el de las 12:30 no lo
+      // tengo, el siguiente es 12:45") is not an option, and the same time written twice is one.
+      const distinct = new Set();
+      if (freeByDate) {
+        for (const sl of slotsMentioned(prevAssistantText, todayStr)) {
+          const free = freeByDate.get(sl.date || date);
+          const opts = free ? sl.options.filter((o) => free.has(o)) : [];
+          if (!opts.length) continue;
+          distinct.add(opts.includes(want) && (sl.date || date) === date ? `${date}|${want}` : `${sl.date || date}|${opts.join('|')}`);
+        }
+      } else {
+        for (const m of prevTimes) distinct.add(m.options.join('|'));
+      }
       if (distinct.size > 1) {
         // Several times were offered and the customer named none: they must have picked some
         // other way — by day (only one offered slot that day) or with an ordinal.
@@ -209,6 +244,23 @@ function groundSlotChoice({ date, time, userText, prevAssistantText = '', earlie
     }
   }
   return { ok: true };
+}
+
+// Every time a text mentions, with the day it belongs to (same rule as timesOfferedOn; date is
+// null when the text names no day before it).
+function slotsMentioned(text, todayStr) {
+  const out = [];
+  let lastDate = null;
+  for (const line of String(text || '').split(/\n+/)) {
+    const days = parseDays(line, todayStr).mentions;
+    for (const tm of parseTimes(line)) {
+      const before = days.filter((d) => d.index <= tm.index);
+      const d = before.length ? before[before.length - 1].date : (days.length ? days[0].date : lastDate);
+      out.push({ date: d, options: tm.options, raw: tm.raw });
+    }
+    if (days.length) lastDate = days[days.length - 1].date;
+  }
+  return out;
 }
 
 // Times (minutes) a text attaches to one day: each time belongs to the closest day mention
@@ -330,6 +382,73 @@ function isAffirmative(text) {
   return /^(si+|sip|see+|dale|ok+|okay|oki|bueno|listo|perfecto|genial|confirmo|confirmado|de una|joya|barbaro|buenisimo|esta bien|bien|ese|esa|correcto|exacto|va|vamos|claro)( (si+|dale|ok|gracias|por favor|porfa|ese|esa|confirmo|confirmado|perfecto|genial|esta bien|bien|reservame|reservalo|agendame|agendalo|anotame|me sirve|me queda bien|de una))*$/.test(t);
 }
 
+// Answer to the code's own "¿te anoto …? Respondeme sí": a clear yes followed by words that do
+// not change the plan — "sí, para Atlántida", "si confirmo esa hora gracias", "sii me queda bien".
+// Never a yes: a "no", "pero", "mejor", "otro", "sería…", or a question. The caller checks that
+// any day or time in the message is the one that was asked about.
+const YES_START_RE = /^(si+|sip|see+|dale|ok+|okay|oki|listo|perfecto|genial|confirmo|confirmado|confirmada|de una|joya|barbaro|buenisimo|esta bien|correcto|exacto|claro)\b/;
+const CHANGES_PLAN_RE = /\b(no|pero|mejor|otro|otra|otros|otras|cambi\w*|cancel\w*|despues|antes|mas tarde|mas temprano|en vez|prefiero|preferiria|seria|sino|salvo|excepto|aunque|tampoco|ningun\w*)\b/;
+// "si puedo te aviso", "si llego paso": a condition, not a yes (unless written "sí" or "si,").
+const CONDITIONAL_SI_RE = /^si (puedo|puede|pueden|podes|podemos|pudiera|llego|llegamos|tengo|tenes|tiene|tienen|hay|es|fuera|fuese|se|queres|quieren|quiere|quiero|consigo|salgo|termino|logro|estoy|estan|voy|vas|va|vamos|van|necesito|hace|hacen|llueve|sale|ya|acaso|algun\w*|llegara|me (dan|dejan|da|deja|avisan|confirman|sale|surge|desocupo|libero)|te (parece|sirve)|esta (libre|disponible|ocupad\w*))\b/;
+function isYesWithExtra(text) {
+  if (isAffirmative(text)) return true;
+  const raw = String(text || '');
+  if (/[?¿]/.test(raw)) return false;
+  const t = norm(raw).replace(/[!.,¡:;()]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 120) return false;
+  if (CHANGES_PLAN_RE.test(t)) return false;
+  const clearSi = /^\s*[¡!]*\s*(s[íÍ]|s[iI]{2,}|s[iI]\s*[,.!])/.test(raw);
+  if (!clearSi && CONDITIONAL_SI_RE.test(t)) return false;
+  return YES_START_RE.test(t);
+}
+
+// ── The assistant's text is the final answer, not its notes ─────────────────────
+
+// "…a las 18:00 no me queda libre, el último es a las 18:00... dejame revisar, el último
+// disponible es a las 18:30." The model corrected itself inside the message. Only what comes
+// after the correction is its answer, so only that is kept. Applies when both halves talk about
+// times; "dejame revisar con el equipo y te aviso" is left alone.
+const RETHINK_RE = /(?:\.{2,}|…|[,;.!])\s*(?:(?:a ver|esper[aá](?:me)?|perd[oó]n)[,.…\s]*)?(?:(?:d[eé]jame|perm[ií]t[ií]me|dej[aá])\s+(?:que\s+)?(?:lo\s+|me\s+)?(?:revis\w+|ver\b|veo|chequ\w+|fij\w+|confirm\w+|mir\w+)(?:\s+bien)?|mejor dicho|me equivoqu[eé]|me confund[ií]|quise decir|me corrijo|corrijo)\s*[,.:;…]*\s*/i;
+function dropThinkingAloud(text) {
+  const src = String(text || '');
+  const m = RETHINK_RE.exec(src);
+  if (!m) return { text: src, changed: false };
+  const before = src.slice(0, m.index);
+  const after = src.slice(m.index + m[0].length).trim();
+  if (!parseTimes(before).length || !parseTimes(after).length) return { text: src, changed: false };
+  return { text: after.charAt(0).toUpperCase() + after.slice(1), changed: true };
+}
+
+// ── The assistant only offers days the code has room on ─────────────────────────
+
+const OFFER_DAY_RE = /\b(tengo|tenemos|hay|queda|quedan|me queda|me quedan)\s+(lugar|lugares|turno|turnos|horario|horarios|hora|horas|disponib\w*|libre|libres|espacio|cupo)\b|\b(disponible|disponibles|libre|libres)\s+(el|para el|los|para)\b|\bpuedo (darte|ofrecerte|agendarte|anotarte)\b/;
+const NOT_OFFER_RE = /\b(no|ni|sin|cerrad\w*|ocupad\w*|complet\w*|lleno|llena|feriado|hasta)\b/;
+/**
+ * Days the reply offers ("tengo lugar el jueves 31 y el viernes 1") on which the code has no
+ * free time at all: a closed day, a full day or a day beyond the booking calendar.
+ * Sentence by sentence; a sentence that denies ("el 1° no, está cerrado") or only tells until
+ * when something runs is not an offer.
+ * @param {string} reply
+ * @param {object} p
+ * @param {Array<{date, times: string[]}>} p.days   merged availability (all durations)
+ * @param {string} p.todayStr
+ * @param {Set<string>} [p.allowedDates]            days that are fine to name (the customer's own appointments)
+ * @returns [{ date, sentence }]
+ */
+function findUnofferedDays(reply, { days, todayStr, allowedDates = new Set() }) {
+  const withRoom = new Set(days.filter((d) => d.times.length > 0).map((d) => d.date));
+  const bad = [];
+  for (const sentence of String(reply || '').split(/(?<=[.!?\n])\s*/)) {
+    const n = norm(sentence);
+    if (!OFFER_DAY_RE.test(n) || NOT_OFFER_RE.test(n)) continue;
+    for (const d of parseDays(sentence, todayStr).dates) {
+      if (d < todayStr || withRoom.has(d) || allowedDates.has(d)) continue;
+      bad.push({ date: d, sentence: sentence.trim() });
+    }
+  }
+  return bad;
+}
+
 // The model wrote that it booked / confirmed something (only the code may say that).
 const CLAIM_RE = /\b(te (lo |la |los )?(agende|reserve|anote|confirme)|(ya )?(te )?qued[oa] (confirmad|reservad|agendad|anotad)|(turno|reserva|cita) (queda |quedo |esta |fue )?(confirmad|reservad|agendad)|ya esta (reservad|agendad|confirmad)|listo,? (ya )?(te )?(agende|reserve|anote))/;
 // Sentence by sentence: a question ("¿te lo reservo?"), a negation ("todavía no quedó confirmado")
@@ -360,6 +479,7 @@ function dayLabelFor(date) { return formatDayLabel(date); }
 
 module.exports = {
   parseTimes, parseDays, groundSlotChoice, timesOfferedOn, findUnofferedTimes, allowedMinutes,
-  partOfDay, renderOffer, isAffirmative, claimsBooking, availabilityText, dayLabelFor,
+  partOfDay, renderOffer, isAffirmative, isYesWithExtra, claimsBooking, availabilityText, dayLabelFor,
+  slotsMentioned, dropThinkingAloud, findUnofferedDays,
   hhmm, toMin, norm,
 };
