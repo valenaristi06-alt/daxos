@@ -47,6 +47,19 @@ const HELP_TEXT = [
 const OFF_TOPIC_TEXT = 'Eso no lo puedo hacer: este chat es solo para tu agenda. Puedo agendar, mover o cancelar turnos, decirte qué tenés un día, qué horarios libres hay, bloquear horarios y cambiar el horario de un día.';
 const WEEKLY_HOURS_TEXT = 'Desde acá cambio el horario de un día puntual (por ejemplo: «el 31 atiendo de 9 a 17»). El horario de todas las semanas se cambia en Configuración → Horarios.';
 const MODEL_ERROR_TEXT = 'Ahora no pude leer tu mensaje. Probá de nuevo en un ratito, o cargalo con «+ Agregar turno».';
+
+// Una página de la agenda que quedó abierta desde antes de una actualización no sabe guardar las
+// tarjetas nuevas (pasó el 28/12: tarjeta de horario → "no se pudo guardar: no hay conexión").
+// La página dice qué tarjetas sabe guardar (`caps`); si no sabe la que tocaría, en vez de la
+// tarjeta recibe el pedido de recargar. Las tarjetas de siempre (agendar, mover, cancelar,
+// bloquear) no piden nada: las entiende cualquier versión.
+const CARD_NEEDS = { hours: 'hours' };
+const RELOAD_TEXT = 'Para hacer eso desde acá, primero recargá esta página (tecla F5 o el botón de recargar) y escribilo de nuevo.';
+function replyForClient(reply, caps) {
+  const need = reply && reply.card ? CARD_NEEDS[reply.card.kind] : null;
+  if (!need) return reply;
+  return Array.isArray(caps) && caps.includes(need) ? reply : { text: RELOAD_TEXT };
+}
 const MORE_LATER = 'Cuando termines con este, escribime el siguiente.';
 
 // ── Fechas ───────────────────────────────────────────────────────────────────
@@ -852,4 +865,5 @@ module.exports = {
   handleMessage, respond, cleanReading, shortcut, readerSystem, readerUserMessage, READ_TOOL,
   checkOwnerTime, pickService, dateSaid, timeSaid, nameSaid, nameMatches, phonesIn, showPhone, normPhone, cleanName, titleCase,
   calendarText, dayText, hourSaid, dayHoursText, HELP_TEXT, OFF_TOPIC_TEXT, WEEKLY_HOURS_TEXT, MODEL_ERROR_TEXT, MAX_MESSAGE_CHARS, ACTIONS,
+  replyForClient, CARD_NEEDS, RELOAD_TEXT,
 };

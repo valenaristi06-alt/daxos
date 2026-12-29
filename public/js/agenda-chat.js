@@ -7,6 +7,9 @@
 (function () {
   const STORE = 'daxos_agenda_chat_v1';      // conversación (se borra al cerrar la pestaña)
   const HIDDEN = 'daxos_agenda_chat_hidden';  // si el dueño lo ocultó
+  // Tarjetas nuevas que esta versión de la página sabe guardar. Se le avisa al servidor para que
+  // a una página vieja (abierta desde antes de una actualización) no le mande una que no entiende.
+  const CAPS = ['hours'];
   const MAX_KEEP = 40;
 
   // "Sí" o "no" escritos con una tarjeta abierta: se resuelven acá, sin gastar una lectura.
@@ -167,7 +170,7 @@
     try {
       const r = await fetch('/api/agenda/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, history }),
+        body: JSON.stringify({ message: text, history, caps: CAPS }),
       });
       const d = await r.json().catch(() => ({}));
       reply = r.ok && d.reply && d.reply.text
@@ -202,13 +205,14 @@
     busy = true;
     render();
     const json = (method, url, body) => fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-    let res = null, d = {};
+    let res = null, d = {}, unknown = false;
     try {
       if (c.kind === 'create') res = await json('POST', '/api/agenda/appointments', p);
       else if (c.kind === 'move') res = await json('PATCH', `/api/agenda/appointments/${Number(p.aptId)}/reschedule`, { date: p.date, time: p.time });
       else if (c.kind === 'cancel') res = await json('PATCH', `/api/agenda/appointments/${Number(p.aptId)}/cancel`, {});
       else if (c.kind === 'block') res = await json('POST', '/api/agenda/blocks', { date: p.date, from: p.from, to: p.to, reason: p.reason });
       else if (c.kind === 'hours') res = await json('POST', '/api/agenda/day-hours', p.reset ? { date: p.date, reset: true } : { date: p.date, intervals: p.intervals });
+      else unknown = true;   // una tarjeta que esta versión de la página no conoce
       d = res ? await res.json().catch(() => ({})) : {};
     } catch (_) { res = null; }
     busy = false;
@@ -216,7 +220,8 @@
     if (!res || !res.ok) {
       m.cardState = 'failed';
       boundary = log.length;
-      push({ role: 'bot', text: res ? `No se pudo guardar: ${d.error || 'probá de nuevo.'}` : 'No se pudo guardar: no hay conexión. Probá de nuevo.' });
+      push({ role: 'bot', text: unknown ? 'No se pudo guardar: esta página quedó vieja. Recargala (tecla F5) y escribilo de nuevo.'
+        : res ? `No se pudo guardar: ${d.error || 'probá de nuevo.'}` : 'No se pudo guardar: no hay conexión. Probá de nuevo.' });
       boundary = log.length;
       save();
       return;

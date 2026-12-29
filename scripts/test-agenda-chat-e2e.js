@@ -195,6 +195,13 @@ function startModel() {
   ok('horas al revés o día pasado → no guarda y explica', badBody.status === 400 && /después/.test(badBody.body.error || '') && pastDay.status === 400 && /ya pasó/.test(pastDay.body.error || ''), JSON.stringify([badBody.body, pastDay.body]));
   ok('antes del cambio ese día se atiende hasta las 18', (await slotTimes()).includes('17:30') && !(await slotTimes()).includes('19:30'), (await slotTimes()).slice(-4).join(','));
 
+  // Página vieja: la que quedó abierta desde antes de la actualización no manda `caps`.
+  const oldPage = await req('POST', '/api/agenda/chat', { message: `El ${TOMORROW.slice(8)}/${TOMORROW.slice(5, 7)} atiendo de 9 a 20`, history: [] }, cookie);
+  ok('una página vieja pide cambiar el horario → no recibe tarjeta, se le pide recargar', oldPage.status === 200 && !oldPage.body.reply.card && /recargá esta página \(tecla F5/.test(oldPage.body.reply.text), JSON.stringify(oldPage.body).slice(0, 300));
+  const newPage = await req('POST', '/api/agenda/chat', { message: `El ${TOMORROW.slice(8)}/${TOMORROW.slice(5, 7)} atiendo de 9 a 20`, history: [], caps: ['hours'] }, cookie);
+  ok('la página al día recibe la tarjeta de horario', newPage.status === 200 && !!newPage.body.reply.card && newPage.body.reply.card.kind === 'hours', JSON.stringify(newPage.body).slice(0, 300));
+  ok('todavía no se guardó nada (las dos fueron solo lecturas)', (await slotTimes()).includes('17:30') && !(await slotTimes()).includes('19:30'));
+
   await page.click('#achat-clear');
   await page.click('.achat-chip[data-fill="Cambiá el horario del "]');
   ok('el ejemplo deja escrito el comienzo del pedido', (await page.inputValue('#achat-input')) === 'Cambiá el horario del ');

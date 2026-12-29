@@ -453,6 +453,13 @@ const optSends = (r) => (r.options || []).map((o) => o.send);
     const props = chat.READ_TOOL.input_schema.properties;
     ok('el lector conoce el pedido y sus datos', /- horario_dia: cambiar el horario de atención de UN día puntual/.test(sys) && chat.READ_TOOL.input_schema.properties.accion.enum.includes('horario_dia')
       && ['hora2', 'hora2_hasta', 'horario_normal', 'todas_las_semanas'].every((k) => props[k]));
+    // Página vieja (abierta desde antes de una actualización): no recibe tarjetas que no sabe guardar.
+    const hoursCard = { text: 'Revisá y confirmá:', card: { kind: 'hours', payload: { date: '2027-01-07', intervals: [['10:00', '20:15']] } } };
+    ok('página al día (avisa que sabe "hours") → recibe la tarjeta de horario tal cual', chat.replyForClient(hoursCard, ['hours']) === hoursCard);
+    ok('página vieja (no avisa nada) → en vez de la tarjeta, le pide recargar', [undefined, null, [], ['otra'], 'hours', { 0: 'hours' }].every((caps) => { const r = chat.replyForClient(hoursCard, caps); return !r.card && r.text === chat.RELOAD_TEXT; })
+      && /recargá esta página/.test(chat.RELOAD_TEXT) && /F5/.test(chat.RELOAD_TEXT));
+    ok('las tarjetas de siempre (agendar, mover, cancelar, bloquear) y los textos pasan igual en una página vieja', ['create', 'move', 'cancel', 'block'].every((kind) => { const r = { text: 'x', card: { kind } }; return chat.replyForClient(r, undefined) === r; })
+      && chat.replyForClient({ text: 'hola' }) .text === 'hola' && chat.replyForClient(null) === null);
     ok('las horas cuentan solo si están escritas', chat.hourSaid('17:00', ['el 31 de 9 a 17']) && chat.hourSaid('09:00', ['el 15 a las 9']) && !chat.hourSaid('15:00', ['el 15 a las 9'])
       && !chat.hourSaid('12:00', ['28/12 a 14']) && chat.hourSaid('20:30', ['10 a 13 y 15 a 20:30']) && !chat.hourSaid('17:00', ['el 31 abrí más horas']));
   }

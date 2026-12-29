@@ -2455,7 +2455,7 @@ app.post('/api/agenda/chat', requireAuth, rateLimitWith(30, 5 * 60 * 1000, req =
     });
     const u = r.usage || {};
     console.log(`[agenda-chat] biz=${biz.id} accion=${r.accion || '-'} modelo=${r.model || '-'} in=${u.input_tokens ?? 0} out=${u.output_tokens ?? 0}${r.error ? ' lectura=fallo' : ''}`);
-    res.json({ reply: r.reply });
+    res.json({ reply: agendaChat.replyForClient(r.reply, req.body?.caps) });
   } catch (err) {
     logError('agenda-chat', { message: err.message, stack: err.stack || '' });
     res.json({ reply: { text: agendaChat.MODEL_ERROR_TEXT } });
