@@ -418,6 +418,18 @@ async function handleReply({ business, conversation, customerPhone, userText, re
     }
   }
 
+  // Is this turn about an appointment? The customer asks for one, names a day or a time, answers
+  // the code's question, or the assistant was offering times a moment ago (within 3 hours; an old
+  // message with a time in it does not count).
+  const turnIsAboutBooking = () => {
+    if (action || pc) return true;
+    if (asksForAppointment(userText) || auto.parseTimes(userText).length > 0 || auto.parseDays(userText, todayStr).dates.size > 0) return true;
+    const prev = [...msgs].reverse().find((m) => m.role === 'assistant');
+    if (!prev || !auto.parseTimes(prev.content).length) return false;
+    const at = prev.created_at ? Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(prev.created_at) ? prev.created_at : String(prev.created_at).replace(' ', 'T') + 'Z') : NaN;
+    return !Number.isFinite(at) || (nowMs - at) <= 3 * 60 * 60 * 1000;
+  };
+
   const unavailableReply = (reason, duration, date, excludeAptId = null) => {
     const sameDay = offerFor(duration, new Set([date]), excludeAptId);
     const offer = sameDay || offerFor(duration, null, excludeAptId);
@@ -661,7 +673,15 @@ async function handleReply({ business, conversation, customerPhone, userText, re
     }
     const aptTimes = upcoming.map(([, a]) => agenda.utcIsoToMvdHHMM(a.starts_at));
     const describesOwnApt = aptTimes.some((t) => out.includes(t));
-    if (auto.claimsBooking(out) && !describesOwnApt) {
+    if (auto.claimsBooking(out) && !describesOwnApt && !turnIsAboutBooking()) {
+      // The customer only said "Holiii" (or thanks, or anything that is not about an appointment)
+      // and the model wrote that something is booked. "Todavía no te reservé nada…" plus a list
+      // of times would be out of place: the false sentence is dropped and the rest goes out.
+      const kept = auto.dropClaims(out);
+      db.logError('agenda-guard', { message: `rule=claim_dropped biz=${business.id} conv=${conversation.id} chars=${out.length}->${kept.length}`, stack: '' });
+      events.push('guard:claim_dropped');
+      out = kept.replace(/[^\p{L}]/gu, '').length >= 4 ? kept : '¿En qué te puedo ayudar? 😊';
+    } else if (auto.claimsBooking(out) && !describesOwnApt) {
       const offer = anyOffer();
       db.logError('agenda-guard', { message: `rule=claim biz=${business.id} conv=${conversation.id} chars=${out.length}`, stack: '' });
       events.push('guard:claim');

@@ -416,6 +416,33 @@ const times = (t) => auto.parseTimes(t).map((m) => m.options.map(auto.hhmm).join
     ok('en la conversación: al cliente le llega solo la respuesta final', r.events.includes('guard:thinking_aloud') && r.reply === 'El último disponible es a las 16:30.\n\n¿Te queda bien 16:30?', r.reply);
   }
 
+  // ── H. Un saludo no recibe "Todavía no te reservé nada" ───────────────────────
+  console.log('\n--- H. A un saludo no se le contesta "Todavía no te reservé nada" ---');
+  {
+    const w = dayWord(D1);
+    const old = (min) => new Date(Date.now() - min * 60000).toISOString().slice(0, 19).replace('T', ' ');
+    let biz = makeBusiness({ autoConfirm: 1 });
+    // La última vez que se escribieron fue hace semanas, con una hora en el mensaje.
+    let c = newConv(biz, [{ role: 'assistant', content: 'Hola, para confirmar tu asistencia mañana 16.30 hs, gracias', created_at: old(60 * 24 * 20) }, { role: 'user', content: 'Sii gracias', created_at: old(60 * 24 * 20) }]);
+    let r = await turn(biz, c, 'Holiiiii', 'Hola! 😊 Tu turno quedó confirmado para mañana a las 16:30. ¿Necesitás algo más?');
+    ok('saluda y el modelo dice que hay algo reservado → no sale "Todavía no te reservé nada" ni una lista de horarios', r.events.includes('guard:claim_dropped') && !/Todavía no te reservé/.test(r.reply) && !/Tengo:/.test(r.reply), r.reply);
+    ok('la frase falsa no sale; el saludo y la pregunta sí', !/quedó confirmado/.test(r.reply) && /^Hola!/.test(r.reply) && /¿Necesitás algo más\?/.test(r.reply), r.reply);
+    ok('no se reservó nada', confirmedCount(biz.id) === 0 && pendingCount(biz.id) === 0);
+    c = newConv(biz);
+    r = await turn(biz, c, 'gracias!', 'De nada! Ya quedó agendado.');
+    ok('"gracias" → queda solo "De nada!"', r.reply === 'De nada!', r.reply);
+    c = newConv(biz);
+    r = await turn(biz, c, 'hola', 'Tu turno quedó confirmado.');
+    ok('si no queda nada para decir → una pregunta corta', r.reply === '¿En qué te puedo ayudar? 😊', r.reply);
+    // Cuando sí están hablando de un turno, sigue como antes.
+    c = newConv(biz);
+    r = await turn(biz, c, `dale, el ${w} a las 10`, `Listo, te agendé el ${w} a las 10:00.`);
+    ok('pidió día y hora y el modelo dice "te agendé" sin anotarlo → "Todavía no te reservé nada…" (como antes)', r.events.includes('guard:claim') && /Todavía no te reservé nada/.test(r.reply) && confirmedCount(biz.id) === 0, r.reply);
+    c = newConv(biz, [{ role: 'assistant', content: `El ${w} ${ddmm(D1)} tengo a las 10:00 o 10:30. ¿Cuál preferís?`, created_at: old(2) }]);
+    r = await turn(biz, c, 'buenísimo', 'Listo, ya quedó reservado 😊');
+    ok('le estaban ofreciendo horarios hace 2 minutos → también como antes', r.events.includes('guard:claim') && /Todavía no te reservé nada/.test(r.reply), r.reply);
+  }
+
   // ── F. De punta a punta ───────────────────────────────────────────────────────
   console.log('\n--- F. Con el servidor: qué se manda, qué se guarda, qué se calla ---');
   raw.close();

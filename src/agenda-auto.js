@@ -458,6 +458,13 @@ function claimsBooking(text) {
   return sentences.some((sn) => CLAIM_RE.test(sn) && !/\?\s*$/.test(sn.trim()) && !/\b(no|todavia|aun|si queres|cuando|apenas|una vez que)\b/.test(sn));
 }
 
+// The same reply without the sentences that claim a booking.
+function dropClaims(text) {
+  return String(text || '').split(/(?<=[.!?\n])/)
+    .filter((sn) => { const n = norm(sn); return !(CLAIM_RE.test(n) && !/\?\s*$/.test(n.trim()) && !/\b(no|todavia|aun|si queres|cuando|apenas|una vez que)\b/.test(n)); })
+    .join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 // ── Prompt block ────────────────────────────────────────────────────────────────
 
 /**
@@ -480,6 +487,6 @@ function dayLabelFor(date) { return formatDayLabel(date); }
 module.exports = {
   parseTimes, parseDays, groundSlotChoice, timesOfferedOn, findUnofferedTimes, allowedMinutes,
   partOfDay, renderOffer, isAffirmative, isYesWithExtra, claimsBooking, availabilityText, dayLabelFor,
-  slotsMentioned, dropThinkingAloud, findUnofferedDays,
+  slotsMentioned, dropThinkingAloud, findUnofferedDays, dropClaims,
   hhmm, toMin, norm,
 };
