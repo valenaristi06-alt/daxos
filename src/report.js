@@ -13,6 +13,9 @@
  *    que el asistente contestó en menos de 10 minutos. Usa el horario cargado HOY (y los días
  *    especiales): si el horario cambió en el medio, es una aproximación. Sin horario cargado, no
  *    se muestra.
+ *  - Por hora y por día: mensajes de clientes según la hora en que llegaron (separados en "con
+ *    el negocio abierto" y "con el negocio cerrado") y conversaciones de cada día del mes. Son
+ *    para los gráficos del informe.
  *  - Agenda: turnos cuya fecha cae en el mes. "Por WhatsApp" = nacieron en una conversación (los
  *    agendó el asistente o los pidió el cliente por chat); "a mano" = los cargó el equipo.
  *    Un turno movido no cuenta como cancelado.
@@ -77,18 +80,56 @@ function countOutOfHours(business, customerTimes, aiTimes) {
   return answered.size;
 }
 
-function assistantNumbers(business, b, deps) {
+// Mensajes de clientes por hora del día (0 a 23, hora de Uruguay), separados según si el negocio
+// estaba abierto o cerrado en ese momento. Sin horario cargado, todo cuenta como "abierto".
+function messagesByHour(business, customerTimes, hoursKnown) {
+  const out = Array.from({ length: 24 }, (_, h) => ({ hour: h, open: 0, closed: 0 }));
+  for (const m of customerTimes) {
+    const t = toMs(m.created_at);
+    if (!Number.isFinite(t)) continue;
+    const h = new Date(t - UY_OFFSET_MS).getUTCHours();
+    if (hoursKnown && isOutsideHours(business, t)) out[h].closed++; else out[h].open++;
+  }
+  return out;
+}
+// Conversaciones de cada día del mes (clientes distintos que escribieron ese día).
+function conversationsByDay(month, customerTimes) {
+  const [y, mo] = month.split('-').map(Number);
+  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const sets = new Map();
+  for (const m of customerTimes) {
+    const t = toMs(m.created_at);
+    if (!Number.isFinite(t)) continue;
+    const date = new Date(t - UY_OFFSET_MS).toISOString().slice(0, 10);
+    if (!sets.has(date)) sets.set(date, new Set());
+    sets.get(date).add(m.conversation_id);
+  }
+  return Array.from({ length: days }, (_, i) => {
+    const date = `${month}-${String(i + 1).padStart(2, '0')}`;
+    return { date, count: sets.has(date) ? sets.get(date).size : 0 };
+  });
+}
+
+// `charts`: además de los números, trae los datos de los gráficos (solo para el mes que se muestra).
+function assistantNumbers(business, month, b, deps, charts) {
   const s = deps.getReportMessageStats(business.id, b.fromSql, b.toSql);
+  const hoursKnown = hasWeeklyHours(business);
+  const customerTimes = hoursKnown || charts ? deps.getReportCustomerMessageTimes(business.id, b.fromSql, b.toSql) : [];
   let outOfHours = null;
-  if (hasWeeklyHours(business)) {
-    outOfHours = countOutOfHours(business,
-      deps.getReportCustomerMessageTimes(business.id, b.fromSql, b.toSql),
+  if (hoursKnown) {
+    outOfHours = countOutOfHours(business, customerTimes,
       deps.getReportAiReplyTimes(business.id, b.fromSql, sqlTime(b.toMs + ANSWER_WINDOW_MS)));
   }
-  return {
+  const out = {
     conversations: s.conversations, new_contacts: s.newContacts, customer_messages: s.customerMessages,
     ai_replies: s.aiReplies, out_of_hours: outOfHours, avg_reply_seconds: s.avgReplySeconds,
   };
+  if (charts) {
+    out.hours_known = hoursKnown;
+    out.by_hour = messagesByHour(business, customerTimes, hoursKnown);
+    out.by_day = conversationsByDay(month, customerTimes);
+  }
+  return out;
 }
 
 function agendaNumbers(business, b, deps, nowMs) {
@@ -143,19 +184,20 @@ function buildMonthlyReport({ business, month, nowMs = Date.now(), deps }) {
     month: m, label: monthLabel(m), month_name: monthName(m), is_current: m === current,
     prev_month: m > firstMonth ? addMonths(m, -1) : null,
     next_month: m < current ? addMonths(m, 1) : null,
-    assistant: assistantNumbers(business, b, deps),
+    assistant: assistantNumbers(business, m, b, deps, true),
     agenda: agendaNumbers(business, b, deps, nowMs),
     previous: null,
   };
   if (out.is_current) {
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(new Date(nowMs));
     out.through = `${DOW[agenda.getMvdDow(today)]} ${today.slice(8, 10)}/${today.slice(5, 7)}`;
+    out.today = today;
   }
   if (out.prev_month) {
     const pb = monthBounds(out.prev_month);
     out.previous = {
       month: out.prev_month, month_name: monthName(out.prev_month),
-      assistant: assistantNumbers(business, pb, deps),
+      assistant: assistantNumbers(business, out.prev_month, pb, deps, false),
       agenda: agendaNumbers(business, pb, deps, nowMs),
     };
   }
@@ -163,4 +205,4 @@ function buildMonthlyReport({ business, month, nowMs = Date.now(), deps }) {
   return out;
 }
 
-module.exports = { buildMonthlyReport, monthBounds, monthOf, addMonths, monthLabel, countOutOfHours, isOutsideHours, hasWeeklyHours };
+module.exports = { buildMonthlyReport, monthBounds, monthOf, addMonths, monthLabel, countOutOfHours, isOutsideHours, hasWeeklyHours, messagesByHour, conversationsByDay };

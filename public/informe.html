@@ -10,47 +10,252 @@
   <link rel="stylesheet" href="/dashboard.css" />
   <script src="/toast.js"></script>
   <style>
-    /* Informe mensual: qué hizo el asistente y qué pasó en la agenda. Usa los colores y las
-       letras del panel (pantalla oscura y clara). Los números van con su palabra al lado. */
-    .inf { max-width: 880px; }
-    /* Números parejos (no los "de texto" que suben y bajan): se leen mejor como cifras. */
-    .inf .inicio-headline, .inf-lead, .inf-fig dd { font-variant-numeric: lining-nums tabular-nums; font-feature-settings: "lnum" 1, "tnum" 1; }
-    .inf-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
-    .inf-top .inicio-headline { margin-bottom: 0; }
-    .inf-nav { display: flex; gap: 8px; }
-    .inf-btn { min-height: 40px; padding: 8px 14px; border: 1px solid var(--border-2); border-radius: 8px; background: transparent; color: var(--text); font-family: var(--sans); font-size: 14px; cursor: pointer; }
+    /* Informe mensual. Una sola hoja que entra en la pantalla, sin bajar, en dos zonas:
+       a la izquierda lo que hizo el asistente, a la derecha la agenda.
+       Orden: cada bloque se lee igual, de arriba a abajo (de qué es, el número, el mes anterior),
+       con los mismos espacios en toda la hoja (--pad dentro de cada bloque, --gap entre grupos).
+       El naranja de Daxos se usa para una sola cosa: lo que el asistente hizo cuando el dueño no
+       estaba (negocio cerrado, turnos que entraron por WhatsApp). Lo demás va en gris.
+       Colores de los gráficos comprobados para daltonismo y contraste en las dos pantallas. */
+    .inf, .inf-tip { --viz-assistant: #C45C1A; --viz-rest: #6f6f6f; --viz-grid: var(--border-2); }
+    :root[data-theme="light"] .inf, :root[data-theme="light"] .inf-tip { --viz-assistant: #b5531a; --viz-rest: #948d83; }
+    .inf { --pad: 24px; --gap: 22px; max-width: 1640px; }
+    .inf :where(ul, ol) { list-style: none; }
+    .inf-num { font-family: var(--serif); font-weight: 400; font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; color: var(--text); }
+    .inf-label { font-size: 14px; line-height: 1.35; color: var(--text-3); }
+    .inf-prev { display: block; font-size: 13px; line-height: 1.4; color: var(--muted-2); }
+    .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; flex: none; }
+    .sw--assistant { background: var(--viz-assistant); }
+    .sw--rest { background: var(--viz-rest); }
+
+    /* ── Cabecera: título a la izquierda; meses, "cómo se cuenta" e imprimir a la derecha ── */
+    .inf-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 18px; }
+    .inf-head .page-terminal { margin-bottom: 6px; }
+    .inf-title { font-family: var(--serif); font-weight: 400; font-size: clamp(26px, 2.6vw, 34px); line-height: 1.15; color: var(--text); font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; }
+    .inf-note { font-size: 13px; line-height: 1.4; color: var(--muted-2); margin-top: 6px; }
+    .inf-note:empty { display: none; }
+    .inf-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: relative; }
+    .inf-btn { min-height: 38px; padding: 7px 14px; border: 1px solid var(--border-2); border-radius: 8px; background: var(--surface); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.2; cursor: pointer; white-space: nowrap; }
     .inf-btn:hover:not(:disabled) { border-color: var(--accent); }
-    .inf-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .inf-btn:disabled { opacity: .35; cursor: default; }
-    .inf-note { font-size: 13px; color: var(--muted-2); margin: 0 0 22px; min-height: 1.2em; }
-    .inf-lead { font-family: var(--serif); font-size: clamp(19px, 3.4vw, 26px); line-height: 1.4; color: var(--text); margin: 0 0 34px; max-width: 34em; }
-    .inf-section { margin-bottom: 38px; }
-    .inf-section h2 { font-family: var(--sans); font-size: 16px; font-weight: 600; color: var(--text); margin: 0 0 4px; }
-    .inf-section .inf-sub { font-size: 13px; color: var(--muted-2); margin: 0 0 6px; }
-    .inf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); column-gap: 28px; margin: 0; }
-    .inf-fig { padding: 18px 0 16px; border-top: 1px solid var(--border-2); }
-    .inf-fig dd { margin: 0; font-family: var(--serif); font-size: 38px; line-height: 1.1; color: var(--text); }
-    .inf-fig dd small { font-family: var(--sans); font-size: 15px; color: var(--muted-2); margin-left: 4px; }
-    .inf-fig dt { font-size: 15px; color: var(--text); margin-top: 6px; line-height: 1.35; }
-    .inf-fig .inf-hint { display: block; font-size: 13px; color: var(--muted-2); margin-top: 3px; line-height: 1.4; }
-    .inf-fig .inf-prev { display: block; font-size: 13px; color: var(--muted-2); margin-top: 8px; }
-    .inf-list { list-style: none; margin: 0; padding: 0; max-width: 460px; }
-    .inf-list li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--border-2); font-size: 15px; color: var(--text); }
-    .inf-list li span:last-child { font-variant-numeric: tabular-nums; color: var(--muted-2); white-space: nowrap; }
-    .inf-empty { font-size: 15px; color: var(--muted-2); line-height: 1.6; max-width: 34em; }
-    .inf-how { margin-top: 8px; font-size: 14px; color: var(--muted-2); max-width: 44em; }
-    .inf-how summary { cursor: pointer; color: var(--text); padding: 8px 0; }
-    .inf-how ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.6; }
-    .inf-print { background: none; border: 0; padding: 8px 0; color: var(--accent); font-family: var(--sans); font-size: 14px; cursor: pointer; text-decoration: underline; }
-    @media (max-width: 640px) {
-      .inf-grid { grid-template-columns: 1fr 1fr; column-gap: 18px; }
-      .inf-fig dd { font-size: 32px; }
-      .inf-nav { width: 100%; }
-      .inf-btn { flex: 1; }
+    .inf-btn:focus-visible, .inf-tab:focus-visible, .inf-bar:focus-visible, .inf-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .inf-btn[aria-expanded="true"] { border-color: var(--accent); }
+    .inf-btn--quiet { background: transparent; }
+    .inf-month:disabled { display: none; }   /* si no hay mes para ir, el botón no aparece */
+    .inf-wide { display: none; }
+    /* "Cómo se cuenta": se abre debajo del botón, arriba a la derecha, sin mover la hoja. */
+    .inf-how { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: min(440px, calc(100vw - 32px)); padding: 18px 20px 10px; background: var(--surface-3); border: 1px solid var(--border-3); border-radius: 12px; box-shadow: 0 14px 40px var(--shadow); }
+    .inf-how[hidden] { display: none; }
+    .inf-how h2 { font-family: var(--sans); font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
+    .inf-how li { font-size: 14px; line-height: 1.5; color: var(--text-3); padding: 9px 0; border-top: 1px solid var(--border-2); }
+    .inf-how li b { color: var(--text); font-weight: 600; }
+
+    /* ── La hoja ── */
+    .inf-sheet { background: var(--surface); border: 1px solid var(--border-2); border-radius: 12px; overflow: hidden; }
+    .inf-area { min-width: 0; }
+    .inf-area-t { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted-2); padding: 13px var(--pad) 12px; border-bottom: 1px solid var(--border-2); }
+    .inf-cell, .inf-group { min-width: 0; padding: var(--pad); }
+
+    /* La cifra del mes */
+    .inf-hero { display: flex; flex-direction: column; box-shadow: inset 3px 0 0 var(--accent); }
+    .inf-hero-num { font-size: calc(clamp(56px, 11vh, 104px) * var(--k, 1)); line-height: 1; margin: 10px 0 10px; letter-spacing: -0.01em; white-space: nowrap; }
+    .inf-hero-post { font-size: 15px; line-height: 1.35; color: var(--text); }
+    .inf-hero .inf-prev { margin-top: 6px; }
+    .inf-spark-wrap { margin-top: auto; padding-top: var(--gap); }
+    .inf-spark { display: flex; align-items: flex-end; gap: 2px; height: clamp(34px, 14vh, 140px); }
+    .inf-day { flex: 1; max-width: 8px; min-width: 2px; padding: 0; border: 0; background: var(--viz-rest); border-radius: 2px 2px 0 0; cursor: default; }
+    .inf-day.is-zero { background: var(--viz-grid); }
+    .inf-cap { font-size: 12.5px; line-height: 1.3; color: var(--muted-2); margin-top: 8px; }
+
+    /* A qué hora escriben */
+    .inf-hours { display: flex; flex-direction: column; }
+    .inf-fig-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px 16px; flex-wrap: wrap; }
+    .inf-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; margin: 8px 0 6px; font-size: 15px; color: var(--text); }
+    .inf-big .inf-num { font-size: clamp(34px, 5.6vh, 48px); line-height: 1.05; }
+    .inf-take-sub { font-size: 14px; line-height: 1.45; color: var(--muted-2); margin-top: 8px; max-width: 34em; }
+    .inf-take-sub a { color: var(--accent); }
+    .inf-legend { display: grid; gap: 7px; font-size: 13px; line-height: 1.3; color: var(--text-3); }
+    .inf-legend li { display: flex; align-items: center; }
+    .inf-legend li:first-child { color: var(--muted-2); }
+    .inf-plot { position: relative; flex: 1 1 auto; min-height: 96px; margin-top: calc(var(--gap) + 6px); }
+    .inf-ygrid { position: absolute; inset: 0 0 0 30px; }
+    .inf-ygrid span { position: absolute; left: 0; right: 0; border-top: 1px solid var(--viz-grid); }
+    .inf-ygrid span i { position: absolute; right: 100%; top: -8px; padding-right: 8px; font-style: normal; font-size: 11px; line-height: 16px; color: var(--muted-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .inf-bars { position: absolute; inset: 0 0 0 30px; display: flex; align-items: flex-end; }
+    .inf-bar { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; cursor: default; position: relative; }
+    .inf-bar .seg { display: block; width: min(24px, 62%); min-height: 2px; }
+    .inf-bar .seg--closed { background: var(--viz-assistant); }
+    .inf-bar .seg--open { background: var(--viz-rest); }
+    .inf-bar .seg:first-of-type { border-radius: 4px 4px 0 0; }
+    .inf-bar:hover .seg, .inf-bar:focus-visible .seg { filter: brightness(1.25); }
+    .inf-bar .peak { position: absolute; left: 50%; transform: translateX(-50%); font-size: 11px; line-height: 14px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+    .inf-xaxis { display: flex; padding-left: 30px; margin-top: 8px; font-size: 11px; line-height: 14px; color: var(--muted-2); font-variant-numeric: tabular-nums; }
+    .inf-xaxis span { flex: 1 1 0; width: 0; min-width: 0; white-space: nowrap; display: flex; justify-content: center; }
+
+    /* Los otros números del asistente */
+    .inf-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border-2); }
+    .inf-tile { padding: 20px var(--pad); min-width: 0; display: grid; grid-template-rows: 1fr auto; }
+    .inf-tile + .inf-tile { border-left: 1px solid var(--border-2); }
+    .inf-tile .inf-num { display: flex; align-items: baseline; gap: 7px; font-size: clamp(28px, 4.6vh, 38px); line-height: 1.1; margin: 8px 0 6px; }
+    .inf-tile .inf-num small { font-family: var(--sans); font-size: 14px; color: var(--text-3); }
+
+    /* La agenda: tres grupos, uno abajo del otro */
+    .inf-group + .inf-group { border-top: 1px solid var(--border-2); }
+    .inf-total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 8px; }
+    .inf-total .inf-num { font-size: clamp(34px, 5.6vh, 48px); line-height: 1.05; }
+    .inf-seg { display: flex; gap: 2px; height: 8px; margin-top: 16px; }
+    .inf-seg span { display: block; min-width: 4px; border-radius: 999px; }
+    .inf-seg .seg--assistant { background: var(--viz-assistant); }
+    .inf-seg .seg--rest { background: var(--viz-rest); }
+    .inf-lines { display: grid; row-gap: 9px; margin-top: 16px; }
+    .inf-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: baseline; font-size: 14.5px; line-height: 1.35; color: var(--text-3); }
+    .inf-line .k { display: flex; align-items: center; min-width: 0; }
+    .inf-line .v { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .inf-strips { display: grid; row-gap: 6px; }
+    .inf-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 9px 14px; background: var(--surface-3); border-radius: 8px; font-size: 14.5px; line-height: 1.35; color: var(--text); }
+    .inf-strip small { display: block; font-size: 12.5px; color: var(--muted-2); }
+    .inf-strip .inf-num { font-size: 21px; line-height: 1.2; }
+    .inf-meter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .inf-meter-head span { font-size: 12.5px; color: var(--muted-2); }
+    .inf-meter { display: grid; row-gap: clamp(9px, 1.6vh, 15px); margin-top: 16px; }
+    .inf-meter li { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(30px, 1fr) 3ch; column-gap: 12px; align-items: center; font-size: 14.5px; line-height: 1.35; color: var(--text); }
+    .inf-meter .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inf-meter .track { height: 8px; }
+    .inf-meter .track span { display: block; height: 100%; min-width: 3px; background: var(--viz-rest); border-radius: 0 4px 4px 0; }
+    .inf-meter .val { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+    .inf-none { font-size: 14px; line-height: 1.45; color: var(--muted-2); margin-top: 12px; }
+
+    /* Sin datos */
+    .inf-empty { padding: clamp(28px, 8vh, 72px) clamp(18px, 4vw, 48px); max-width: 40em; }
+    .inf-empty p:first-child { font-family: var(--serif); font-size: clamp(20px, 2.6vw, 26px); line-height: 1.35; color: var(--text); margin-bottom: 10px; }
+    .inf-empty p { font-size: 15px; line-height: 1.6; color: var(--muted-2); }
+
+    /* Cartelito al pasar por una barra (o al llegar con el teclado) */
+    .inf-tip { position: fixed; z-index: 40; pointer-events: none; max-width: 240px; padding: 9px 11px; background: var(--surface-3); border: 1px solid var(--border-3); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); font-size: 13px; line-height: 1.45; color: var(--text-3); }
+    .inf-tip[hidden] { display: none; }
+    .inf-tip strong { display: block; font-size: 15px; font-weight: 600; color: var(--text); }
+    .inf-tip .row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .inf-tip .key { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+    /* Pestañas (solo en pantallas angostas, cuando hay agenda) */
+    .inf-tabs { display: none; }
+
+    /* ── Computadora: todo en una pantalla, sin bajar ──
+       La zona del asistente se estira para llenar la pantalla (crece el gráfico).
+       Si la ventana es muy chica y no entra, se puede bajar: nunca se corta un dato. */
+    @media (min-width: 1260px) {
+      .app-main.inf-main { height: 100dvh; min-height: 0; padding: clamp(16px, 3.2vh, 32px) clamp(24px, 2.6vw, 44px) clamp(16px, 3.2vh, 30px); overflow-y: auto; display: flex; flex-direction: column; }
+      .inf { flex: 1 0 auto; width: 100%; display: flex; flex-direction: column; }
+      .inf-sheet { flex: 1 0 auto; max-height: 880px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 29%, 400px); }
+      .inf-sheet.no-agenda { grid-template-columns: minmax(0, 1fr); }
+      .inf-sheet.no-agenda .inf-area-t { display: none; }
+      .inf-sheet.is-empty { display: block; }
+      .inf-area--asst { --cols: minmax(250px, 1fr) minmax(0, 1fr) minmax(0, 1fr); display: grid; grid-template-columns: var(--cols); grid-template-rows: auto minmax(min-content, 1fr) auto; }
+      .inf-area--asst > .inf-area-t { grid-column: 1 / -1; grid-row: 1; }
+      .inf-hero { grid-column: 1; grid-row: 2; border-right: 1px solid var(--border-2); }
+      .inf-hours { grid-column: 2 / -1; grid-row: 2; }
+      .inf-tiles { grid-column: 1 / -1; grid-row: 3; grid-template-columns: var(--cols); }
+      .inf-tile:last-child:nth-child(2) { grid-column: 2 / -1; }
+      .inf-area--agenda { display: flex; flex-direction: column; border-left: 1px solid var(--border-2); }
+      .inf-area--agenda .inf-group { flex: 1 1 auto; }
+    }
+    @media (min-width: 1320px) { .inf-wide { display: inline; } }
+    @media (min-width: 1400px) and (min-height: 940px) {   /* pantallas altas: un poco más de aire */
+      .inf { --pad: 28px; --gap: 26px; }
+      .inf-strip { padding: 12px 16px; }
+      .inf-strips { row-gap: 8px; }
+      .inf-lines { row-gap: 12px; }
+    }
+    @media (min-width: 1260px) and (max-width: 1359px) { .inf-legend { display: flex; flex-wrap: wrap; gap: 5px 16px; width: 100%; } .inf-legend li:first-child { flex-basis: 100%; } }
+    @media (min-width: 1260px) and (max-height: 859px) {
+      .inf { --pad: 20px; --gap: 16px; }
+      .inf-head { margin-bottom: 12px; }
+      .inf-head .page-terminal { display: none; }
+      .inf-title { font-size: 26px; }
+      .inf-area-t { padding: 10px var(--pad) 9px; }
+      .inf-tile { padding: 14px var(--pad); }
+      .inf-tile .inf-num { margin: 6px 0 4px; }
+      .inf-strip { padding: 7px 12px; }
+      .inf-seg, .inf-lines, .inf-meter { margin-top: 12px; }
+      .inf-lines { row-gap: 7px; }
+      .inf-meter { row-gap: 8px; }
+    }
+    @media (min-width: 1260px) and (max-height: 730px) {
+      .inf { --pad: 16px; --gap: 12px; }
+      .inf-meter li:nth-child(n+5) { display: none; }
+      .inf-btn { min-height: 34px; padding: 5px 12px; }
+      .inf-title { font-size: 24px; }
+      .inf-note { margin-top: 3px; }
+      .inf-hero-num { margin: 6px 0 6px; }
+      .inf-total { margin-top: 4px; }
+      .inf-strip { padding: 5px 12px; }
+      .inf-strip .inf-num { font-size: 19px; }
+      .inf-strips { row-gap: 5px; }
+      .inf-lines { row-gap: 5px; }
+      .inf-seg, .inf-lines, .inf-meter { margin-top: 10px; }
+      .inf-meter { row-gap: 6px; }
+      .inf-tile { padding: 12px var(--pad); }
+    }
+    @media (min-width: 1260px) and (max-height: 655px) {
+      .inf-meter li:nth-child(n+4) { display: none; }
+      .inf-cap { display: none; }
+      .inf-area-t { padding: 8px var(--pad) 7px; }
+      .inf-strip small { display: inline; margin-left: 8px; }
+    }
+
+    /* ── Celular y pantallas angostas: dos pestañas, una por zona ── */
+    @media (max-width: 1259px) {
+      .inf { --pad: 16px; --gap: 14px; }
+      .inf-head { display: block; margin-bottom: 12px; }
+      .inf-head .page-terminal { display: none; }
+      .inf-title { font-size: 23px; }
+      .inf-note { display: none; }
+      .inf-tools { margin-top: 10px; flex-wrap: nowrap; }
+      .inf-tools .inf-btn { flex: 1 1 auto; min-height: 38px; padding: 6px 8px; font-size: 13.5px; }
+      #inf-print { display: none; }
+      .inf-how { left: 0; right: 0; width: auto; }
+      .inf-area-t { display: none; }
+      .inf-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border-2); }
+      .inf-sheet.no-agenda .inf-tabs, .inf-sheet.is-empty .inf-tabs { display: none; }
+      .inf-tab { min-height: 42px; border: 0; background: transparent; color: var(--muted-2); font-family: var(--sans); font-size: 15px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+      .inf-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+      .inf-sheet[data-tab="agenda"] [data-panel="asistente"], .inf-sheet[data-tab="asistente"] [data-panel="agenda"] { display: none; }
+      .inf-hero { box-shadow: none; border-bottom: 1px solid var(--border-2); }
+      .inf-hero-main { display: flex; align-items: center; gap: 16px; margin-top: 4px; }
+      .inf-hero-num { font-size: calc(52px * var(--k, 1)); margin: 0; }
+      .inf-hero .inf-prev { margin-top: 2px; }
+      .inf-spark-wrap { display: none; }
+      .inf-fig-head { display: block; }
+      .inf-fig-head > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+      .inf-fig-head .inf-label { flex-basis: 100%; }
+      .inf-big { margin: 4px 0 0; }
+      .inf-big .inf-num { font-size: 36px; }
+      .inf-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; margin-top: 10px; }
+      .inf-legend li:first-child { flex-basis: 100%; }
+      .inf-plot { height: 86px; min-height: 0; flex: none; margin-top: 18px; }
+      .inf-xaxis .is-minor { visibility: hidden; }
+      .inf-tile { padding: 14px var(--pad); }
+      .inf-tile .inf-num { font-size: 28px; margin: 4px 0 2px; }
+      .inf-label { font-size: 13.5px; }
+      .inf-total .inf-num { font-size: 40px; }
+      .inf-strip { padding: 8px 12px; }
+      .inf-meter { row-gap: 10px; margin-top: 12px; }
+      .inf-seg, .inf-lines { margin-top: 12px; }
+    }
+    @media (max-width: 599px) {
+      /* Los tres números, en filas: el nombre a la izquierda y el número a la derecha. */
+      .inf-tiles { display: block; }
+      .inf-tile { grid-template-rows: auto auto; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label num" "prev num"; align-items: center; column-gap: 12px; padding: 10px var(--pad); }
+      .inf-tile + .inf-tile { border-left: 0; border-top: 1px solid var(--border-2); }
+      .inf-tile dt { grid-area: label; align-self: end; }
+      .inf-tile dd { display: contents; }
+      .inf-tile .inf-num { grid-area: num; font-size: 27px; margin: 0; }
+      .inf-tile .inf-prev { grid-area: prev; align-self: start; font-size: 12.5px; }
     }
     @media print {
-      .app-sidebar, .mobile-nav, .mobile-corner-logout, .inf-nav, .inf-print { display: none !important; }
-      .app-main { margin-left: 0 !important; padding: 0 !important; }
+      .app-sidebar, .mobile-nav, .mobile-corner-logout, .inf-tools, .inf-tip, .inf-tabs { display: none !important; }
+      .app-main.inf-main { margin-left: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
+      .inf-sheet [data-panel] { display: block !important; }
     }
   </style>
 </head>
@@ -112,27 +317,45 @@
     </div>
   </aside>
 
-  <main class="app-main" id="main-content">
+  <main class="app-main inf-main" id="main-content">
     <div class="inf">
-      <div class="inf-top">
-        <h1 class="inicio-headline" id="inf-title" aria-live="polite">Informe del mes</h1>
-        <div class="inf-nav">
-          <button type="button" class="inf-btn" id="inf-prev" disabled>Mes anterior</button>
-          <button type="button" class="inf-btn" id="inf-next" disabled>Mes siguiente</button>
+      <header class="inf-head">
+        <div>
+          <p class="page-terminal" id="inf-terminal">&gt; informe</p>
+          <h1 class="inf-title" id="inf-title" aria-live="polite">Informe del mes</h1>
+          <p class="inf-note" id="inf-note"></p>
         </div>
-      </div>
-      <p class="inf-note" id="inf-note"></p>
+        <div class="inf-tools">
+          <button type="button" class="inf-btn inf-month" id="inf-prev" disabled>Mes anterior</button>
+          <button type="button" class="inf-btn inf-month" id="inf-next" disabled>Mes siguiente</button>
+          <button type="button" class="inf-btn" id="inf-how-btn" aria-expanded="false" aria-controls="inf-how">¿Cómo se cuenta<span class="inf-wide"> cada número</span>?</button>
+          <button type="button" class="inf-btn inf-btn--quiet" id="inf-print">Imprimir</button>
+          <div class="inf-how" id="inf-how" role="dialog" aria-label="Cómo se cuenta cada número" hidden>
+            <h2>Cómo se cuenta cada número</h2>
+            <ul>
+              <li><b>Conversaciones:</b> clientes distintos que escribieron en el mes.</li>
+              <li><b>Respuestas que mandó:</b> las que escribió el asistente. Lo que contestás vos a mano no se cuenta.</li>
+              <li><b>Personas nuevas:</b> las que le escribieron por primera vez en ese mes.</li>
+              <li><b>Con tu negocio cerrado:</b> lo que llegó fuera del horario que tenés cargado hoy. Una conversación cuenta como contestada si el asistente respondió en menos de 10 minutos.</li>
+              <li><b>El gráfico de las horas:</b> cada barra son los mensajes de clientes que llegaron a esa hora, en todo el mes.</li>
+              <li><b>Tarda en contestar:</b> desde que el cliente escribe hasta que sale la respuesta, en promedio.</li>
+              <li><b>Turnos:</b> los que tienen fecha en ese mes. Un turno que se movió de día no cuenta como cancelado.</li>
+            </ul>
+          </div>
+        </div>
+      </header>
 
-      <div id="inf-body" aria-live="polite">
-        <div style="display:flex;flex-direction:column;gap:12px;max-width:520px" aria-hidden="true">
-          <div class="skeleton skeleton-line" style="width:90%;height:22px;border-radius:4px;"></div>
-          <div class="skeleton skeleton-line" style="width:60%;height:22px;border-radius:4px;"></div>
-          <div class="skeleton" style="height:90px;border-radius:8px;margin-top:14px;"></div>
+      <div class="inf-sheet" id="inf-sheet" aria-live="polite">
+        <div class="inf-empty" aria-hidden="true">
+          <div class="skeleton skeleton-line" style="width:70%;height:24px;border-radius:4px;margin-bottom:12px;"></div>
+          <div class="skeleton skeleton-line" style="width:45%;height:18px;border-radius:4px;"></div>
         </div>
       </div>
     </div>
   </main>
   </div><!-- /app-layout -->
+
+  <div class="inf-tip" id="inf-tip" role="status" hidden></div>
 
   <nav class="mobile-nav" aria-label="Navegación principal">
     <a href="/inicio.html" class="mobile-nav-item">
@@ -188,6 +411,8 @@
     const num = (n) => Number(n || 0).toLocaleString('es-UY');
     const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
     const plural = (n, one, many) => (Number(n) === 1 ? one : many);
+    const DOW = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     // 18 → "18 segundos"; 95 → "2 minutos"
     function seconds(s) {
       if (s == null) return null;
@@ -217,128 +442,286 @@
       if (b.agenda_plan_ok) ['nav-agenda-link', 'mobile-nav-agenda-link'].forEach((id) => { const x = $(id); if (x) x.style.display = ''; });
     }).catch(() => {});
 
-    // ── Informe ──
-    let current = null;   // lo último que se mostró
-    let loadGen = 0;
-
-    // Un número con su palabra, y abajo el del mes anterior.
-    function figure({ value, unit, label, hint, prev }) {
-      const wrap = el('div', 'inf-fig');
-      const dd = el('dd', null, value);
-      if (unit) dd.appendChild(el('small', null, unit));
-      const dt = el('dt', null, label);
-      if (hint) dt.appendChild(el('span', 'inf-hint', hint));
-      if (prev) dt.appendChild(el('span', 'inf-prev', prev));
-      wrap.append(dd, dt);
-      return wrap;
+    // ── Cartelito de los gráficos (al pasar el mouse, tocar o llegar con el teclado) ──
+    const tip = $('inf-tip');
+    function showTip(target, build) {
+      tip.replaceChildren();
+      build(tip);
+      tip.hidden = false;
+      // Se pone justo arriba de la barra (no arriba de todo el gráfico).
+      const mark = target.querySelector('.seg');
+      const r = target.getBoundingClientRect(), t = tip.getBoundingClientRect();
+      const topY = mark ? mark.getBoundingClientRect().top : r.bottom - 4;
+      let x = r.left + r.width / 2 - t.width / 2;
+      x = Math.max(8, Math.min(x, window.innerWidth - t.width - 8));
+      let y = topY - t.height - 8;
+      if (y < 8) y = r.bottom + 8;
+      tip.style.left = `${Math.round(x)}px`;
+      tip.style.top = `${Math.round(y)}px`;
     }
-    function section(title, sub) {
-      const s = el('section', 'inf-section');
-      s.appendChild(el('h2', null, title));
-      if (sub) s.appendChild(el('p', 'inf-sub', sub));
-      return s;
+    const hideTip = () => { tip.hidden = true; };
+    function withTip(node, build) {
+      node.addEventListener('pointerenter', () => showTip(node, build));
+      node.addEventListener('pointerleave', hideTip);
+      node.addEventListener('focus', () => showTip(node, build));
+      node.addEventListener('blur', hideTip);
+      node.addEventListener('click', () => showTip(node, build));
+    }
+    const tipRow = (cls, text) => { const r = el('span', 'row'); const k = el('i', 'key'); k.style.background = `var(${cls})`; r.append(k, document.createTextNode(text)); return r; };
+    window.addEventListener('scroll', hideTip, true);
+
+    // Tope "redondo" del eje, apenas por encima del valor más alto: se marcan 0, la mitad y el tope.
+    function niceMax(v) {
+      for (let p = 1; p < 1e9; p *= 10) for (const k of [2, 4, 6, 8, 10, 12, 16]) { if (k * p >= v) return k * p; }
+      return v;
+    }
+
+    // ── Informe ──
+    let current = null, loadGen = 0, tab = 'asistente';
+    const sheet = $('inf-sheet');
+    function setTab(t) {
+      tab = t;
+      sheet.dataset.tab = t;
+      sheet.querySelectorAll('.inf-tab').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === t ? 'true' : 'false'));
+      hideTip();
+    }
+    const prevNameOf = (d) => (d.previous ? cap(d.previous.month_name) : '');
+
+    // La cifra del mes, con las conversaciones de cada día.
+    function heroCell(d) {
+      const a = d.assistant;
+      const cell = el('div', 'inf-cell inf-hero');
+      cell.appendChild(el('p', 'inf-label', 'Conversaciones atendidas'));
+      const main = el('div', 'inf-hero-main'), txt = el('div');
+      const big = el('p', 'inf-hero-num inf-num', num(a.conversations));
+      // Con más de tres cifras ("1.293") la letra se achica para que entre en su lugar.
+      if (big.textContent.length > 3) big.style.setProperty('--k', big.textContent.length > 5 ? '0.6' : '0.76');
+      main.appendChild(big);
+      txt.appendChild(el('p', 'inf-hero-post', d.is_current ? `en lo que va de ${d.month_name}` : `en ${d.month_name}`));
+      if (d.previous) txt.appendChild(el('span', 'inf-prev', `${prevNameOf(d)}: ${num(d.previous.assistant.conversations)}`));
+      main.appendChild(txt);
+      cell.appendChild(main);
+      const days = d.is_current ? a.by_day.filter((x) => x.date <= d.today) : a.by_day;
+      if (days.length > 1) {
+        const wrap = el('div', 'inf-spark-wrap');
+        const sp = el('div', 'inf-spark');
+        const max = Math.max(...days.map((x) => x.count), 1);
+        days.forEach((x) => {
+          const b = el('button', 'inf-day' + (x.count === 0 ? ' is-zero' : ''));
+          b.type = 'button';
+          b.style.height = `${Math.max(6, (x.count / max) * 100)}%`;
+          const [yy, mm, dd] = x.date.split('-').map(Number);
+          const label = `${cap(DOW[new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay()])} ${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}`;
+          b.setAttribute('aria-label', `${label}: ${num(x.count)} ${plural(x.count, 'conversación', 'conversaciones')}`);
+          withTip(b, (t) => { t.appendChild(el('strong', null, `${num(x.count)} ${plural(x.count, 'conversación', 'conversaciones')}`)); t.appendChild(el('span', null, label + (d.is_current && x.date === d.today ? ' (hoy)' : ''))); });
+          sp.appendChild(b);
+        });
+        wrap.append(sp, el('p', 'inf-cap', 'Conversaciones por día'));
+        cell.appendChild(wrap);
+      }
+      return cell;
+    }
+
+    // Gráfico: a qué hora llegan los mensajes, separando negocio abierto y cerrado.
+    function hoursFigure(d) {
+      const a = d.assistant, known = !!a.hours_known;
+      const fig = el('figure', 'inf-cell inf-hours');
+      const head = el('figcaption', 'inf-fig-head');
+      const take = el('div');
+      if (known) {
+        take.appendChild(el('p', 'inf-label', 'Contestadas con tu negocio cerrado'));
+        const big = el('p', 'inf-big');
+        big.append(el('span', 'inf-num', num(a.out_of_hours)), document.createTextNode(plural(a.out_of_hours, 'conversación', 'conversaciones')));
+        take.appendChild(big);
+        if (d.previous && d.previous.assistant.out_of_hours != null) take.appendChild(el('span', 'inf-prev', `${prevNameOf(d)}: ${num(d.previous.assistant.out_of_hours)}`));
+      } else {
+        take.appendChild(el('p', 'inf-label', 'A qué hora te escriben'));
+        const sub = el('p', 'inf-take-sub');
+        const link = el('a', null, 'Configuración'); link.href = '/dashboard.html';
+        sub.append(document.createTextNode('Para ver cuánto contesta con tu negocio cerrado, cargá tu horario en '), link, document.createTextNode('.'));
+        take.appendChild(sub);
+      }
+      head.appendChild(take);
+      const lg = el('ul', 'inf-legend');
+      lg.appendChild(el('li', null, 'Mensajes de clientes, por hora'));
+      if (known) [['sw sw--rest', 'con tu negocio abierto'], ['sw sw--assistant', 'con tu negocio cerrado']].forEach(([c, t]) => { const li = el('li'); li.append(el('i', c), document.createTextNode(t)); lg.appendChild(li); });
+      head.appendChild(lg);
+      fig.appendChild(head);
+
+      const totals = a.by_hour.map((h) => h.open + h.closed);
+      const top = niceMax(Math.max(...totals, 1));
+      const peakIdx = totals.indexOf(Math.max(...totals));
+      const plot = el('div', 'inf-plot');
+      const grid = el('div', 'inf-ygrid');
+      [top, top / 2, 0].forEach((v) => { const g = el('span'); g.style.top = `${100 - (v / top) * 100}%`; g.appendChild(el('i', null, num(v))); grid.appendChild(g); });
+      const bars = el('div', 'inf-bars');
+      a.by_hour.forEach((h, i) => {
+        const total = h.open + h.closed;
+        const b = el('button', 'inf-bar');
+        b.type = 'button';
+        const range = `De ${h.hour} a ${h.hour + 1} h`;
+        b.setAttribute('aria-label', `${range}: ${num(total)} ${plural(total, 'mensaje', 'mensajes')}` + (known ? `, ${num(h.closed)} con tu negocio cerrado` : ''));
+        if (h.closed > 0) { const s = el('span', 'seg seg--closed'); s.style.height = `${(h.closed / top) * 100}%`; b.appendChild(s); }
+        if (h.open > 0) { const s = el('span', 'seg seg--open'); s.style.height = `${(h.open / top) * 100}%`; b.appendChild(s); }
+        if (i === peakIdx && total > 0) { const p = el('span', 'peak', num(total)); p.style.bottom = `calc(${(total / top) * 100}% + ${h.closed > 0 && h.open > 0 ? 5 : 3}px)`; b.appendChild(p); }
+        withTip(b, (t) => {
+          t.appendChild(el('strong', null, `${num(total)} ${plural(total, 'mensaje', 'mensajes')}`));
+          t.appendChild(el('span', null, range));
+          if (known && total > 0) { t.appendChild(tipRow('--viz-rest', `${num(h.open)} con tu negocio abierto`)); t.appendChild(tipRow('--viz-assistant', `${num(h.closed)} con tu negocio cerrado`)); }
+        });
+        bars.appendChild(b);
+      });
+      plot.append(grid, bars);
+      fig.appendChild(plot);
+      const xa = el('div', 'inf-xaxis');
+      xa.setAttribute('aria-hidden', 'true');
+      for (let h = 0; h < 24; h++) xa.appendChild(el('span', h % 6 === 0 ? null : 'is-minor', h % 3 === 0 ? `${h} h` : ''));
+      fig.appendChild(xa);
+
+      // Los mismos datos en una tabla, para quien usa lector de pantalla.
+      const hidden = el('div', 'sr-only');
+      const table = el('table');
+      table.appendChild(el('caption', null, 'Mensajes de clientes por hora del día'));
+      const hr = el('tr'); ['Hora', 'Con tu negocio abierto', 'Con tu negocio cerrado'].forEach((t) => hr.appendChild(el('th', null, t))); table.appendChild(hr);
+      a.by_hour.forEach((h) => { const tr = el('tr'); [`${h.hour} a ${h.hour + 1} h`, num(h.open), num(h.closed)].forEach((t) => tr.appendChild(el('td', null, t))); table.appendChild(tr); });
+      hidden.appendChild(table);
+      fig.appendChild(hidden);
+      return fig;
+    }
+
+    // Un número con su nombre arriba y el del mes anterior abajo.
+    function tile(label, value, unit, prev) {
+      const t = el('div', 'inf-tile');
+      t.appendChild(el('dt', 'inf-label', label));
+      const dd = el('dd'), n = el('span', 'inf-num', value);
+      if (unit) n.appendChild(el('small', null, unit));
+      dd.appendChild(n);
+      dd.appendChild(el('span', 'inf-prev', prev || '\u00a0'));   // siempre ocupa su renglón: los números quedan a la misma altura
+      t.appendChild(dd);
+      return t;
+    }
+
+    // La agenda: cuántos turnos, cómo llegaron, qué pasó con ellos y lo más pedido.
+    function agendaArea(d) {
+      const g = d.agenda, pg = d.previous ? d.previous.agenda : null;
+      const area = el('section', 'inf-area inf-area--agenda');
+      area.dataset.panel = 'agenda';
+      area.appendChild(el('h2', 'inf-area-t', 'Tu agenda'));
+
+      const g1 = el('div', 'inf-group');
+      g1.appendChild(el('p', 'inf-label', `Turnos de ${d.month_name}`));
+      const total = el('p', 'inf-total');
+      total.appendChild(el('span', 'inf-num', num(g.total)));
+      if (pg) total.appendChild(el('span', 'inf-prev', `${prevNameOf(d)}: ${num(pg.total)}`));
+      g1.appendChild(total);
+      if (g.total > 0) {
+        const seg = el('div', 'inf-seg');
+        seg.setAttribute('role', 'img');
+        seg.setAttribute('aria-label', `${num(g.from_whatsapp)} llegaron por WhatsApp y ${num(g.by_hand)} se cargaron a mano`);
+        if (g.from_whatsapp > 0) { const s = el('span', 'seg--assistant'); s.style.flex = `${g.from_whatsapp} 1 0`; seg.appendChild(s); }
+        if (g.by_hand > 0) { const s = el('span', 'seg--rest'); s.style.flex = `${g.by_hand} 1 0`; seg.appendChild(s); }
+        g1.appendChild(seg);
+      }
+      const lines = el('ul', 'inf-lines');
+      [['sw sw--assistant', 'Llegaron por WhatsApp', g.from_whatsapp], ['sw sw--rest', 'Cargados a mano', g.by_hand]].forEach(([c, t, v]) => {
+        const li = el('li', 'inf-line'), k = el('span', 'k');
+        k.append(el('i', c), document.createTextNode(t));
+        li.append(k, el('span', 'v', num(v)));
+        lines.appendChild(li);
+      });
+      g1.appendChild(lines);
+      area.appendChild(g1);
+
+      const g2 = el('div', 'inf-group');
+      const strips = el('ul', 'inf-strips');
+      const strip = (label, v, small) => { const li = el('li', 'inf-strip'), k = el('span', 'k', label); if (small) k.appendChild(el('small', null, small)); li.append(k, el('span', 'inf-num', num(v))); strips.appendChild(li); };
+      strip('Cancelados', g.cancelled, g.cancelled_by_client > 0 ? `${num(g.cancelled_by_client)} ${plural(g.cancelled_by_client, 'lo canceló', 'los canceló')} el cliente` : null);
+      strip('Recordatorios enviados', g.reminders_sent);
+      if (d.is_current) strip('Todavía no pasaron', g.upcoming);
+      g2.appendChild(strips);
+      area.appendChild(g2);
+
+      const g3 = el('div', 'inf-group');
+      const mh = el('div', 'inf-meter-head');
+      mh.appendChild(el('p', 'inf-label', 'Lo más pedido'));
+      g3.appendChild(mh);
+      const named = (g.services || []).filter((s) => !(g.services.length === 1 && s.name === 'Sin servicio'));
+      if (named.length) {
+        mh.appendChild(el('span', null, 'turnos'));
+        const max = Math.max(...named.map((s) => s.count), 1);
+        const ol = el('ol', 'inf-meter');
+        named.forEach((s) => {
+          const li = el('li');
+          const name = el('span', 'name', s.name); name.title = s.name;
+          const track = el('span', 'track'); const fill = el('span'); fill.style.width = `${(s.count / max) * 100}%`; track.appendChild(fill);
+          li.setAttribute('aria-label', `${s.name}: ${num(s.count)} ${plural(s.count, 'turno', 'turnos')}`);
+          li.append(name, track, el('span', 'val', num(s.count)));
+          ol.appendChild(li);
+        });
+        g3.appendChild(ol);
+      } else {
+        g3.appendChild(el('p', 'inf-none', g.total > 0 ? 'Los turnos de este mes no tienen servicio cargado.' : `Todavía no hay turnos en ${d.month_name}.`));
+      }
+      area.appendChild(g3);
+      return area;
     }
 
     function render(d) {
       current = d;
+      hideTip();
       document.title = `Informe de ${d.month_name} — Daxos`;
+      $('inf-terminal').textContent = `> informe.${d.month_name}`;
       $('inf-title').textContent = `Informe de ${d.label}`;
       $('inf-note').textContent = d.is_current ? `Mes en curso: datos hasta hoy, ${d.through}.` : '';
       const prevBtn = $('inf-prev'), nextBtn = $('inf-next');
       prevBtn.disabled = !d.prev_month;
       nextBtn.disabled = !d.next_month;
-      prevBtn.textContent = d.previous ? `← ${cap(d.previous.month_name)}` : 'Mes anterior';
-      nextBtn.textContent = d.next_month ? 'Mes siguiente →' : 'Mes siguiente';
+      prevBtn.textContent = d.previous ? `‹ ${prevNameOf(d)}` : 'Mes anterior';
+      nextBtn.textContent = d.next_month ? `${cap(MONTHS[Number(d.next_month.slice(5)) - 1])} ›` : 'Mes siguiente';
 
-      const body = $('inf-body');
-      body.replaceChildren();
+      sheet.replaceChildren();
+      sheet.className = 'inf-sheet';
       const a = d.assistant, g = d.agenda;
-      const pa = d.previous ? d.previous.assistant : null, pg = d.previous ? d.previous.agenda : null;
-      const prevName = d.previous ? cap(d.previous.month_name) : '';
-      const before = (v, fmt) => (d.previous && v != null ? `${prevName}: ${fmt ? fmt(v) : num(v)}` : null);
+      const pa = d.previous ? d.previous.assistant : null;
+      const before = (v) => (d.previous && v != null ? `${prevNameOf(d)}: ${num(v)}` : null);
 
       if (!d.has_data) {
-        body.appendChild(el('p', 'inf-empty', `Todavía no hay datos de ${d.month_name}. Cuando tu asistente empiece a contestar, acá vas a ver cuántas consultas atendió, y los turnos de tu agenda.`));
+        sheet.classList.add('is-empty');
+        const e = el('div', 'inf-empty');
+        e.appendChild(el('p', null, `Todavía no hay datos de ${d.month_name}.`));
+        e.appendChild(el('p', null, 'Cuando tu asistente empiece a contestar, acá vas a ver cuántas consultas atendió, a qué hora le escriben y los turnos de tu agenda.'));
+        sheet.appendChild(e);
         return;
       }
+      if (!g) sheet.classList.add('no-agenda');
 
-      // Frase principal
-      const when = d.is_current ? `En lo que va de ${d.month_name}` : `En ${d.month_name}`;
-      let lead;
-      if (a.conversations > 0) {
-        lead = `${when} tu asistente atendió ${num(a.conversations)} ${plural(a.conversations, 'conversación', 'conversaciones')}`
-          + (a.ai_replies > 0 ? ` y mandó ${num(a.ai_replies)} ${plural(a.ai_replies, 'respuesta', 'respuestas')}` : '') + '.';
-        if (a.out_of_hours > 0) lead += ` ${num(a.out_of_hours)} ${plural(a.out_of_hours, 'la contestó', 'las contestó')} fuera de tu horario de atención.`;
-      } else {
-        lead = `${when} no entraron conversaciones nuevas.`;
-      }
-      body.appendChild(el('p', 'inf-lead', lead));
+      // Pestañas (pantallas angostas)
+      const tabs = el('div', 'inf-tabs');
+      tabs.setAttribute('role', 'tablist');
+      [['asistente', 'Tu asistente'], ['agenda', 'Tu agenda']].forEach(([k, t]) => { const b = el('button', 'inf-tab', t); b.type = 'button'; b.dataset.tab = k; b.setAttribute('role', 'tab'); b.addEventListener('click', () => setTab(k)); tabs.appendChild(b); });
+      sheet.appendChild(tabs);
 
-      // Tu asistente
-      const sa = section('Tu asistente');
-      const ga = el('dl', 'inf-grid');
-      ga.appendChild(figure({ value: num(a.conversations), label: 'Conversaciones atendidas', hint: 'Clientes distintos que escribieron', prev: before(pa && pa.conversations) }));
-      ga.appendChild(figure({ value: num(a.ai_replies), label: 'Respuestas que mandó', prev: before(pa && pa.ai_replies) }));
-      ga.appendChild(figure({ value: num(a.new_contacts), label: 'Personas que escribieron por primera vez', prev: before(pa && pa.new_contacts) }));
-      if (a.out_of_hours != null) ga.appendChild(figure({ value: num(a.out_of_hours), label: 'Conversaciones contestadas fuera de tu horario', prev: before(pa && pa.out_of_hours) }));
+      // Zona del asistente
+      const asst = el('section', 'inf-area inf-area--asst');
+      asst.dataset.panel = 'asistente';
+      asst.appendChild(el('h2', 'inf-area-t', 'Tu asistente'));
+      asst.append(heroCell(d), hoursFigure(d));
+      const tiles = el('dl', 'inf-tiles');
+      tiles.appendChild(tile('Respuestas que mandó', num(a.ai_replies), null, before(pa && pa.ai_replies)));
+      tiles.appendChild(tile('Personas nuevas', num(a.new_contacts), null, before(pa && pa.new_contacts)));
       const sec = seconds(a.avg_reply_seconds);
-      if (sec) {
-        const ps = pa ? seconds(pa.avg_reply_seconds) : null;
-        ga.appendChild(figure({ value: sec.n, unit: sec.unit, label: 'Lo que tarda en contestar', hint: 'En promedio', prev: ps ? `${prevName}: ${ps.n} ${ps.unit}` : null }));
-      }
-      sa.appendChild(ga);
-      body.appendChild(sa);
+      if (sec) { const ps = pa ? seconds(pa.avg_reply_seconds) : null; tiles.appendChild(tile('Tarda en contestar', sec.n, sec.unit, ps ? `${prevNameOf(d)}: ${ps.n} ${ps.unit}` : null)); }
+      asst.appendChild(tiles);
+      sheet.appendChild(asst);
 
-      // Tu agenda
-      if (g) {
-        const sg = section('Tu agenda', `Turnos con fecha en ${d.month_name}.`);
-        const gg = el('dl', 'inf-grid');
-        gg.appendChild(figure({ value: num(g.total), label: `Turnos de ${d.month_name}`,
-          hint: d.is_current && g.upcoming > 0 ? `${num(g.upcoming)} todavía ${plural(g.upcoming, 'no pasó', 'no pasaron')}` : null, prev: before(pg && pg.total) }));
-        gg.appendChild(figure({ value: num(g.from_whatsapp), label: 'Llegaron por WhatsApp', hint: 'Los agendó el asistente o los pidió el cliente por chat', prev: before(pg && pg.from_whatsapp) }));
-        gg.appendChild(figure({ value: num(g.by_hand), label: 'Cargados a mano', prev: before(pg && pg.by_hand) }));
-        gg.appendChild(figure({ value: num(g.cancelled), label: 'Cancelados',
-          hint: g.cancelled_by_client > 0 ? `${num(g.cancelled_by_client)} ${plural(g.cancelled_by_client, 'lo canceló', 'los canceló')} el cliente` : null, prev: before(pg && pg.cancelled) }));
-        if (g.reminders_sent > 0 || (pg && pg.reminders_sent > 0)) {
-          gg.appendChild(figure({ value: num(g.reminders_sent), label: 'Recordatorios enviados', prev: before(pg && pg.reminders_sent) }));
-        }
-        sg.appendChild(gg);
-        body.appendChild(sg);
-        if (g.services && g.services.length && !(g.services.length === 1 && g.services[0].name === 'Sin servicio')) {
-          const ss = section('Lo más pedido', `Turnos de ${d.month_name}, por servicio.`);
-          const ul = el('ul', 'inf-list');
-          g.services.forEach((s) => {
-            const li = el('li');
-            li.append(el('span', null, s.name), el('span', null, `${num(s.count)} ${plural(s.count, 'turno', 'turnos')}`));
-            ul.appendChild(li);
-          });
-          ss.appendChild(ul);
-          body.appendChild(ss);
-        }
-      }
-
-      // Cómo se cuenta
-      const how = el('details', 'inf-how');
-      how.appendChild(el('summary', null, 'Cómo se cuenta cada número'));
-      const ul = el('ul');
-      [
-        'Conversaciones atendidas: clientes distintos que escribieron en el mes.',
-        'Respuestas que mandó: las que escribió el asistente. Lo que contestás vos a mano no se cuenta.',
-        'Fuera de tu horario: conversaciones con un mensaje que llegó fuera del horario que tenés cargado hoy y que el asistente contestó en menos de 10 minutos.',
-        'Lo que tarda en contestar: desde que el cliente escribe hasta que sale la respuesta.',
-        'Turnos: los que tienen fecha en ese mes. Un turno que se movió de día no cuenta como cancelado.',
-      ].forEach((t) => ul.appendChild(el('li', null, t)));
-      how.appendChild(ul);
-      body.appendChild(how);
-      const pr = el('button', 'inf-print', 'Imprimir o guardar como PDF');
-      pr.type = 'button';
-      pr.addEventListener('click', () => window.print());
-      body.appendChild(pr);
+      // Zona de la agenda
+      if (g) sheet.appendChild(agendaArea(d));
+      setTab(g ? tab : 'asistente');
     }
 
     async function load(month, push) {
       const gen = ++loadGen;
-      $('inf-prev').disabled = true; $('inf-next').disabled = true;
+      sheet.style.opacity = current ? '0.55' : '';
       let d = null, err = '';
       try {
         const r = await fetch('/api/report/monthly' + (month ? `?month=${encodeURIComponent(month)}` : ''));
@@ -347,10 +730,11 @@
         if (!r.ok) { err = (d && d.error) || 'No pudimos armar el informe. Probá de nuevo en un ratito.'; d = null; }
       } catch (_) { err = 'No hay conexión. Revisá tu internet y probá de nuevo.'; }
       if (gen !== loadGen) return;
+      sheet.style.opacity = '';
       if (!d) {
-        const body = $('inf-body');
-        body.replaceChildren(el('p', 'inf-empty', err));
-        if (current) { $('inf-prev').disabled = !current.prev_month; $('inf-next').disabled = !current.next_month; }
+        sheet.className = 'inf-sheet is-empty';
+        const e = el('div', 'inf-empty'); e.appendChild(el('p', null, err));
+        sheet.replaceChildren(e);
         return;
       }
       render(d);
@@ -359,7 +743,16 @@
 
     $('inf-prev').addEventListener('click', () => { if (current && current.prev_month) load(current.prev_month, true); });
     $('inf-next').addEventListener('click', () => { if (current && current.next_month) load(current.next_month, true); });
+    $('inf-print').addEventListener('click', () => window.print());
     window.addEventListener('popstate', () => load(new URLSearchParams(location.search).get('mes') || '', false));
+
+    // "¿Cómo se cuenta?": se abre debajo del botón; se cierra con Esc o tocando afuera.
+    const howBtn = $('inf-how-btn'), how = $('inf-how');
+    function setHow(open) { how.hidden = !open; howBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+    howBtn.addEventListener('click', (e) => { e.stopPropagation(); setHow(how.hidden); });
+    document.addEventListener('click', (e) => { if (!how.hidden && !how.contains(e.target)) setHow(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!how.hidden) { setHow(false); howBtn.focus(); } hideTip(); } });
+
     const asked = new URLSearchParams(location.search).get('mes') || '';
     load(/^\d{4}-\d{2}$/.test(asked) ? asked : '', false);
   })();

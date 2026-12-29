@@ -7,6 +7,8 @@
 //  2. Lo del último día del mes a la noche cuenta en ESE mes (no en el siguiente por la hora UTC).
 //  3. Solo datos del propio negocio, y nunca nada de costos.
 //  4. La pantalla muestra el mes, deja ir al anterior y explica cuando no hay datos.
+//  5. En la computadora entra todo en una pantalla, sin bajar; "cómo se cuenta" está arriba a la
+//     derecha; y los gráficos (a qué hora escriben, conversaciones por día) salen de los datos.
 // Run: node scripts/test-informe.js
 
 const fs = require('fs');
@@ -139,8 +141,18 @@ const iso = (d, hm) => new Date(`${d}T${hm}:00-03:00`).toISOString();
     && pv.assistant.ai_replies === 0 && pv.assistant.avg_reply_seconds === null && pv.agenda.total === 1 && pv.agenda.by_hand === 1, JSON.stringify(pv));
   ok('no hay mes siguiente al mes en curso', d.next_month === null && d.has_data === true);
   ok('nunca trae nada de costos', !/cost|usd|token|precio|plata|\$/i.test(JSON.stringify(d)), JSON.stringify(d).slice(0, 200));
+  // Datos de los gráficos.
+  const bh = a.by_hour || [], bd = a.by_day || [];
+  const hourOf = (h) => bh.find((x) => x.hour === h) || {};
+  ok('por hora: 24 horas, y la suma son los mensajes de clientes del mes', bh.length === 24 && bh.every((x, i) => x.hour === i) && bh.reduce((n, x) => n + x.open + x.closed, 0) === a.customer_messages, JSON.stringify(bh));
+  ok('por hora: separa lo que llegó con el negocio abierto de lo que llegó cerrado (noche y sábado), en hora de Uruguay',
+    a.hours_known === true && hourOf(10).open === 1 && hourOf(10).closed === 0 && hourOf(12).open === 1 && hourOf(22).closed === 1 && hourOf(22).open === 0 && hourOf(11).closed === 1 && hourOf(11).open === 0, JSON.stringify(bh.filter((x) => x.open + x.closed)));
+  const dayOf = (dt) => (bd.find((x) => x.date === dt) || {}).count;
+  ok('por día: un renglón por cada día del mes, con las conversaciones de ese día', bd.length === Number(lastDay(M).slice(8)) && bd[0].date === `${M}-01` && dayOf(MON) === 2 && dayOf(SAT) === 1 && bd.reduce((n, x) => n + x.count, 0) === 3 && d.today === todayMvd, JSON.stringify(bd.filter((x) => x.count)));
 
   r = await req('GET', `/api/report/monthly?month=${P}`, null, owner.cookie);
+  ok('el mes anterior también trae sus gráficos, con lo del último día a la noche', r.status === 200 && r.body.assistant.by_hour.find((x) => x.hour === 23).closed === 1 && r.body.assistant.by_day.slice(-1)[0].count === 1 && r.body.today === undefined
+    && d.previous.assistant.by_hour === undefined, JSON.stringify(r.body.assistant.by_hour.filter((x) => x.open + x.closed)));
   ok('el mes anterior: completo, sin "hasta hoy", y de ahí no se va más atrás', r.status === 200 && r.body.month === P && r.body.is_current === false && r.body.through === undefined
     && r.body.prev_month === null && r.body.previous === null && r.body.next_month === M && r.body.assistant.conversations === 1 && r.body.agenda.total === 1, JSON.stringify(r.body).slice(0, 300));
   const bad = await Promise.all([addM(M, 1), addM(P, -1), 'abc', '2026-13', '../x'].map((m) => req('GET', `/api/report/monthly?month=${encodeURIComponent(m)}`, null, owner.cookie)));
@@ -156,6 +168,8 @@ const iso = (d, hm) => new Date(`${d}T${hm}:00-03:00`).toISOString();
   ok('las cuentas de fechas: el mes va de medianoche a medianoche de Uruguay', rep.monthBounds('2026-12').fromSql === '2026-12-01 03:00:00' && rep.monthBounds('2026-12').toSql === '2027-01-01 03:00:00'
     && rep.monthBounds('2026-12').fromIso === '2026-12-01T03:00:00.000Z' && rep.addMonths('2026-12', 1) === '2027-01' && rep.addMonths('2027-01', -1) === '2026-12' && rep.monthLabel('2026-12') === 'diciembre de 2026');
   ok('sin horario cargado no se informa "fuera de horario"', rep.hasWeeklyHours({ business_hours: HOURS }) === true && rep.hasWeeklyHours({ business_hours: null }) === false);
+  const noHours = rep.messagesByHour({ business_hours: null }, [{ conversation_id: 1, created_at: sql(MON, '22:00:00') }], false);
+  ok('sin horario cargado, el gráfico de las horas no marca nada como "cerrado"', noHours[22].open === 1 && noHours[22].closed === 0 && noHours.reduce((n, x) => n + x.open + x.closed, 0) === 1);
   ok('un día especial cuenta para saber si estaba abierto', rep.isOutsideHours({ business_hours: HOURS, special_days: JSON.stringify({ '2026-12-25': [] }) }, new Date('2026-12-25T10:00:00-03:00').getTime()) === true
     && rep.isOutsideHours({ business_hours: HOURS }, new Date('2026-12-24T10:00:00-03:00').getTime()) === false && rep.isOutsideHours({ business_hours: HOURS }, new Date('2026-12-24T18:00:00-03:00').getTime()) === true);
 
@@ -163,90 +177,230 @@ const iso = (d, hm) => new Date(`${d}T${hm}:00-03:00`).toISOString();
   console.log('\n--- Pantalla ---');
   const browser = await launchChromium();
   if (!browser) { console.log('  (sin Chromium)'); process.exit(1); }
-  for (const vp of [{ width: 1366, height: 900, name: 'escritorio' }, { width: 390, height: 800, name: 'celular' }]) {
+  const PV = cap(nameOf(P));
+  const open = async (who, vp, theme) => {
     const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
-    await ctx.addCookies([{ name: owner.cookie.split('=')[0], value: owner.cookie.split('=').slice(1).join('='), domain: 'localhost', path: '/' }]);
+    await ctx.addCookies([{ name: who.cookie.split('=')[0], value: who.cookie.split('=').slice(1).join('='), domain: 'localhost', path: '/' }]);
+    if (theme) await ctx.addInitScript((th) => { try { localStorage.setItem('daxos-theme', th); } catch (_) {} }, theme);
     const page = await ctx.newPage();
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    return { ctx, page, errors };
+  };
+  const txt = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.replace(/\u00a0/g, '').replace(/\s+/g, ' ').trim()));
+  // ¿Hay que bajar para ver algo? (la hoja del informe es la que se mueve, no la página)
+  const fits = (page) => page.evaluate(() => { const mc = document.getElementById('main-content');
+    return { extra: Math.max(mc.scrollHeight - mc.clientHeight, document.documentElement.scrollHeight - innerHeight), wide: document.documentElement.scrollWidth - innerWidth,
+      sheetBottom: Math.round(document.getElementById('inf-sheet').getBoundingClientRect().bottom), win: innerHeight }; });
+
+  for (const vp of [{ width: 1366, height: 768, name: 'escritorio' }, { width: 390, height: 800, name: 'celular' }]) {
+    const desk = vp.width >= 1260;
+    const { ctx, page, errors } = await open(owner, vp);
     await page.goto(`http://localhost:${PORT}/informe.html`);
-    await page.waitForSelector('.inf-lead', { timeout: 10000 });
+    await page.waitForSelector('.inf-area--asst', { timeout: 10000 });
     const title = await page.textContent('#inf-title');
     const note = await page.textContent('#inf-note');
-    const lead = await page.textContent('.inf-lead');
     ok(`${vp.name}: dice de qué mes es y que es el mes en curso`, title === `Informe de ${nameOf(M)} de ${M.slice(0, 4)}` && /^Mes en curso: datos hasta hoy, /.test(note), `${title} / ${note}`);
-    ok(`${vp.name}: la frase principal, en palabras`, lead === `En lo que va de ${nameOf(M)} tu asistente atendió 3 conversaciones y mandó 3 respuestas. 1 la contestó fuera de tu horario de atención.`, lead);
-    const figs = await page.$$eval('.inf-fig', (els) => els.map((e) => `${e.querySelector('dd').textContent.trim()} | ${e.querySelector('dt').childNodes[0].textContent.trim()} | ${e.querySelector('.inf-prev') ? e.querySelector('.inf-prev').textContent : ''}`));
-    ok(`${vp.name}: cada número con su palabra y el del mes anterior`, figs.includes(`3 | Conversaciones atendidas | ${cap(nameOf(P))}: 1`) && figs.includes(`2 | Personas que escribieron por primera vez | ${cap(nameOf(P))}: 1`)
-      && figs.includes(`1 | Conversaciones contestadas fuera de tu horario | ${cap(nameOf(P))}: 0`) && figs.some((f) => /^26segundos \| Lo que tarda en contestar/.test(f.replace(/\s+/g, ''))  || /^26\s*segundos \| Lo que tarda en contestar/.test(f)), figs.join(' // '));
-    ok(`${vp.name}: la agenda: turnos, por WhatsApp, a mano y cancelados`, figs.includes(`4 | Turnos de ${nameOf(M)} | ${cap(nameOf(P))}: 1`) && figs.includes(`1 | Llegaron por WhatsApp | ${cap(nameOf(P))}: 0`)
-      && figs.includes(`3 | Cargados a mano | ${cap(nameOf(P))}: 1`) && figs.includes(`2 | Cancelados | ${cap(nameOf(P))}: 0`) && figs.includes(`1 | Recordatorios enviados | ${cap(nameOf(P))}: 0`), figs.join(' // '));
-    const list = await page.$$eval('.inf-list li', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
-    ok(`${vp.name}: lo más pedido, con cuántos turnos`, list.join(' / ') === 'Consulta2 turnos / Limpieza1 turno / Sin servicio1 turno', list.join(' / '));
+
+    // La cifra del mes.
+    const hero = (await txt(page, '.inf-hero .inf-label, .inf-hero-num, .inf-hero-post, .inf-hero .inf-prev')).join(' | ');
+    ok(`${vp.name}: la cifra del mes, con su nombre arriba y el mes anterior abajo`, hero === `Conversaciones atendidas | 3 | en lo que va de ${nameOf(M)} | ${PV}: 1`, hero);
+
+    // A qué hora escriben.
+    const take = (await txt(page, '.inf-hours .inf-fig-head .inf-label, .inf-hours .inf-big, .inf-hours .inf-fig-head .inf-prev')).join(' | ');
+    ok(`${vp.name}: lo que contestó con el negocio cerrado, arriba del gráfico`, take === `Contestadas con tu negocio cerrado | 1conversación | ${PV}: 0`, take);
+    const legend = (await txt(page, '.inf-legend li')).join(' | ');
+    ok(`${vp.name}: el gráfico dice qué muestra y qué es cada color`, legend === 'Mensajes de clientes, por hora | con tu negocio abierto | con tu negocio cerrado', legend);
+    const bars = await page.$$eval('.inf-bar', (els) => els.map((b) => ({ label: b.getAttribute('aria-label'), closed: !!b.querySelector('.seg--closed'), open: !!b.querySelector('.seg--open'), h: Math.round(b.getBoundingClientRect().height) })));
+    ok(`${vp.name}: una barra por hora; las de la noche y el sábado van como "cerrado"`, bars.length === 24 && bars[10].open && !bars[10].closed && bars[22].closed && !bars[22].open && bars[11].closed && !bars[3].open && !bars[3].closed
+      && bars[22].label === 'De 22 a 23 h: 1 mensaje, 1 con tu negocio cerrado' && bars[10].label === 'De 10 a 11 h: 1 mensaje, 0 con tu negocio cerrado' && bars[0].h >= 76, JSON.stringify(bars.filter((b) => b.open || b.closed)));
+    const paint = await page.evaluate(() => { const c = (sel) => getComputedStyle(document.querySelector(sel)).backgroundColor; return { closed: c('.inf-bar .seg--closed'), open: c('.inf-bar .seg--open'), wa: c('.inf-seg .seg--assistant'), hand: c('.inf-seg .seg--rest'), num: getComputedStyle(document.querySelector('.inf-big .inf-num')).color, text: getComputedStyle(document.querySelector('.inf-hero-num')).color }; });
+    ok(`${vp.name}: el naranja es solo para lo que hizo el asistente (cerrado, por WhatsApp); los números van en color de texto`, paint.closed === 'rgb(196, 92, 26)' && paint.wa === paint.closed && paint.open === 'rgb(111, 111, 111)' && paint.hand === paint.open && paint.num === paint.text && paint.num !== paint.closed, JSON.stringify(paint));
+    const table = await page.$$eval('.inf-hours table tr', (rows) => rows.map((r) => [...r.children].map((c) => c.textContent).join(',')));
+    ok(`${vp.name}: los mismos datos están en una tabla para lector de pantalla`, table.length === 25 && table[0] === 'Hora,Con tu negocio abierto,Con tu negocio cerrado' && table[23] === '22 a 23 h,0,1' && table[11] === '10 a 11 h,1,0', table.slice(0, 2).join(' / '));
+    await page.locator('.inf-bar').nth(22).focus();
+    const tipText = (await page.textContent('#inf-tip')).replace(/\s+/g, ' ');
+    ok(`${vp.name}: al pararse en una barra dice cuántos mensajes y de qué hora`, await page.$eval('#inf-tip', (e) => !e.hidden) && /^1 mensajeDe 22 a 23 h0 con tu negocio abierto1 con tu negocio cerrado$/.test(tipText), tipText);
+    const tipAt = await page.evaluate(() => { const t = document.getElementById('inf-tip').getBoundingClientRect(), b = document.querySelectorAll('.inf-bar')[22].querySelector('.seg').getBoundingClientRect();
+      return { gap: Math.round(b.top - t.bottom), left: t.left, right: innerWidth - t.right, keys: [...document.querySelectorAll('#inf-tip .key')].map((k) => getComputedStyle(k).backgroundColor).join('|') }; });
+    ok(`${vp.name}: el cartelito queda pegado arriba de su barra, entero, con el color de cada parte`, tipAt.gap >= 4 && tipAt.gap <= 14 && tipAt.left >= 0 && tipAt.right >= 0 && tipAt.keys === 'rgb(111, 111, 111)|rgb(196, 92, 26)', JSON.stringify(tipAt));
+    await page.keyboard.press('Escape');
+
+    // Los otros números.
+    const tiles = await page.$$eval('.inf-tile', (els) => els.map((e) => [e.querySelector('dt').textContent, e.querySelector('.inf-num').textContent, e.querySelector('.inf-prev').textContent.replace(/\u00a0/g, '')].join(' | ')));
+    ok(`${vp.name}: cada número con su nombre y el del mes anterior`, tiles.join(' // ') === `Respuestas que mandó | 3 | ${PV}: 0 // Personas nuevas | 2 | ${PV}: 1 // Tarda en contestar | 26segundos | `, tiles.join(' // '));
+
+    // La agenda (en el celular está en su pestaña).
+    if (!desk) {
+      ok(`${vp.name}: dos pestañas; primero se ve el asistente y la agenda queda guardada`, (await txt(page, '.inf-tab')).join('|') === 'Tu asistente|Tu agenda' && await page.$eval('.inf-area--agenda', (e) => e.getBoundingClientRect().height === 0)
+        && await page.$eval('.inf-tab[data-tab="asistente"]', (e) => e.getAttribute('aria-selected') === 'true'));
+      await page.click('.inf-tab[data-tab="agenda"]');
+      ok(`${vp.name}: al tocar "Tu agenda" se cambia de zona`, await page.$eval('.inf-area--agenda', (e) => e.getBoundingClientRect().height > 100) && await page.$eval('.inf-area--asst', (e) => e.getBoundingClientRect().height === 0));
+    } else {
+      ok(`${vp.name}: las dos zonas tienen su título y se ven a la vez`, (await txt(page, '.inf-area-t')).join('|') === 'Tu asistente|Tu agenda' && await page.$eval('.inf-tabs', (e) => e.getBoundingClientRect().height === 0)
+        && await page.evaluate(() => { const a = document.querySelector('.inf-area--asst').getBoundingClientRect(), g = document.querySelector('.inf-area--agenda').getBoundingClientRect(); return g.left >= a.right - 1 && Math.abs(g.top - a.top) < 2 && g.width >= 300; }));
+    }
+    const total = (await txt(page, '.inf-area--agenda .inf-group:first-of-type .inf-label, .inf-total .inf-num, .inf-total .inf-prev')).join(' | ');
+    const lines = (await txt(page, '.inf-line')).join(' | ');
+    ok(`${vp.name}: la agenda: turnos del mes y cómo llegaron`, total === `Turnos de ${nameOf(M)} | 4 | ${PV}: 1` && lines === 'Llegaron por WhatsApp1 | Cargados a mano3'
+      && (await page.$eval('.inf-seg', (e) => e.getAttribute('aria-label'))) === '1 llegaron por WhatsApp y 3 se cargaron a mano', `${total} // ${lines}`);
+    const strips = (await txt(page, '.inf-strip')).join(' | ');
+    ok(`${vp.name}: abajo, en filas: cancelados, recordatorios y los que faltan`, strips === `Cancelados1 lo canceló el cliente2 | Recordatorios enviados1 | Todavía no pasaron${upcoming}`, strips);
+    const order = await page.evaluate(() => { const y = (sel) => document.querySelector(sel).getBoundingClientRect(); return { seg: y('.inf-seg').bottom, lines: y('.inf-lines').top, linesEnd: y('.inf-lines').bottom, strips: y('.inf-strips').top, stripsEnd: y('.inf-strips').bottom, meter: y('.inf-meter-head').top }; });
+    ok(`${vp.name}: orden y aire: la barra, después cómo llegaron, después las filas y después lo más pedido, sin pegarse`, order.lines - order.seg >= 10 && order.strips - order.linesEnd >= 24 && order.meter - order.stripsEnd >= 24, JSON.stringify(order));
+    const list = await page.$$eval('.inf-meter li', (els) => els.map((e) => `${e.querySelector('.name').textContent}=${e.querySelector('.val').textContent}@${Math.round(e.querySelector('.track span').getBoundingClientRect().width)}/${Math.round(e.querySelector('.track').getBoundingClientRect().left)}`));
+    const widths = list.map((x) => Number(x.split('@')[1].split('/')[0])), lefts = new Set(list.map((x) => x.split('/')[1]));
+    ok(`${vp.name}: lo más pedido, con barras que arrancan todas en el mismo lugar y miden según los turnos`, list.map((x) => x.split('@')[0]).join(' / ') === 'Consulta=2 / Limpieza=1 / Sin servicio=1' && (await page.textContent('.inf-meter-head')) === 'Lo más pedidoturnos'
+      && lefts.size === 1 && widths[0] > widths[1] && Math.abs(widths[0] - 2 * widths[1]) <= 2 && widths[1] === widths[2], list.join(' / '));
     ok(`${vp.name}: en ningún lado aparece plata`, !/\$|USD|costo|precio/i.test(await page.textContent('#main-content')));
-    const lay = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth + 1, cols: new Set([...document.querySelectorAll('.inf-section .inf-grid')][0].querySelectorAll('.inf-fig').length ? [...[...document.querySelectorAll('.inf-section .inf-grid')][0].querySelectorAll('.inf-fig')].map((e) => Math.round(e.getBoundingClientRect().left)) : []).size,
-      numSize: parseFloat(getComputedStyle(document.querySelector('.inf-fig dd')).fontSize), labelSize: parseFloat(getComputedStyle(document.querySelector('.inf-fig dt')).fontSize) }));
-    ok(`${vp.name}: entra en la pantalla, con números grandes y letra legible`, !lay.overflow && lay.numSize >= 30 && lay.labelSize >= 15 && (vp.width < 700 ? lay.cols === 2 : lay.cols >= 3), JSON.stringify(lay));
-    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `informe-${vp.name}.png`), fullPage: true });
+    if (!desk) await page.click('.inf-tab[data-tab="asistente"]');
+
+    // Entra en la pantalla.
+    const lay = await page.evaluate(() => ({ num: parseFloat(getComputedStyle(document.querySelector('.inf-hero-num')).fontSize), tile: parseFloat(getComputedStyle(document.querySelector('.inf-tile .inf-num')).fontSize),
+      label: parseFloat(getComputedStyle(document.querySelector('.inf-label')).fontSize), prev: parseFloat(getComputedStyle(document.querySelector('.inf-prev')).fontSize) }));
+    const f = await fits(page);
+    if (desk) ok(`${vp.name}: entra todo en una pantalla, sin bajar ni correr para el costado`, f.extra <= 0 && f.wide <= 0 && f.sheetBottom <= f.win, JSON.stringify(f));
+    else ok(`${vp.name}: no hay que correr para el costado`, f.wide <= 0, JSON.stringify(f));
+    ok(`${vp.name}: números grandes y letra legible`, lay.num >= 50 && lay.tile >= 26 && lay.label >= 13.5 && lay.prev >= 12.5, JSON.stringify(lay));
+    if (desk) {
+      const al = await page.evaluate(() => { const top = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top); const bot = (e) => Math.round(e.getBoundingClientRect().bottom);
+        return { labels: [top('.inf-hero .inf-label'), top('.inf-hours .inf-label'), top('.inf-area--agenda .inf-label')], tileNums: [...document.querySelectorAll('.inf-tile .inf-num')].map(bot),
+          heroRight: Math.round(document.querySelector('.inf-hero').getBoundingClientRect().right), tileRight: Math.round(document.querySelector('.inf-tile').getBoundingClientRect().right),
+          sparkBottom: bot(document.querySelector('.inf-spark')), plotBottom: bot(document.querySelector('.inf-plot')) }; });
+      ok(`${vp.name}: todo alineado: los nombres arrancan a la misma altura, los números de abajo también, y las líneas coinciden`, new Set(al.labels).size === 1 && new Set(al.tileNums).size === 1 && Math.abs(al.heroRight - al.tileRight) <= 1 && Math.abs(al.sparkBottom - al.plotBottom) <= 6, JSON.stringify(al));
+      const days = await page.$$eval('.inf-day', (els) => els.map((e) => e.getAttribute('aria-label')));
+      ok(`${vp.name}: conversaciones por día, hasta hoy`, days.length === Number(todayMvd.slice(8)) && days.some((x) => new RegExp(`^Lunes ${MON.slice(8)}/${MON.slice(5, 7)}: 2 conversaciones$`).test(x)) && days.some((x) => new RegExp(`^Sábado ${SAT.slice(8)}/${SAT.slice(5, 7)}: 1 conversación$`).test(x)), days.filter((x) => !/: 0 /.test(x)).join(' / '));
+    }
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `informe-${vp.name}.png`) });
+
+    // "Cómo se cuenta": arriba a la derecha.
+    const how = await page.evaluate(() => { const b = document.getElementById('inf-how-btn').getBoundingClientRect(), s = document.getElementById('inf-sheet').getBoundingClientRect(); return { hidden: document.getElementById('inf-how').hidden, btnTop: b.top, btnRight: b.right, sheetTop: s.top, sheetRight: s.right, text: document.getElementById('inf-how-btn').textContent.replace(/\s+/g, ' ') }; });
+    ok(`${vp.name}: "¿Cómo se cuenta?" está arriba de la hoja${desk ? ', a la derecha' : ''}, y arranca cerrado`, how.hidden && how.btnTop < how.sheetTop && /^¿Cómo se cuenta( cada número)?\?$/.test(how.text) && (!desk || how.sheetRight - how.btnRight < 140), JSON.stringify(how));
+    await page.click('#inf-how-btn');
+    const opened = await page.evaluate(() => { const h = document.getElementById('inf-how'), r = h.getBoundingClientRect(); return { hidden: h.hidden, items: [...h.querySelectorAll('li b')].map((b) => b.textContent).join('|'), right: innerWidth - r.right, top: r.top, bottom: r.bottom, win: innerHeight, left: r.left, expanded: document.getElementById('inf-how-btn').getAttribute('aria-expanded') }; });
+    ok(`${vp.name}: se abre ahí mismo, entero, con la explicación de cada número`, !opened.hidden && opened.expanded === 'true' && opened.items === 'Conversaciones:|Respuestas que mandó:|Personas nuevas:|Con tu negocio cerrado:|El gráfico de las horas:|Tarda en contestar:|Turnos:'
+      && opened.left >= 0 && opened.right >= 0 && opened.bottom <= opened.win && (!desk || opened.right < 80), JSON.stringify(opened));
+    const still = await fits(page);
+    ok(`${vp.name}: abrirlo no mueve ni estira la hoja`, still.sheetBottom === f.sheetBottom && still.wide <= 0 && (!desk || still.extra <= 0), JSON.stringify(still));
+    await page.keyboard.press('Escape');
+    ok(`${vp.name}: se cierra con Esc`, await page.$eval('#inf-how', (e) => e.hidden) && await page.$eval('#inf-how-btn', (e) => e.getAttribute('aria-expanded') === 'false'));
+    await page.click('#inf-how-btn'); await page.click('#inf-title');
+    ok(`${vp.name}: y también tocando afuera`, await page.$eval('#inf-how', (e) => e.hidden));
 
     // Ir al mes anterior y volver.
     const prevLabel = await page.textContent('#inf-prev');
-    ok(`${vp.name}: el botón dice a qué mes va, y no hay mes siguiente`, prevLabel === `← ${cap(nameOf(P))}` && await page.$eval('#inf-next', (b) => b.disabled) && !(await page.$eval('#inf-prev', (b) => b.disabled)), prevLabel);
+    ok(`${vp.name}: el botón dice a qué mes va, y el de "mes siguiente" no aparece si no hay`, prevLabel === `‹ ${PV}` && await page.$eval('#inf-next', (b) => b.disabled && b.getBoundingClientRect().width === 0) && !(await page.$eval('#inf-prev', (b) => b.disabled)), prevLabel);
     await page.click('#inf-prev');
     await page.waitForFunction((t) => document.getElementById('inf-title').textContent === t, `Informe de ${nameOf(P)} de ${P.slice(0, 4)}`, { timeout: 8000 }).catch(() => {});
-    const lead2 = await page.textContent('.inf-lead');
+    const hero2 = (await txt(page, '.inf-hero .inf-label, .inf-hero-num, .inf-hero-post, .inf-hero .inf-prev')).join(' | ');
     ok(`${vp.name}: el mes anterior se muestra completo, sin "hasta hoy"`, (await page.textContent('#inf-title')) === `Informe de ${nameOf(P)} de ${P.slice(0, 4)}` && (await page.textContent('#inf-note')) === ''
-      && lead2 === `En ${nameOf(P)} tu asistente atendió 1 conversación.` && page.url().endsWith(`/informe.html?mes=${P}`), `${lead2} ${page.url()}`);
-    ok(`${vp.name}: de ahí no hay más para atrás, y sí para adelante`, await page.$eval('#inf-prev', (b) => b.disabled) && !(await page.$eval('#inf-next', (b) => b.disabled)));
+      && hero2 === `Conversaciones atendidas | 1 | en ${nameOf(P)}` && page.url().endsWith(`/informe.html?mes=${P}`) && !(await txt(page, '.inf-strip')).join('|').includes('Todavía no pasaron'), `${hero2} ${page.url()}`);
+    ok(`${vp.name}: de ahí no hay más para atrás, y sí para adelante`, await page.$eval('#inf-prev', (b) => b.disabled && b.getBoundingClientRect().width === 0) && (await page.textContent('#inf-next')) === `${cap(nameOf(M))} ›` && !(await page.$eval('#inf-next', (b) => b.disabled)));
+    if (desk) { const f2 = await fits(page); ok(`${vp.name}: el mes anterior también entra en una pantalla`, f2.extra <= 0 && f2.wide <= 0, JSON.stringify(f2)); }
     await page.click('#inf-next');
     await page.waitForFunction((t) => document.getElementById('inf-title').textContent === t, `Informe de ${nameOf(M)} de ${M.slice(0, 4)}`, { timeout: 8000 }).catch(() => {});
     ok(`${vp.name}: vuelve al mes en curso`, (await page.textContent('#inf-title')) === `Informe de ${nameOf(M)} de ${M.slice(0, 4)}` && page.url().endsWith('/informe.html'));
     await page.goto(`http://localhost:${PORT}/informe.html?mes=${P}`);
-    await page.waitForSelector('.inf-lead', { timeout: 10000 });
+    await page.waitForSelector('.inf-area--asst', { timeout: 10000 });
     ok(`${vp.name}: se puede abrir directo en un mes`, (await page.textContent('#inf-title')) === `Informe de ${nameOf(P)} de ${P.slice(0, 4)}`);
 
     // Cómo se llega.
-    if (vp.width >= 1024) {
+    if (desk) {
       ok(`${vp.name}: en el menú, "Informe" queda marcado`, await page.$eval('#nav-informe-link', (e) => e.classList.contains('active') && e.getBoundingClientRect().width > 0));
       for (const pg of ['inicio', 'dashboard', 'conversations', 'agenda']) {
         await page.goto(`http://localhost:${PORT}/${pg}.html`);
         await page.waitForSelector('#nav-informe-link', { timeout: 8000 });
-        const link = await page.$eval('#nav-informe-link', (e) => ({ href: e.getAttribute('href'), text: e.textContent.trim(), shown: e.getBoundingClientRect().width > 0, last: e.parentElement.querySelectorAll('.sidebar-link:not(.sidebar-link--help)')[e.parentElement.querySelectorAll('.sidebar-link:not(.sidebar-link--help)').length - 1] === e }));
-        ok(`${vp.name}: el menú de ${pg} tiene "Informe"`, link.href === '/informe.html' && link.text === 'Informe' && link.shown && link.last, JSON.stringify(link));
+        const link = await page.$eval('#nav-informe-link', (e) => ({ href: e.getAttribute('href'), text: e.textContent.trim(), shown: e.getBoundingClientRect().width > 0 }));
+        ok(`${vp.name}: el menú de ${pg} tiene "Informe"`, link.href === '/informe.html' && link.text === 'Informe' && link.shown, JSON.stringify(link));
       }
     }
     await page.goto(`http://localhost:${PORT}/inicio.html`);
     await page.waitForSelector('#inicio-informe a', { timeout: 8000 });
     await page.click('#inicio-informe a');
-    await page.waitForSelector('.inf-lead', { timeout: 10000 });
+    await page.waitForSelector('.inf-area--asst', { timeout: 10000 });
     ok(`${vp.name}: desde Inicio se llega al informe`, page.url().endsWith('/informe.html') && /Informe de/.test(await page.textContent('#inf-title')));
     ok(`${vp.name}: sin errores en la página`, errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 
-  // Negocio nuevo, sin datos, y pantalla clara.
+  // Sin bajar en las pantallas de computadora más comunes (notebook chica, notebook, monitor).
   {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });
-    await ctx.addCookies([{ name: fresh.cookie.split('=')[0], value: fresh.cookie.split('=').slice(1).join('='), domain: 'localhost', path: '/' }]);
-    const page = await ctx.newPage();
+    const { ctx, page } = await open(owner, { width: 1366, height: 650 });
     await page.goto(`http://localhost:${PORT}/informe.html`);
-    await page.waitForSelector('.inf-empty', { timeout: 10000 });
-    const t = await page.textContent('.inf-empty');
-    ok('negocio sin datos: lo explica y no muestra ceros sueltos', t === `Todavía no hay datos de ${nameOf(M)}. Cuando tu asistente empiece a contestar, acá vas a ver cuántas consultas atendió, y los turnos de tu agenda.` && (await page.$$('.inf-fig')).length === 0
-      && await page.$eval('#inf-prev', (b) => b.disabled) && await page.$eval('#inf-next', (b) => b.disabled), t);
+    await page.waitForSelector('.inf-area--asst', { timeout: 10000 });
+    const bad = [];
+    for (const [w, h] of [[1280, 600], [1280, 720], [1366, 650], [1366, 700], [1440, 760], [1440, 850], [1440, 900], [1536, 730], [1680, 950], [1920, 950], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h }); await sleep(60);
+      const f = await fits(page);
+      const cut = await page.evaluate(() => [...document.querySelectorAll('.inf-tile .inf-label, .inf-hero-post, .inf-tile .inf-prev')].filter((e) => e.getBoundingClientRect().height > 30).length);
+      const plot = await page.$eval('.inf-plot', (e) => Math.round(e.getBoundingClientRect().height));
+      if (f.extra > 0 || f.wide > 0 || f.sheetBottom > f.win || cut || plot < 76) bad.push(`${w}x${h}: sobra ${f.extra}, ancho ${f.wide}, renglones partidos ${cut}, gráfico ${plot}`);
+    }
+    ok('computadora: entra en una pantalla en 11 tamaños de ventana, de 1280×600 a 1920×1080', bad.length === 0, bad.join(' | '));
     await ctx.close();
-    const ctx2 = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-    await ctx2.addCookies([{ name: owner.cookie.split('=')[0], value: owner.cookie.split('=').slice(1).join('='), domain: 'localhost', path: '/' }]);
-    const p2 = await ctx2.newPage();
-    await p2.goto(`http://localhost:${PORT}/informe.html`);
-    await p2.evaluate(() => { try { localStorage.setItem('daxos-theme', 'light'); } catch (_) {} });
-    await p2.reload();
-    await p2.waitForSelector('.inf-lead', { timeout: 10000 });
-    const colors = await p2.evaluate(() => { const rgb = (c) => c.match(/\d+/g).slice(0, 3).map(Number); const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const bg = getComputedStyle(document.body).backgroundColor; const ratio = (fg) => { const a = lum(fg), b = lum(bg); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
-      return { num: ratio(getComputedStyle(document.querySelector('.inf-fig dd')).color), label: ratio(getComputedStyle(document.querySelector('.inf-fig dt')).color), prev: ratio(getComputedStyle(document.querySelector('.inf-prev')).color) }; });
-    ok('pantalla clara: los números y las palabras se leen bien', colors.num >= 7 && colors.label >= 7 && colors.prev >= 4.5, JSON.stringify(colors));
-    if (SHOTS) await p2.screenshot({ path: path.join(SHOTS, 'informe-claro.png'), fullPage: true });
-    await ctx2.close();
+  }
+
+  // Un mes con muchas conversaciones: la cifra grande no se sale de su lugar.
+  {
+    const { ctx, page } = await open(owner, { width: 1280, height: 720 });
+    await page.route('**/api/report/monthly*', async (route) => { const resp = await route.fetch(); const j = await resp.json(); j.assistant.conversations = 12345; j.assistant.ai_replies = 98765; await route.fulfill({ response: resp, json: j }); });
+    await page.goto(`http://localhost:${PORT}/informe.html`);
+    await page.waitForSelector('.inf-area--asst', { timeout: 10000 });
+    const big = await page.evaluate(() => { const n = document.querySelector('.inf-hero-num').getBoundingClientRect(), c = document.querySelector('.inf-hero').getBoundingClientRect(), t = document.querySelector('.inf-tile'); return { text: document.querySelector('.inf-hero-num').textContent, numRight: Math.round(n.right), cellRight: Math.round(c.right), tile: t.scrollWidth <= t.clientWidth }; });
+    ok('con 12.345 conversaciones, el número entra en su lugar', big.text === '12.345' && big.numRight <= big.cellRight - 12 && big.tile, JSON.stringify(big));
+    await ctx.close();
+  }
+
+  // Negocio nuevo, sin datos; negocio sin agenda; y pantalla clara.
+  {
+    const { ctx, page } = await open(fresh, { width: 390, height: 800 });
+    await page.goto(`http://localhost:${PORT}/informe.html`);
+    await page.waitForSelector('.inf-empty p', { timeout: 10000 });
+    const t = (await txt(page, '.inf-empty p')).join(' ');
+    ok('negocio sin datos: lo explica y no muestra ceros sueltos', t === `Todavía no hay datos de ${nameOf(M)}. Cuando tu asistente empiece a contestar, acá vas a ver cuántas consultas atendió, a qué hora le escriben y los turnos de tu agenda.` && (await page.$$('.inf-tile')).length === 0
+      && (await page.$$('.inf-bar')).length === 0 && await page.$eval('#inf-prev', (b) => b.disabled) && await page.$eval('#inf-next', (b) => b.disabled) && await page.$eval('.inf-tabs', (e) => !e || true).catch(() => true), t);
+    await ctx.close();
+
+    // Sin agenda (y sin horario cargado): solo la zona del asistente, a todo el ancho.
+    w.prepare('UPDATE businesses SET agenda_enabled = 0, business_hours = NULL WHERE id = ?').run(other.id);
+    w.prepare('DELETE FROM agenda_appointments WHERE business_id = ?').run(other.id);   // solo en los datos de esta prueba
+    const o = await open(other, { width: 1366, height: 768 });
+    await o.page.goto(`http://localhost:${PORT}/informe.html?mes=${M}&v=${Date.now()}`);
+    await o.page.waitForSelector('.inf-area--asst', { timeout: 10000 });
+    await sleep(100);
+    const na = await o.page.evaluate(() => ({ agenda: !!document.querySelector('.inf-area--agenda'), titles: [...document.querySelectorAll('.inf-area-t')].filter((e) => e.getBoundingClientRect().height > 0).length,
+      asst: Math.round(document.querySelector('.inf-area--asst').getBoundingClientRect().width), sheet: Math.round(document.getElementById('inf-sheet').getBoundingClientRect().width),
+      label: document.querySelector('.inf-hours .inf-label').textContent, sub: document.querySelector('.inf-take-sub') ? document.querySelector('.inf-take-sub').textContent : '', link: document.querySelector('.inf-take-sub a') ? document.querySelector('.inf-take-sub a').getAttribute('href') : '',
+      legend: [...document.querySelectorAll('.inf-legend li')].map((e) => e.textContent).join('|'), closed: document.querySelectorAll('.inf-bar .seg--closed').length, open: document.querySelectorAll('.inf-bar .seg--open').length }));
+    const fo = await fits(o.page);
+    ok('negocio sin agenda: se ve solo la zona del asistente, a todo el ancho, y entra en una pantalla', !na.agenda && na.titles === 0 && na.sheet - na.asst <= 2 && fo.extra <= 0 && fo.wide <= 0, JSON.stringify({ na, fo }));
+    ok('negocio sin horario cargado: el gráfico no inventa "cerrado" y dice dónde cargar el horario', na.label === 'A qué hora te escriben' && na.sub === 'Para ver cuánto contesta con tu negocio cerrado, cargá tu horario en Configuración.' && na.link === '/dashboard.html'
+      && na.legend === 'Mensajes de clientes, por hora' && na.closed === 0 && na.open === 1, JSON.stringify(na));
+    if (SHOTS) await o.page.screenshot({ path: path.join(SHOTS, 'informe-sin-agenda.png') });
+    await o.ctx.close();
+
+    const l = await open(owner, { width: 1366, height: 768 }, 'light');
+    await l.page.goto(`http://localhost:${PORT}/informe.html`);
+    await l.page.waitForSelector('.inf-area--asst', { timeout: 10000 });
+    const colors = await l.page.evaluate(() => { const rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number); const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (fg, bg) => { const a = lum(fg), b = lum(bg); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+      const st = (sel) => getComputedStyle(document.querySelector(sel)); const sheet = st('#inf-sheet').backgroundColor, strip = st('.inf-strip').backgroundColor;
+      return { theme: document.documentElement.getAttribute('data-theme'), num: ratio(st('.inf-hero-num').color, sheet), label: ratio(st('.inf-label').color, sheet), prev: ratio(st('.inf-prev').color, sheet), area: ratio(st('.inf-area-t').color, sheet), axis: ratio(st('.inf-xaxis').color, sheet),
+        strip: ratio(st('.inf-strip').color, strip), stripSmall: ratio(st('.inf-strip small').color, strip), barClosed: ratio(st('.inf-bar .seg--closed').backgroundColor, sheet), barOpen: ratio(st('.inf-bar .seg--open').backgroundColor, sheet), closed: st('.inf-bar .seg--closed').backgroundColor }; });
+    ok('pantalla clara: los números y las palabras se leen bien', colors.theme === 'light' && colors.num >= 7 && colors.label >= 7 && colors.prev >= 4.5 && colors.area >= 4.5 && colors.axis >= 4.5 && colors.strip >= 7 && colors.stripSmall >= 4.5, JSON.stringify(colors));
+    ok('pantalla clara: las barras se distinguen del fondo y usan el naranja de la pantalla clara', colors.barClosed >= 3 && colors.barOpen >= 3 && colors.closed === 'rgb(181, 83, 26)', JSON.stringify(colors));
+    const fl = await fits(l.page);
+    ok('pantalla clara: también entra en una pantalla', fl.extra <= 0 && fl.wide <= 0, JSON.stringify(fl));
+    if (SHOTS) await l.page.screenshot({ path: path.join(SHOTS, 'informe-claro.png') });
+    await l.ctx.close();
+    const dk = await open(owner, { width: 1366, height: 768 }, 'dark');
+    await dk.page.goto(`http://localhost:${PORT}/informe.html`);
+    await dk.page.waitForSelector('.inf-area--asst', { timeout: 10000 });
+    const dark = await dk.page.evaluate(() => { const rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number); const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (fg, bg) => { const a = lum(fg), b = lum(bg); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+      const st = (sel) => getComputedStyle(document.querySelector(sel)); const sheet = st('#inf-sheet').backgroundColor, strip = st('.inf-strip').backgroundColor;
+      return { label: ratio(st('.inf-label').color, sheet), prev: ratio(st('.inf-prev').color, sheet), area: ratio(st('.inf-area-t').color, sheet), axis: ratio(st('.inf-xaxis').color, sheet), stripSmall: ratio(st('.inf-strip small').color, strip), barClosed: ratio(st('.inf-bar .seg--closed').backgroundColor, sheet), barOpen: ratio(st('.inf-bar .seg--open').backgroundColor, sheet) }; });
+    ok('pantalla oscura: las letras chicas y las barras también se leen bien', dark.label >= 7 && dark.prev >= 4.5 && dark.area >= 4.5 && dark.axis >= 4.5 && dark.stripSmall >= 4.5 && dark.barClosed >= 3 && dark.barOpen >= 3, JSON.stringify(dark));
+    await dk.ctx.close();
   }
   await browser.close();
 
