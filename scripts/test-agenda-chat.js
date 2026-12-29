@@ -95,7 +95,37 @@ const optSends = (r) => (r.options || []).map((o) => o.send);
   {
     const r = await say('Agendá a Pedro 099 444 555 el martes a las 10 para corte',
       { accion: 'agendar', nombre: 'Pedro', telefono: '099 444 555', servicio: 'corte', fecha: '2027-03-02', hora: '10:00' });
-    ok('horario ocupado → lo dice y ofrece los libres más cercanos', !r.card && /ya está ocupado/.test(r.text) && optSends(r).includes('a las 10:30'), JSON.stringify(r));
+    ok('horario ocupado → dice con quién se pisa y ofrece los libres más cercanos', !r.card && r.text === 'Mañana martes 02/03 a las 10:00 ya tenés a Juan Pérez (10:00 a 10:30). Libres ese día:' && optSends(r).includes('a las 10:30'), JSON.stringify(r));
+    ok('y deja la puerta abierta al sobreturno, como último botón', (r.options || []).length >= 2 && r.options[r.options.length - 1].label === 'Agendarlo igual (sobreturno)' && r.options[r.options.length - 1].send === 'Agendalo igual a las 10:00, como sobreturno', JSON.stringify(r.options));
+  }
+
+  console.log('\n--- Sobreturno (agendar encima de otro turno) ---');
+  {
+    const first = { role: 'owner', text: 'Agendá a Pedro Martínez 099 444 555 el martes a las 10 para corte' };
+    const reading = { accion: 'agendar', nombre: 'Pedro Martínez', telefono: '099 444 555', servicio: 'corte', fecha: '2027-03-02', hora: '10:00' };
+    // Caso real (28/12): "pero agendalo igual que va a pasar a cortarle un alambre".
+    const r = await say('pero agendalo igual que va a pasar a cortarle un alambre', reading, [first, { role: 'bot', text: 'Mañana martes 02/03 a las 10:00 ya tenés a Juan Pérez (10:00 a 10:30). Libres ese día:' }]);
+    ok('"agendalo igual" → tarjeta para agendar encima, avisando con quién se pisa', r.card && r.card.kind === 'create' && r.card.title === '¿Agendo este turno encima de otro?' && r.card.confirm === 'Sí, agendar igual'
+      && r.card.lines.includes('A esa hora ya tenés a Juan Pérez (10:00 a 10:30)') && /sobreturno/.test(r.card.note) && /aviso a Pedro Martínez/.test(r.card.note), JSON.stringify(r));
+    ok('la tarjeta lleva la marca de sobreturno y los datos de siempre', r.card && r.card.payload.overlap === true && r.card.payload.date === '2027-03-02' && r.card.payload.time === '10:00'
+      && r.card.payload.customerPhone === '59899444555' && r.card.payload.serviceId === corte.id, JSON.stringify(r.card && r.card.payload));
+    const n = db.getAppointmentsForBusiness(biz.id, mvdToUtcIso('2027-03-01', '00:00'), mvdToUtcIso('2027-04-01', '00:00')).length;
+    ok('no guarda nada hasta confirmar', n === 3, n);
+    const btn = await say('Agendalo igual a las 10:00, como sobreturno', reading, [first]);
+    ok('el botón "Agendarlo igual (sobreturno)" hace lo mismo', btn.card && btn.card.payload.overlap === true && btn.card.payload.time === '10:00', JSON.stringify(btn));
+    const just = await say('igual', reading, [first]);
+    ok('contestar solo "igual" también', just.card && just.card.payload.overlap === true, JSON.stringify(just));
+    const free = await say('Agendalo igual el martes a las 11 a Pedro Martínez 099 444 555 para corte', { ...reading, hora: '11:00' });
+    ok('si la hora estaba libre, es un turno común (sin marca), aunque diga "igual"', free.card && free.card.title === '¿Agendo este turno?' && free.card.payload.overlap === undefined && free.card.confirm === 'Sí, agendar', JSON.stringify(free));
+    const same = await say('Agendá a Pedro Martínez 099 444 555 el martes a las 10 para corte, igual que la semana pasada', reading);
+    ok('"igual que la semana pasada" no es pedir un sobreturno', !same.card && /ya tenés a Juan Pérez/.test(same.text), JSON.stringify(same));
+    const blocked = await say('Agendalo igual a Pedro Martínez 099 444 555 el viernes a las 14:30 para corte, encima', { ...reading, fecha: '2027-03-05', hora: '14:30' });
+    ok('un horario bloqueado no se pisa ni pidiéndolo', !blocked.card && /bloqueado/.test(blocked.text), JSON.stringify(blocked));
+    const closed = await say('Agendalo igual a Pedro Martínez 099 444 555 el martes a las 20 para corte, de todas formas', { ...reading, hora: '20:00' });
+    ok('fuera del horario de atención tampoco: para eso se cambia el horario del día', !closed.card && /no atendés/.test(closed.text), JSON.stringify(closed));
+    ok('frases que piden sobreturno y frases que no', ['agendalo igual', 'igual agendalo', 'ponelo encima', 'es un sobreturno', 'anotalo de todas formas', 'sí o sí', 'Sí, igual.', 'dale igual'].every((t) => chat.wantsOverlap([t]))
+      && !['me da igual el día', 'igual que ayer', 'es igual a la consulta', 'a las 10:50', 'Igual Pérez 099 123 456'].some((t) => chat.wantsOverlap([t])));
+    ok('la ayuda lo cuenta', /Sobreturno: si la hora que querés ya está ocupada, decime «agendalo igual»/.test(chat.HELP_TEXT));
   }
   {
     const r = await say('Agendá a Pedro 099 444 555 el domingo a las 10 para corte',

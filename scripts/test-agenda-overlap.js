@@ -8,6 +8,8 @@
  * - The bot is only offered free slots.
  * - Rescheduling may overlap the appointment being moved.
  * - Migration 039 is idempotent and reports pre-existing overlaps without touching them.
+ * - Sobreturno (migration 054): only with the owner's explicit permission an appointment may be
+ *   stored on top of another; it stays marked, still takes its place, and never crosses a block.
  *
  * Run: node scripts/test-agenda-overlap.js
  */
@@ -187,6 +189,49 @@ console.log('\n--- migration 039 ---');
   try { out3 = execSync(`node -e "${script.replace(/\n/g, ' ').replace(/"/g, '\\"')}" 2>&1`).toString(); } catch (e) { out3 = String(e.stdout || e.message); }
   ok('a later start does not run it again', !/\[migration 039\]/.test(out3) && again.prepare(`SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '039_agenda_no_overlap'`).get().c === 1);
   again.close();
+}
+
+// ── Sobreturno: el dueño carga un turno encima de otro (migración 054) ───────
+console.log('\n--- sobreturno: solo con permiso expreso, y sigue ocupando el lugar ---');
+{
+  const biz = seedBiz({ 0: [['00:00', '23:59']], 1: [['00:00', '23:59']], 2: [['00:00', '23:59']], 3: [['00:00', '23:59']], 4: [['00:00', '23:59']], 5: [['00:00', '23:59']], 6: [['00:00', '23:59']] });
+  const base = book(biz, '+59891000001', '13:00', '13:30');
+  const forced = (phone, from, to, extra = {}) => db.createAppointment({ businessId: biz, customerPhone: phone, startsAt: at(from), endsAt: at(to), clientName: 'Sobre', confirmedBy: 'owner', allowOverlap: true, ...extra });
+  throws('sin permiso, encima de otro → rechazado (como siempre)', () => book(biz, '+59891000002', '13:10', '13:40'), 'SLOT_TAKEN');
+  throws('un permiso que no es exactamente true no vale', () => db.createAppointment({ businessId: biz, customerPhone: '+59891000002', startsAt: at('13:10'), endsAt: at('13:40'), allowOverlap: 'true' }), 'SLOT_TAKEN');
+  const over = forced('+59891000002', '13:10', '13:40');
+  ok('con permiso → se guarda, marcado como sobreturno', over && over.id > 0 && over.over_capacity === 1 && over.status === 'confirmed' && confirmed(biz) === 2, JSON.stringify(over));
+  ok('el turno que ya estaba no cambia y no queda marcado', db.getAppointmentById(base.id).over_capacity === 0 && db.getAppointmentById(base.id).ends_at === at('13:30'));
+  const free = forced('+59891000003', '15:00', '15:30');
+  ok('con permiso pero en una hora libre → turno común, sin marca', free.over_capacity === 0);
+  throws('después del sobreturno, nadie más entra en ese horario', () => book(biz, '+59891000004', '13:30', '13:45'), 'SLOT_TAKEN');
+  throws('ni por SQL directo (regla de la base)', () => rawInsert.run(biz, '+59891000004', at('13:15'), at('13:35'), 'confirmed'), 'SLOT_TAKEN');
+  let rawOver = null;
+  try { rawOver = raw.prepare(`INSERT INTO agenda_appointments (business_id, customer_phone, starts_at, ends_at, status, over_capacity) VALUES (?, ?, ?, ?, 'confirmed', 1)`).run(biz, '+59891000005', at('13:20'), at('13:30')); } catch (e) { rawOver = e; }
+  ok('la base deja pasar solo al que viene marcado', rawOver && rawOver.changes === 1, String(rawOver && rawOver.message));
+  raw.prepare('DELETE FROM agenda_appointments WHERE business_id = ? AND customer_phone = ?').run(biz, '+59891000005');
+  const slots = agenda.getFreeSlotsForDate(db.getBusinessById(biz), day, 30, Date.now()).map((x) => x.startsAt);
+  ok('al asistente no se le ofrece ninguna hora que pise a los dos turnos', !slots.some((x) => x < at('13:40') && new Date(new Date(x).getTime() + 30 * 60000).toISOString() > at('13:00')) && slots.includes(at('13:40')) === false && slots.some((x) => x >= at('13:40')), slots.filter((x) => x >= at('12:00') && x <= at('14:30')).join(','));
+
+  // Un horario bloqueado se respeta aunque haya permiso.
+  db.createAgendaBlock(biz, { startsAt: at('17:00'), endsAt: at('18:00'), reason: 'trámite' });
+  throws('un horario bloqueado no se pisa ni con permiso', () => forced('+59891000006', '17:15', '17:45'), 'SLOT_BLOCKED');
+
+  // El turno de abajo se puede acortar y cancelar; alargarlo sobre otro no.
+  let shrink = null;
+  try { shrink = db.updateAppointmentDetails(base.id, biz, { endsAt: at('13:20') }); } catch (e) { shrink = e; }
+  ok('acortar el turno que tiene un sobreturno encima → se puede', !(shrink instanceof Error) && db.getAppointmentById(base.id).ends_at === at('13:20'), String(shrink && shrink.message));
+  throws('alargarlo de vuelta sobre el sobreturno → no', () => db.updateAppointmentDetails(base.id, biz, { endsAt: at('13:30') }), 'SLOT_TAKEN');
+  let shrinkOver = null;
+  try { shrinkOver = db.updateAppointmentDetails(over.id, biz, { endsAt: at('13:30') }); } catch (e) { shrinkOver = e; }
+  ok('acortar el sobreturno → se puede', !(shrinkOver instanceof Error) && db.getAppointmentById(over.id).ends_at === at('13:30'), String(shrinkOver && shrinkOver.message));
+  ok('cancelar el de abajo → se puede, y el sobreturno queda', db.cancelAppointment(base.id, 'owner') === true && db.getAppointmentById(over.id).status === 'confirmed' && confirmed(biz) === 2);
+  throws('el sobreturno sigue ocupando su hora', () => book(biz, '+59891000007', '13:15', '13:25'), 'SLOT_TAKEN');
+  let back = null;
+  try { back = book(biz, '+59891000007', '13:00', '13:10'); } catch (e) { back = e; }
+  ok('y la parte que quedó libre se puede volver a usar', back && back.id > 0, String(back && back.message));
+  const marks = raw.prepare(`SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '054_agenda_over_capacity'`).get().c;
+  ok('la migración 054 quedó anotada una sola vez', marks === 1, marks);
 }
 
 raw.close();

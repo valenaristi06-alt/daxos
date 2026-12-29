@@ -41,6 +41,7 @@ const HELP_TEXT = [
   '• Cancelar: «Cancelá el turno de Juan»',
   '• Bloquear: «El viernes de 14 a 16 no atiendo»',
   '• Cambiar el horario de un día: «El 31 atiendo de 9 a 17» o «Mañana empiezo a las 9»',
+  '• Sobreturno: si la hora que querés ya está ocupada, decime «agendalo igual» y lo cargo encima',
   'Antes de guardar algo te muestro cómo queda y vos confirmás.',
 ].join('\n');
 
@@ -61,6 +62,12 @@ function replyForClient(reply, caps) {
   return Array.isArray(caps) && caps.includes(need) ? reply : { text: RELOAD_TEXT };
 }
 const MORE_LATER = 'Cuando termines con este, escribime el siguiente.';
+
+// Sobreturno: el dueño quiere el turno aunque esa hora ya esté ocupada ("pasa un minuto a que le
+// corte un alambre"). Tiene que haberlo escrito él: «agendalo igual», «igual agendalo», «encima»,
+// «sobreturno», «de todas formas», «sí o sí», o contestar solo «igual». "Igual que ayer" no cuenta.
+const FORCE_RE = /\b(?:sobre ?turnos?|encima|de todas (?:formas|maneras)|si o si|(?:agend\w*|anot\w*|pon\w*|carg\w*|guard\w*|met\w*|hace\w*|dale|dejal\w*)\s+(?:lo mismo|igual)|(?:igual|lo mismo)\s+(?:agend|anot|pon|carg|guard|met)\w*)\b|^(?:(?:si|dale|bueno|pero)\s+)?(?:igual|lo mismo)$/;
+const wantsOverlap = (texts) => texts.some((t) => FORCE_RE.test(norm(t).replace(/[¿?¡!.,;:]/g, ' ').replace(/\s+/g, ' ').trim()));
 
 // ── Fechas ───────────────────────────────────────────────────────────────────
 
@@ -520,7 +527,26 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
       return askTime(date, dur, '');
     }
     const check = checkOwnerTime(business, date, time, dur, { nowMs });
-    if (!check.ok) {
+    // Hora ocupada: se puede cargar igual, encima (sobreturno), pero solo si el dueño lo pide.
+    let clash = null;
+    if (!check.ok && check.reason === 'taken') {
+      const startsAt = agenda.mvdToUtcIso(date, time);
+      const endsAt = new Date(new Date(startsAt).getTime() + dur * 60_000).toISOString();
+      const over = deps.getAppointmentsForBusiness(business.id, new Date(new Date(startsAt).getTime() - 12 * 3_600_000).toISOString(), endsAt)
+        .filter((a) => a.status === 'confirmed' && a.starts_at < endsAt && a.ends_at > startsAt)
+        .sort((a, b) => (a.starts_at < b.starts_at ? -1 : 1));
+      const who = over.length
+        ? over.slice(0, 2).map((a) => `${whoOf(a)} (${aptTime(a)} a ${agenda.utcIsoToMvdHHMM(a.ends_at)})`).join(' y ') + (over.length > 2 ? ` y ${over.length - 2} más` : '')
+        : '';
+      if (!wantsOverlap(texts)) {
+        const problem = who ? `${cap(onDay(date, todayStr))} a las ${time} ya tenés a ${who}.` : slotProblemText(business, check, date, time, todayStr, dur);
+        const force = { label: 'Agendarlo igual (sobreturno)', send: `Agendalo igual a las ${time}, como sobreturno` };
+        const free = freeTimes(business, date, dur, nowMs);
+        if (!free.length) return { text: `${problem} Ese día no te queda nada libre. ¿Otro día, o lo agendo igual, encima?`, options: [force] };
+        return { text: `${problem} Libres ese día:`, options: [...timeButtons(nearest(free, time, 6)), force] };
+      }
+      clash = who || 'otro turno';
+    } else if (!check.ok) {
       const problem = slotProblemText(business, check, date, time, todayStr, dur);
       if (check.reason === 'bad_input' || check.reason === 'too_far') return { text: problem };
       if (check.reason === 'closed_day') return { text: `${problem} ¿Otro día?` };
@@ -556,12 +582,22 @@ function respond({ business, services, reading, ownerTexts, nowMs = Date.now(), 
       sv.svc ? `${sv.svc.name} (${dur} min)` : null,
       `${cap(dayText(date, todayStr))} a las ${time}`,
     ].filter(Boolean);
+    const payload = { serviceId: sv.svc ? sv.svc.id : null, customerPhone: phone, clientName: name || null, date, time };
+    if (clash) {
+      return {
+        text: 'Revisá y confirmá:',
+        card: {
+          kind: 'create', title: '¿Agendo este turno encima de otro?', lines: [...lines, `A esa hora ya tenés a ${clash}`],
+          note: `Queda como sobreturno, a la misma hora. Le mando el aviso a ${who}.`, confirm: 'Sí, agendar igual', date,
+          payload: { ...payload, overlap: true },
+        },
+      };
+    }
     return {
       text: 'Revisá y confirmá:',
       card: {
         kind: 'create', title: '¿Agendo este turno?', lines,
-        note: `Le mando el aviso a ${who}.`, confirm: 'Sí, agendar', date,
-        payload: { serviceId: sv.svc ? sv.svc.id : null, customerPhone: phone, clientName: name || null, date, time },
+        note: `Le mando el aviso a ${who}.`, confirm: 'Sí, agendar', date, payload,
       },
     };
   }
@@ -865,5 +901,5 @@ module.exports = {
   handleMessage, respond, cleanReading, shortcut, readerSystem, readerUserMessage, READ_TOOL,
   checkOwnerTime, pickService, dateSaid, timeSaid, nameSaid, nameMatches, phonesIn, showPhone, normPhone, cleanName, titleCase,
   calendarText, dayText, hourSaid, dayHoursText, HELP_TEXT, OFF_TOPIC_TEXT, WEEKLY_HOURS_TEXT, MODEL_ERROR_TEXT, MAX_MESSAGE_CHARS, ACTIONS,
-  replyForClient, CARD_NEEDS, RELOAD_TEXT,
+  replyForClient, CARD_NEEDS, RELOAD_TEXT, wantsOverlap,
 };

@@ -441,6 +441,8 @@
       font-size: 10px; font-weight: 600; letter-spacing: .02em; padding: 1px 6px; border-radius: 999px;
       background: var(--accent, #C45C1A); color: #fff; line-height: 1.5;
     }
+    /* Sobreturno: turno que el dueño cargó encima de otro */
+    .apt-block .ab-auto.ab-over { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--accent, #C45C1A); }
     /* Pedidos por confirmar y horarios bloqueados */
     .agenda-requests { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--accent, #C45C1A); border-radius: 10px; background: var(--surface, transparent); }
     .agenda-requests h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
@@ -1973,6 +1975,31 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     setTimeout(() => row.classList.remove('flash'), 2500);
   }
   const overlapsConfirmed = (q, apts) => apts.some(a => a.status === 'confirmed' && a.starts_at < q.ends_at && a.ends_at > q.starts_at);
+  // Turnos a la misma hora (un sobreturno, o un negocio que atiende a varios a la vez): se dibujan
+  // lado a lado, para que ninguno tape al otro. Devuelve, por turno, en qué carril va y cuántos hay.
+  function lanesFor(apts) {
+    const conf = apts.filter(a => a.status === 'confirmed').slice()
+      .sort((a, b) => (a.starts_at < b.starts_at ? -1 : a.starts_at > b.starts_at ? 1 : a.id - b.id));
+    const out = new Map();
+    let group = [], end = '';
+    const close = () => {
+      const n = group.reduce((m, g) => Math.max(m, g.lane), 0) + 1;
+      if (n > 1) group.forEach(g => out.set(g.apt.id, { lane: g.lane, lanes: n }));
+      group = []; end = '';
+    };
+    for (const a of conf) {
+      if (group.length && a.starts_at >= end) close();
+      const used = new Set(group.filter(g => g.apt.ends_at > a.starts_at).map(g => g.lane));
+      let lane = 0;
+      while (used.has(lane)) lane++;
+      group.push({ apt: a, lane });
+      if (!end || a.ends_at > end) end = a.ends_at;
+    }
+    if (group.length) close();
+    return out;
+  }
+  const laneStyle = (ln) => (ln ? `left:calc(${(ln.lane / ln.lanes) * 100}% + 1px);right:calc(${((ln.lanes - ln.lane - 1) / ln.lanes) * 100}% + 1px);` : '');
+  const overTag = (apt) => (apt.status === 'confirmed' && apt.over_capacity ? '<span class="ab-auto ab-over">Sobreturno</span>' : '');
 
   // ── Timeline rendering ────────────────────────────────────────────────────
   function renderTimeline(dateStr, apts) {
@@ -1996,6 +2023,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
     }
     tl.innerHTML = html;
 
+    const lanes = lanesFor(apts);
     apts.forEach(apt => {
       const startTime = utcToMvdHHMM(apt.starts_at);
       const [sh, sm] = startTime.split(':').map(Number);
@@ -2010,9 +2038,9 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
       const div = document.createElement('div');
       div.className = 'apt-block' + (apt.status === 'cancelled' ? ' cancelled' : '') + (compact ? ' compact' : '')
         + (apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? ' by-bot' : '')
-        + (apt.status === 'confirmed' && pend.some(q => apt.starts_at < q.ends_at && apt.ends_at > q.starts_at) ? ' beside-pending' : '');
-      div.style.cssText = `top:${topPx}px;height:${heightPx}px`;
-      const autoTag = apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? '<span class="ab-auto">Asistente</span>' : '';
+        + (apt.status === 'confirmed' && !lanes.has(apt.id) && pend.some(q => apt.starts_at < q.ends_at && apt.ends_at > q.starts_at) ? ' beside-pending' : '');
+      div.style.cssText = `top:${topPx}px;height:${heightPx}px;${laneStyle(lanes.get(apt.id))}`;
+      const autoTag = (apt.status === 'confirmed' && apt.confirmed_by === 'bot' ? '<span class="ab-auto">Asistente</span>' : '') + overTag(apt);
       const who  = escNotice(apt.client_name || formatPhone(apt.customer_phone));
       const work = escNotice(aptWork(apt));
       div.innerHTML = compact
@@ -2108,6 +2136,7 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
 
       const layer = document.createElement('div');
       layer.className = 'week-apts-layer';
+      const lanes = lanesFor(dayApts);
       dayApts.forEach(apt => {
         const startTime = utcToMvdHHMM(apt.starts_at);
         const [sh, sm] = startTime.split(':').map(Number);
@@ -2119,8 +2148,8 @@ document.getElementById('btn-retry').addEventListener('click', () => window.loca
         const compact  = heightPx < (bigView ? 58 : 40);
         const div = document.createElement('div');
         div.className = 'apt-block' + (apt.status === 'cancelled' ? ' cancelled' : '') + (compact ? ' compact' : '')
-          + (apt.status === 'confirmed' && pendingOn(ds).some(q => apt.starts_at < q.ends_at && apt.ends_at > q.starts_at) ? ' beside-pending' : '');
-        div.style.cssText = `top:${topPx}px;height:${heightPx}px`;
+          + (apt.status === 'confirmed' && !lanes.has(apt.id) && pendingOn(ds).some(q => apt.starts_at < q.ends_at && apt.ends_at > q.starts_at) ? ' beside-pending' : '');
+        div.style.cssText = `top:${topPx}px;height:${heightPx}px;${laneStyle(lanes.get(apt.id))}`;
         div.innerHTML = compact
           ? `<div class="ab-name">${startTime} ${apt.client_name || formatPhone(apt.customer_phone)}</div>`
           : `<div class="ab-time">${startTime}</div>

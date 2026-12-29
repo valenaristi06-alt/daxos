@@ -61,6 +61,7 @@ const READINGS = [
   [/^Cancelá el turno de Pedro/i, { accion: 'cancelar', turno_de: 'Pedro' }],
   [/atiendo de 9 a 20/i, { accion: 'horario_dia', fecha: TOMORROW, hora: '09:00', hora_hasta: '20:00' }],
   [/horario de siempre/i, { accion: 'horario_dia', fecha: TOMORROW, horario_normal: true }],
+  [/^Agendá a Ana Sobre|como sobreturno/i, { accion: 'agendar', nombre: 'Ana Sobre', telefono: '099 777 888', servicio: 'corte', fecha: TOMORROW, hora: '15:00' }],
   [/poema/i, { accion: 'otra_cosa' }],
 ];
 const modelCalls = [];
@@ -249,6 +250,48 @@ function startModel() {
   await page.click('#achat-toggle');
   await page.click('#achat-clear');
   ok('"Empezar de nuevo" borra la conversación', (await page.$$('.achat-msg')).length === 0);
+
+  // ── Sobreturno (caso real del 28/12: "pero agendalo igual que va a pasar a cortarle un alambre") ──
+  console.log('\n--- Sobreturno ---');
+  const svcList = (await req('GET', '/api/agenda/services', null, cookie)).body;
+  const corteId = ((Array.isArray(svcList) ? svcList : svcList.services) || []).find((x) => /Corte/.test(x.name)).id;
+  const baseApt = await req('POST', '/api/agenda/appointments', { customerPhone: '099 111 000', clientName: 'Laura Base', date: TOMORROW, time: '15:00', serviceId: corteId }, cookie);
+  ok('hay un turno cargado mañana a las 15', baseApt.status === 200 || baseApt.status === 201, `${baseApt.status} ${JSON.stringify(baseApt.body).slice(0, 200)}`);
+  const clash = await req('POST', '/api/agenda/appointments', { customerPhone: '099 777 888', clientName: 'Ana Sobre', date: TOMORROW, time: '15:00', serviceId: corteId }, cookie);
+  const clashStr = await req('POST', '/api/agenda/appointments', { customerPhone: '099 777 888', clientName: 'Ana Sobre', date: TOMORROW, time: '15:00', serviceId: corteId, overlap: 'true' }, cookie);
+  const noSess = await req('POST', '/api/agenda/appointments', { customerPhone: '099 777 888', clientName: 'Ana Sobre', date: TOMORROW, time: '15:00', serviceId: corteId, overlap: true });
+  ok('sin pedir sobreturno, la ruta sigue rechazando un turno encima de otro', clash.status === 409 && /se pisa con el turno de Laura Base/.test(clash.body.error || ''), `${clash.status} ${JSON.stringify(clash.body)}`);
+  ok('la marca tiene que ser exacta (true), y con sesión', clashStr.status === 409 && (noSess.status === 401 || noSess.status === 302), `${clashStr.status} ${noSess.status}`);
+  await page.fill('#achat-input', `Agendá a Ana Sobre 099 777 888 el ${DDMM} a las 15 para corte`);
+  await page.press('#achat-input', 'Enter');
+  const takenMsg = await waitBot(/ya tenés a Laura Base/);
+  ok('hora ocupada → dice con quién se pisa y ofrece horas libres', /a las 15:00 ya tenés a Laura Base \(15:00 a 15:30\)\. Libres ese día:/.test(takenMsg), takenMsg);
+  const optLabels = await page.$$eval('.achat-opt', (els) => els.filter((e) => e.offsetParent).map((e) => e.textContent.trim()));
+  ok('y el último botón es "Agendarlo igual (sobreturno)"', optLabels.length >= 2 && optLabels[optLabels.length - 1] === 'Agendarlo igual (sobreturno)' && optLabels.includes('15:30'), optLabels.join(' | '));
+  ok('todavía no hay tarjeta ni turno nuevo', !(await page.$('.achat-card:not(.closed)')) && (await req('GET', `/api/agenda/appointments?date=${TOMORROW}`, null, cookie)).body.filter((a) => a.status === 'confirmed' && a.client_name === 'Ana Sobre').length === 0);
+  await page.click('.achat-opt:has-text("Agendarlo igual (sobreturno)")');
+  await page.waitForSelector('.achat-card:not(.closed)', { timeout: 10000 });
+  const ocard = await page.textContent('.achat-card:not(.closed)');
+  ok('tocarlo → tarjeta que avisa que va encima de otro', /¿Agendo este turno encima de otro\?/.test(ocard) && /Ana Sobre · 099 777 888/.test(ocard) && /A esa hora ya tenés a Laura Base \(15:00 a 15:30\)/.test(ocard) && /Queda como sobreturno/.test(ocard) && /Sí, agendar igual/.test(ocard), ocard);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'chat-sobreturno.png') });
+  await page.click('.achat-card:not(.closed) .achat-yes');
+  const odone = await waitBot(/Listo, quedó agendado/);
+  ok('"Sí, agendar igual" → guardado', /Listo, quedó agendado/.test(odone), odone);
+  await page.click('#notice-failed-overlay [data-n="later"]').catch(() => {});
+  const both = (await req('GET', `/api/agenda/appointments?date=${TOMORROW}`, null, cookie)).body.filter((a) => a.status === 'confirmed' && a.starts_at === baseApt.body.starts_at);
+  const ana = both.find((a) => a.client_name === 'Ana Sobre'), laura = both.find((a) => a.client_name === 'Laura Base');
+  ok('quedan los dos turnos a la misma hora; solo el nuevo va marcado como sobreturno', both.length === 2 && ana && laura && ana.over_capacity === 1 && laura.over_capacity === 0 && ana.customer_phone === '59899777888' && ana.confirmed_by === 'owner', JSON.stringify(both.map((a) => [a.client_name, a.over_capacity])));
+  const slotsNow = ((await req('GET', `/api/agenda/slots?date=${TOMORROW}&dur=30`, null, cookie)).body.slots || []).filter((x) => x.available).map((x) => x.time);
+  ok('esa hora no se le ofrece a nadie más', !slotsNow.includes('15:00') && !slotsNow.includes('15:15') && !slotsNow.includes('14:45') && slotsNow.includes('15:30') && slotsNow.includes('14:30'), slotsNow.join(','));
+  const third = await req('POST', '/api/agenda/appointments', { customerPhone: '099 222 333', clientName: 'Otro Más', date: TOMORROW, time: '15:00', serviceId: corteId }, cookie);
+  ok('un tercero sin permiso sigue rechazado', third.status === 409, third.status);
+  await page.waitForFunction(() => [...document.querySelectorAll('#timeline .apt-block')].filter((b) => /Ana Sobre|Laura Base/.test(b.textContent)).length === 2, null, { timeout: 8000 }).catch(() => {});
+  const boxes = await page.$$eval('#timeline .apt-block', (els) => els.filter((b) => /Ana Sobre|Laura Base/.test(b.textContent)).map((b) => { const r = b.getBoundingClientRect(); return { who: /Ana Sobre/.test(b.textContent) ? 'ana' : 'laura', left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), w: Math.round(r.width), tag: !!b.querySelector('.ab-over'), text: b.textContent.replace(/\s+/g, ' ').trim() }; }));
+  const bx = Object.fromEntries(boxes.map((b) => [b.who, b]));
+  ok('en la agenda se ven lado a lado, sin taparse', boxes.length === 2 && bx.ana && bx.laura && Math.abs(bx.ana.top - bx.laura.top) <= 1 && (bx.laura.right <= bx.ana.left + 1 || bx.ana.right <= bx.laura.left + 1) && bx.ana.w > 60 && bx.laura.w > 60, JSON.stringify(boxes));
+  ok('y el nuevo dice "Sobreturno"', bx.ana && bx.ana.tag && /Sobreturno/.test(bx.ana.text) && bx.laura && !bx.laura.tag, JSON.stringify(boxes));
+  if (SHOTS) { await page.locator('#timeline .apt-block', { hasText: 'Ana Sobre' }).scrollIntoViewIfNeeded().catch(() => {}); await page.screenshot({ path: path.join(SHOTS, 'agenda-sobreturno.png') }); }
+  await page.click('#achat-clear');
 
   // Celular: entra en pantalla y el texto no se sale.
   const mob = await ctx.newPage();

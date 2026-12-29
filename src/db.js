@@ -1386,6 +1386,67 @@ db.exec(`
       console.error('[migration 053] failed (non-fatal):', e.message);
     }
   }
+  // Sobreturnos: el dueño puede cargar, desde su panel, un turno encima de otro (un paciente que
+  // "pasa un minuto"). Ese turno queda marcado (over_capacity = 1) y es el único que se saltea la
+  // regla de lugar; el asistente nunca los crea. Las reglas de la 042 se rearman para que:
+  //  - un turno marcado no se frene por estar encima de otro (los horarios bloqueados sí lo frenan);
+  //  - achicar un turno que ya estaba (sin moverlo) nunca se frene: achicar no puede pisar a nadie,
+  //    y sin esto no se podría acortar un turno que tiene un sobreturno encima.
+  // El turno marcado sigue ocupando lugar: nadie más entra en ese horario.
+  if (!applied('054_agenda_over_capacity')) {
+    try {
+      const full = (isUpdate) => `
+        NEW.status = 'confirmed' AND NEW.over_capacity = 0
+        ${isUpdate ? `AND NOT (OLD.status = 'confirmed' AND OLD.business_id = NEW.business_id
+                              AND NEW.starts_at >= OLD.starts_at AND NEW.ends_at <= OLD.ends_at)` : ''}
+        AND EXISTS (
+          SELECT 1 FROM (
+            SELECT NEW.starts_at AS p
+            UNION
+            SELECT a.starts_at FROM agenda_appointments a
+            WHERE a.business_id = NEW.business_id AND a.status = 'confirmed' ${isUpdate ? 'AND a.id != NEW.id' : ''}
+              AND a.starts_at > NEW.starts_at AND a.starts_at < NEW.ends_at
+          ) pts
+          WHERE (
+            SELECT COUNT(*) FROM agenda_appointments b
+            WHERE b.business_id = NEW.business_id AND b.status = 'confirmed' ${isUpdate ? 'AND b.id != NEW.id' : ''}
+              AND b.starts_at <= pts.p AND b.ends_at > pts.p
+          ) >= (SELECT COALESCE(MAX(agenda_capacity), 1) FROM businesses WHERE id = NEW.business_id)
+        )`;
+      const blocked = `
+        NEW.status = 'confirmed' AND EXISTS (
+          SELECT 1 FROM agenda_blocks k
+          WHERE k.business_id = NEW.business_id AND k.starts_at < NEW.ends_at AND k.ends_at > NEW.starts_at
+        )`;
+      // Todo junto o nada: si algo falla, quedan las reglas de antes.
+      db.transaction(() => {
+        const cols = db.prepare('PRAGMA table_info(agenda_appointments)').all().map(c => c.name);
+        if (!cols.includes('over_capacity')) db.exec('ALTER TABLE agenda_appointments ADD COLUMN over_capacity INTEGER NOT NULL DEFAULT 0');
+        db.exec(`
+          DROP TRIGGER IF EXISTS trg_apt_capacity_insert;
+          DROP TRIGGER IF EXISTS trg_apt_capacity_update;
+
+          CREATE TRIGGER trg_apt_capacity_insert
+          BEFORE INSERT ON agenda_appointments
+          BEGIN
+            SELECT RAISE(ABORT, 'SLOT_BLOCKED') WHERE ${blocked};
+            SELECT RAISE(ABORT, 'SLOT_TAKEN') WHERE ${full(false)};
+          END;
+
+          CREATE TRIGGER trg_apt_capacity_update
+          BEFORE UPDATE OF starts_at, ends_at, status, business_id ON agenda_appointments
+          BEGIN
+            SELECT RAISE(ABORT, 'SLOT_BLOCKED') WHERE ${blocked};
+            SELECT RAISE(ABORT, 'SLOT_TAKEN') WHERE ${full(true)};
+          END;
+        `);
+        db.prepare('INSERT INTO schema_migrations (version) VALUES (?)').run('054_agenda_over_capacity');
+      })();
+      console.log('[migration 054] sobreturnos (over_capacity) ready');
+    } catch (e) {
+      console.error('[migration 054] failed (non-fatal):', e.message);
+    }
+  }
 
 
 
@@ -3283,21 +3344,30 @@ function countAgendaReminderStats(businessId, fromUtc, toUtc) {
   `).get(businessId, fromUtc, toUtc);
 }
 
+// `allowOverlap`: sobreturno. Solo lo pasa el panel del dueño cuando él confirmó que lo quiere
+// encima de otro turno. Si el horario está libre se guarda como un turno común; si está ocupado
+// se guarda marcado (over_capacity = 1). Un horario bloqueado se respeta siempre.
 const createAppointment = db.transaction(({
   businessId, conversationId, serviceId, customerPhone,
-  clientName, notes, startsAt, endsAt, confirmedBy = null,
+  clientName, notes, startsAt, endsAt, confirmedBy = null, allowOverlap = false,
 }) => {
-  assertSlotAvailable(businessId, startsAt, endsAt);
+  let over = 0;
+  try {
+    assertSlotAvailable(businessId, startsAt, endsAt);
+  } catch (e) {
+    if (!(allowOverlap === true && e.message === 'SLOT_TAKEN')) throw e;
+    over = 1;
+  }
   const r = db.prepare(`
     INSERT INTO agenda_appointments
       (business_id, conversation_id, service_id, customer_phone,
-       client_name, notes, starts_at, ends_at, confirmed_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       client_name, notes, starts_at, ends_at, confirmed_by, over_capacity)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     businessId, conversationId ?? null, serviceId ?? null, customerPhone,
-    clientName ?? null, notes ?? null, startsAt, endsAt, confirmedBy ?? null,
+    clientName ?? null, notes ?? null, startsAt, endsAt, confirmedBy ?? null, over,
   );
-  console.log(`[agenda] created id=${r.lastInsertRowid} biz=${businessId} phone=${customerPhone} starts=${startsAt}`);
+  console.log(`[agenda] created id=${r.lastInsertRowid} biz=${businessId} phone=${customerPhone} starts=${startsAt}${over ? ' sobreturno=1' : ''}`);
   return getAppointmentById(r.lastInsertRowid);
 });
 

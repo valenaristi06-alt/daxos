@@ -2201,6 +2201,8 @@ app.post('/api/agenda/appointments', requireAuth, async (req, res) => {
       clientName:     clientName ? String(clientName).trim() : null,
       notes:          notes ? String(notes).trim() : null,
       startsAt, endsAt, confirmedBy: 'owner',
+      // Sobreturno: solo cuando el dueño lo confirmó en su panel ("agendalo igual").
+      allowOverlap:   req.body?.overlap === true,
     });
   } catch (err) {
     if (err.message === 'SLOT_TAKEN') return res.status(409).json({ error: _agendaClashText(user.business_id, startsAt, endsAt, dur) });
