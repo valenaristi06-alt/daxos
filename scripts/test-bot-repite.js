@@ -14,6 +14,7 @@
  *      quien solo nombró una fecha, "eso lo coordina el equipo" a quien preguntó un precio,
  *      un día cerrado ofrecido, el modelo corrigiéndose en el mismo mensaje
  *   F. De punta a punta, con el servidor: lo que se manda, lo que se guarda y lo que se calla
+ *   G. No contestar por contestar ("Ah", "Leí mal") y no hablarle al cliente de "el anuncio"
  *
  * Run: node scripts/test-bot-repite.js
  */
@@ -150,7 +151,47 @@ const times = (t) => auto.parseTimes(t).map((m) => m.options.map(auto.hhmm).join
     ok('a los 9 minutos → se calla', q({ reply: onlyNotice[0], userText: 'estoy acá y no hay nadie', history: [{ ...notice, created_at: at(9) }] }).quiet === true);
     ok('"y después quería saber si…" cuenta como pregunta', guard.isQuestion('Y después quería saber si tienen fecha para ajuste el 25 de enero') && !guard.isQuestion('Le quedó extremadamente floja'));
     ok('historial sin fecha → no se calla (ante la duda, contesta)', q({ reply: onlyNotice[0], userText: 'ok', history: [{ role: 'assistant', content: notice.content }] }).quiet === false);
+    ok('una respuesta guardada que no se envió no cuenta como "lo último que recibió"', q({ reply: onlyNotice[0], userText: 'igual me duele',
+      history: [{ role: 'assistant', content: 'La limpieza sale $2.000.', created_at: at(3) }, { role: 'assistant', content: `Ya le avisé al equipo, te escriben por acá.\n\n${guard.NOT_SENT_NOTE}`, created_at: at(1) }] }).quiet === false);
     ok('respuesta vacía o normal → no se calla', q({ reply: '', history: [notice] }).quiet === false && q({ reply: 'El corte sale $800.', history: [notice] }).quiet === false);
+  }
+
+  // ── G. No contestar por contestar / "el anuncio" ──────────────────────────────
+  console.log('\n--- G. No contestar por contestar, y no nombrar "el anuncio" ---');
+  {
+    for (const t of ['Ah', 'Leí mal', 'ok', 'Okk', 'Oki', 'dale', '👍', '🙏🙏', 'jajaja', 'Ahh ok', 'listo', 'Sii', 'Ok,,,', 'mmm', 'Ta'])
+      ok(`el cliente no pide nada: "${t}"`, guard.isFiller(t));
+    for (const t of ['Gracias', 'Hola', 'Ah y otra cosa', 'ok, y el precio?', '10', 'si quiero', 'No', 'Dale genial, mil gracias.', 'La de la promoción de limpieza dental dos por uno', ''])
+      ok(`esto sí se contesta: "${t}"`, !guard.isFiller(t));
+    for (const t of ['¿Hay algo en lo que pueda ayudarte? 😊', 'No hay problema! Si después tenés alguna consulta, acá estamos 😊', '¡Hasta pronto! 👋', '¡Hasta luego! 👋', 'Perfecto, cualquier cosa avisame 😊', '¡De nada! 😊'])
+      ok(`respuesta de pura cortesía: ${t}`, guard.isOnlyPoliteness(t));
+    for (const t of ['¡Genial! ¿Qué día te queda mejor?', 'Dale, te espero el jueves.', 'Perfecto 😊 ¿A nombre de quién lo dejo?', '¡Sí, está vigente! 😊', 'Listo, quedó anotado.', '¿Querés coordinar una consulta?',
+      'Perfecto, te esperamos mañana a las 10:10 😊', 'Los cambios y cancelaciones se aceptan hasta 2 horas antes del turno.'])
+      ok(`respuesta con contenido: ${t}`, !guard.isOnlyPoliteness(t));
+
+    const now = Date.parse('2026-12-29T13:14:42Z');
+    const at = (sec) => new Date(now - sec * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    const prevBot = { role: 'assistant', content: '¿Sobre cuál de nuestros servicios te está surgiendo la duda?', created_at: at(21) };
+    const q = (p) => guard.shouldStayQuiet({ nowMs: now, ...p });
+    ok('"Ah" → "¿Hay algo en lo que pueda ayudarte?" → no se manda', q({ reply: '¿Hay algo en lo que pueda ayudarte? 😊', userText: 'Ah', history: [prevBot] }).reason === 'nothing_to_add');
+    ok('"Leí mal" → "No hay problema!…" → no se manda', q({ reply: 'No hay problema! Si después tenés alguna consulta, acá estamos 😊', userText: 'Leí mal', history: [prevBot] }).quiet === true);
+    ok('"Sii" con una respuesta que avanza → se manda', q({ reply: '¡Genial! ¿Qué día te queda mejor?', userText: 'Sii', history: [prevBot] }).quiet === false);
+    ok('"Gracias" → "¡De nada!" → se manda', q({ reply: '¡De nada! 😊', userText: 'Gracias', history: [prevBot] }).quiet === false);
+    ok('"Hola" (aunque la respuesta sea solo un saludo) → se manda', q({ reply: 'Buen día 😊 ¿En qué te puedo ayudar?', userText: 'Hola', history: [prevBot] }).quiet === false);
+    ok('primer mensaje de la conversación → se contesta siempre', q({ reply: '¿Hay algo en lo que pueda ayudarte? 😊', userText: 'ok', history: [] }).quiet === false);
+    ok('el asistente no le escribía hace 10 minutos → se contesta', q({ reply: '¿Hay algo en lo que pueda ayudarte? 😊', userText: 'ok', history: [{ ...prevBot, created_at: at(700) }] }).quiet === false);
+
+    const { stripAdMentions } = require('../src/flyers');
+    const adReply = 'Buen día, Laura! 😊\n\nEl anuncio no especifica una promo en particular. ¿Sobre cuál de nuestros servicios te está surgiendo la duda? Así te cuento todo lo que necesitás.';
+    const st = stripAdMentions(adReply, 'Hola buen dia. Esta promoción sigue vigente? Cual es el precio?');
+    ok('"El anuncio no especifica…" no le llega al cliente', st.removed === 1 && !/anuncio/i.test(st.text) && /¿Sobre cuál de nuestros servicios/.test(st.text) && st.text.startsWith('Buen día, Laura!'), st.text);
+    ok('si el cliente nombró el anuncio, no se toca', stripAdMentions('Sí, ese anuncio es nuestro 😊', 'vi el anuncio, es de ustedes?').removed === 0);
+    ok('si no queda nada útil, sale como estaba', stripAdMentions('El anuncio es del consultorio.', 'hola').text === 'El anuncio es del consultorio.');
+    ok('una respuesta sin esa palabra no cambia', stripAdMentions('La promo 2x1 sale $2.000.', 'hola').text === 'La promo 2x1 sale $2.000.');
+    const { buildSystemPrompt } = require('../src/claude');
+    const prompt = JSON.stringify(buildSystemPrompt({ id: 1, name: 'X' }, null, null, { flyers: { max: 3, sentLabels: [], ad: { headline: 'Consultorio Sol', body: '' } }, images: [{ id: 1, label: 'promo' }] }));
+    ok('instrucción: si el anuncio no aclara y hay una promo vigente, contar esa promo', /promoción vigente cargada/.test(prompt) && /ni digas qué dice o qué no dice/.test(prompt) && !/Si el anuncio no deja claro de qué se trata, preguntá qué le interesa/.test(prompt));
+    ok('instrucción: escribir solo la respuesta final', /RESPUESTA FINAL/.test(JSON.stringify(buildSystemPrompt({ id: 1, name: 'X' }, null, null, {}))));
   }
 
   // ── B. Horas como las escribe la gente ────────────────────────────────────────
@@ -474,6 +515,57 @@ const times = (t) => auto.parseTimes(t).map((m) => m.options.map(auto.hhmm).join
       // Aviso con un dato: sale entero
       await send(B, 'bueno', 'La limpieza sale $2.000. Lo otro ya le avisé al equipo, te escriben por acá.');
       ok('aviso + un dato → sale entero', sendAttempts() === before + 3 && msgs(B, 'assistant').slice(-1)[0].startsWith('La limpieza sale $2.000.'));
+
+      // La conversación que marcó la clienta: llega desde un anuncio y escribe en mensajes cortos.
+      const C = '59891990003';
+      const sendAd = async (phone, text, reply, adReferral) => {
+        await req('POST', '/test/mock-reply', { reply });
+        await req('POST', '/test/inject-message', { businessId: bizId, customerPhone: phone, text, adReferral });
+        await sleep(350);
+      };
+      before = sendAttempts();
+      const ql2 = quietLogs();
+      await sendAd(C, 'Hola buen dia. Esta promoción sigue vigente? Cual es el precio?',
+        'Buen día! 😊\n\nEl anuncio no especifica una promo en particular. ¿Sobre cuál de nuestros servicios te está surgiendo la duda? Así te cuento todo lo que necesitás.',
+        { headline: 'Consultorio Sol', body: '' });
+      ok('vino de un anuncio: la frase sobre "el anuncio" no sale', sendAttempts() === before + 1 && !/anuncio/i.test(msgs(C, 'assistant')[0]) && /¿Sobre cuál de nuestros servicios/.test(msgs(C, 'assistant')[0]), msgs(C, 'assistant')[0]);
+      ok('queda registrado', sql.prepare("SELECT COUNT(*) n FROM error_log WHERE context = 'ad-mention'").get().n === 1);
+      await send(C, 'Ah', '¿Hay algo en lo que pueda ayudarte? 😊');
+      await send(C, 'Leí mal', 'No hay problema! Si después tenés alguna consulta, acá estamos 😊');
+      ok('"Ah" y "Leí mal" → el asistente no contesta por contestar', sendAttempts() === before + 1 && msgs(C, 'assistant').length === 1 && quietLogs() === ql2 + 2, `intentos=${sendAttempts() - before}`);
+      ok('los mensajes del cliente quedan guardados igual', msgs(C, 'user').length === 3);
+      await send(C, 'La de la promoción de limpieza dental dos por uno', '¡Sí, está vigente! 😊 La limpieza sale $2.000.');
+      ok('cuando pregunta algo concreto → se le contesta', sendAttempts() === before + 2 && msgs(C, 'assistant').length === 2);
+      await send(C, 'Gracias', '¡De nada! 😊');
+      ok('"Gracias" → "¡De nada!" sigue saliendo', sendAttempts() === before + 3 && msgs(C, 'assistant').length === 3);
+
+      // Alguien del negocio empieza a contestar mientras el asistente prepara su respuesta.
+      const ownerLogs = () => sql.prepare("SELECT COUNT(*) n FROM error_log WHERE context = 'repeat-guard' AND message LIKE '%owner_took_over%'").get().n;
+      const D = '59891990004', E = '59891990005';
+      await send(D, 'hola', 'Buen día 😊 ¿En qué te puedo ayudar?');
+      before = sendAttempts();
+      await req('POST', '/test/mock-reply', { reply: 'La limpieza sale $2.000.', delayMs: 1200 });   // el modelo tarda, como el real
+      let pending = req('POST', '/test/inject-message', { businessId: bizId, customerPhone: D, text: 'cuanto sale la limpieza?' });
+      await sleep(400);
+      const paused = await req('PATCH', `/api/conversations/${convOf(D).id}/pause`, {}, cookie);   // toma la conversación
+      await pending; await sleep(300);
+      ok('el negocio tomó la conversación mientras el asistente pensaba → no le escribe encima', paused.status === 200 && sendAttempts() === before && msgs(D, 'assistant').length === 1 && ownerLogs() === 1,
+        `pause=${paused.status} intentos=${sendAttempts() - before} guardados=${msgs(D, 'assistant').length}`);
+      ok('el mensaje del cliente queda guardado', msgs(D, 'user').length === 2 && convOf(D).needs_attention === 1);
+
+      // Lo mismo, pero durante la espera de "escribiendo…" (la respuesta ya estaba guardada).
+      sql.prepare('UPDATE businesses SET response_delay = 2 WHERE id = ?').run(bizId); sql.pragma('wal_checkpoint(FULL)');
+      await send(E, 'hola', 'Buen día 😊 ¿En qué te puedo ayudar?');
+      before = sendAttempts();
+      await req('POST', '/test/mock-reply', { reply: 'La limpieza sale $2.000.' });
+      pending = req('POST', '/test/inject-message', { businessId: bizId, customerPhone: E, text: 'cuanto sale la limpieza?' });
+      await sleep(700);
+      const storedEarly = msgs(E, 'assistant').length;
+      await req('PATCH', `/api/conversations/${convOf(E).id}/pause`, {}, cookie);
+      await pending; await sleep(300);
+      ok('lo tomó durante la espera → tampoco sale', storedEarly === 2 && sendAttempts() === before && ownerLogs() === 2, `guardados=${storedEarly} intentos=${sendAttempts() - before}`);
+      ok('en la conversación queda anotado que no se envió', msgs(E, 'assistant')[1].startsWith('La limpieza sale $2.000.') && msgs(E, 'assistant')[1].includes(guard.NOT_SENT_NOTE), msgs(E, 'assistant')[1]);
+      sql.prepare('UPDATE businesses SET response_delay = 0 WHERE id = ?').run(bizId); sql.pragma('wal_checkpoint(FULL)');
       sql.close();
     } catch (e) {
       ok('prueba con servidor sin errores', false, e.stack || e.message);

@@ -261,7 +261,7 @@ const relevance = require('./relevance');
 initAnthropicKey(_apiKey);
 const { handleOwnerBookingReply, checkBookingTimeouts, notifyOwnerOfBooking, resolveBooking } = require('./bookings');
 const { extractPricesFromMany, enforcePriceCap } = require('./pricecap');
-const { pickFlyers, parseAdReferral, adContextNote, FLYERS_MAX_PER_REPLY } = require('./flyers');
+const { pickFlyers, parseAdReferral, adContextNote, stripAdMentions, FLYERS_MAX_PER_REPLY } = require('./flyers');
 const adsOnly = require('./ads-only');
 const { buildSources: buildGroundingSources, groundReply, findUngrounded, summarizeViolations, groundingMode, isTeamDeferral } = require('./grounding');
 // Controles extra de respuesta (por negocio, apagados por defecto): catálogo y afirmaciones.
@@ -5237,6 +5237,19 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   imgTextBefore = sanitizeForClient(imgTextBefore, logError);
   imgTextAfter  = sanitizeForClient(imgTextAfter, logError);
 
+  // ── Vino desde un anuncio: al cliente no se le habla de "el anuncio" (src/flyers.js).
+  if (adReferral) {
+    try {
+      const _ad = stripAdMentions(reply, text || '');
+      if (_ad.removed > 0) {
+        logError('ad-mention', { message: `removed biz=${business.id} conv=${conversation.id} sentences=${_ad.removed}`, stack: '' });
+        reply = _ad.text;
+      }
+    } catch (adErr) {
+      logError('ad-mention-error', { message: `biz=${business.id} conv=${conversation.id} ${adErr.message}`, stack: '' });
+    }
+  }
+
   // ── Freno de salida (obligatorio, todos los caminos: texto, partes divididas, imagen + texto).
   // Si el modelo escribió en el chat un mensaje para el equipo ("Te aviso que un cliente
   // quiere…"), esa parte NO se le manda al cliente: se le manda al dueño por el canal de avisos
@@ -5289,20 +5302,39 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     }
   }
 
-  // ── No repetir "ya le avisé al equipo" (src/repeat-guard.js) ─────────────
-  // Si lo último que recibió el cliente (hace menos de 10 minutos) fue el aviso de que el equipo
-  // le escribe, y esta respuesta es otra vez solo ese aviso, no se manda nada: el mensaje del cliente queda
-  // guardado y los avisos al dueño siguen como siempre. Nunca calla la respuesta a una pregunta
-  // nueva, una que hizo el código de la agenda (un pedido anotado, horarios), una urgencia, ni
-  // una con imagen o PDF.
+  // ── Cuándo NO se manda la respuesta (src/repeat-guard.js) ────────────────
+  // 1. Alguien del negocio empezó a contestarle al cliente (desde su teléfono o desde el panel)
+  //    mientras el asistente preparaba esta respuesta: no se le escribe encima.
+  // 2. Lo último que recibió el cliente (hace menos de 10 minutos) fue el aviso de que el equipo
+  //    le escribe, y esta respuesta es otra vez solo ese aviso.
+  // 3. El cliente mandó un "Ah" / "ok" / "Leí mal" y la respuesta sería pura cortesía.
+  // En los tres casos el mensaje del cliente queda guardado y los avisos al dueño siguen como
+  // siempre. Nunca se calla la respuesta a una pregunta nueva, una que hizo el código de la
+  // agenda (un pedido anotado, horarios), una urgencia, ni una con imagen o PDF.
   let _quiet = false;
+  let _ownerTookOver = false;
+  const _canStayQuiet = !(_agendaByCode && !_agendaHandoff) && !isUrgente && !imageToSend && !sendDoc && flyersToSend.length === 0 && partnerCardsToSend.length === 0;
+  // ¿Alguien del negocio le escribió al cliente (o tomó la conversación en el panel) después de
+  // que empezó a procesarse este mensaje?
+  const _ownerWroteMeanwhile = () => {
+    const _fresh = getConversationById(conversation.id);
+    return !!_fresh && _fresh.needs_attention === 1 && (
+      (_fresh.paused_reason === 'owner' && !!_fresh.owner_paused_at && _fresh.owner_paused_at !== conversation.owner_paused_at)
+      || (!!_fresh.human_paused_at && _fresh.human_paused_at !== conversation.human_paused_at));
+  };
   try {
-    const _codeAnswer = _agendaByCode && !_agendaHandoff;
-    if (!_codeAnswer && !isUrgente && !imageToSend && !sendDoc && flyersToSend.length === 0 && partnerCardsToSend.length === 0) {
-      const _q = repeatGuard.shouldStayQuiet({ reply, userText: text || '', history: getRecentConversationHistory(conversation.id, 8) });
-      if (_q.quiet) {
+    if (_canStayQuiet) {
+      const _ownerNow = _ownerWroteMeanwhile();
+      if (_ownerNow) {
         _quiet = true;
-        logError('repeat-guard', { message: `quiet biz=${business.id} conv=${conversation.id} reason=${_q.reason} last_notice_min_ago=${_q.agoMin} chars=${reply.length}`, stack: '' });
+        _ownerTookOver = true;
+        logError('repeat-guard', { message: `quiet biz=${business.id} conv=${conversation.id} reason=owner_took_over chars=${reply.length}`, stack: '' });
+      } else {
+        const _q = repeatGuard.shouldStayQuiet({ reply, userText: text || '', history: getRecentConversationHistory(conversation.id, 8) });
+        if (_q.quiet) {
+          _quiet = true;
+          logError('repeat-guard', { message: `quiet biz=${business.id} conv=${conversation.id} reason=${_q.reason} last_msg_min_ago=${_q.agoMin} chars=${reply.length}`, stack: '' });
+        }
       }
     }
   } catch (rgErr) {
@@ -5480,6 +5512,22 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
     if (_remaining > 0) await sleep(_remaining);
   }
 
+  // Segundo control, pegado al envío: si alguien del negocio le escribió al cliente durante la
+  // espera ("escribiendo…"), la respuesta no sale. Como ya estaba guardada, queda anotado en la
+  // conversación que no se envió.
+  if (!_quiet && _canStayQuiet) {
+    try {
+      if (_ownerWroteMeanwhile()) {
+        _quiet = true;
+        _ownerTookOver = true;
+        appendToMessage(_replyMessageId, `\n\n${repeatGuard.NOT_SENT_NOTE}`);
+        logError('repeat-guard', { message: `quiet biz=${business.id} conv=${conversation.id} reason=owner_took_over late=1 chars=${reply.length}`, stack: '' });
+      }
+    } catch (rgErr) {
+      logError('repeat-guard-error', { message: `biz=${business.id} conv=${conversation.id} late ${rgErr.message}`, stack: rgErr.stack || '' });
+    }
+  }
+
   try {
     if (_quiet) {
       // Callado: no sale nada para el cliente.
@@ -5560,7 +5608,8 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
   // or because the reply says so. The conversation is marked for attention and the owner
   // gets the client's question, at most once per conversation every 2 hours.
   // (si el freno de salida ya avisó al dueño en este mensaje, no se manda un segundo aviso)
-  const _pendingData = !_priceCapNotified && !_teamMsgBlocked && !_agendaByCode && (_grounding?.action === 'replaced' || dataPendingMarker || isTeamDeferral(reply));
+  // (si alguien del negocio ya le está contestando al cliente, tampoco hace falta avisarle)
+  const _pendingData = !_ownerTookOver && !_priceCapNotified && !_teamMsgBlocked && !_agendaByCode && (_grounding?.action === 'replaced' || dataPendingMarker || isTeamDeferral(reply));
   const _pendingRecent = _pendingData && ownerAlertRecentlySent(conversation.id, 'data_pending', PENDING_DATA_ALERT_SEC);
   const _pendingSubject = '❓ Dato sin cargar — el cliente espera respuesta';
   if (_pendingData && !conversation.needs_human) setNeedsHuman(conversation.id, 1);
@@ -5580,7 +5629,7 @@ async function _processIncomingMessage(business, waCredentials, { msgId, custome
         },
       }).catch(err => console.error('[notify-pending-data]', err.message));
     }
-  } else if (needsHuman && !conversation.needs_human) {
+  } else if (needsHuman && !conversation.needs_human && !_ownerTookOver) {
     setNeedsHuman(conversation.id, 1);
     const owner = getUserByBusinessId(business.id);
     notifyOwnerOfPause({

@@ -22,10 +22,20 @@
  * repetidos salieron entre 18 y 81 segundos después del primero. Es gente que sigue escribiendo
  * enseguida; una ventana larga solo agregaría el riesgo de dejar a alguien sin respuesta.
  *
+ * Segunda regla, misma idea: no contestar por contestar. La gente escribe "Ah", "Leí mal", "ok"
+ * o un pulgar, y el asistente contestaba cada uno con una frase de relleno ("¿Hay algo en lo que
+ * pueda ayudarte?", "No hay problema! Si después tenés alguna consulta, acá estamos"). Si el
+ * mensaje del cliente es solo eso, la respuesta sería solo cortesía y el asistente ya le escribió
+ * hace menos de 10 minutos, no se manda nada. Un "gracias" se sigue contestando.
+ *
  * Vale para todos los negocios. Solo mira textos: no llama a ningún servicio.
  */
 
 const { isTeamDeferral, norm } = require('./grounding');
+
+// Nota que se agrega a una respuesta ya guardada que al final no se envió (alguien del negocio
+// empezó a contestar durante la espera). La ve el dueño en la conversación.
+const NOT_SENT_NOTE = '[No se envió: alguien del negocio ya le estaba respondiendo al cliente]';
 
 // Cuánto dura "ya te avisé recién" (ver arriba por qué 10 minutos).
 const QUIET_WINDOW_MS = 10 * 60 * 1000;
@@ -115,6 +125,44 @@ function isQuestion(text) {
   return QUESTION_START_RE.test(clean(raw));
 }
 
+// ── No contestar por contestar ────────────────────────────────────────────────
+
+// El mensaje del cliente no pide ni cuenta nada: "Ah", "Leí mal", "ok", "dale", "jaja", un emoji.
+// "Gracias" y "hola" no están: esos se contestan.
+const FILLER_RE = /^(?:a+h*|ah+ (?:ok+|bueno|bien|dale|listo|mira|ta|si+)|aja+|aha+|m+|m+h+m*|o+h+|u+h+|ok+|oki|okey|okay|oka|dale|listo|bien|bueno|perfecto|genial|joya|barbaro|buenisimo|claro|entiendo|ya|ya esta|ta|taa+|si+|sisi|si si|sip|lei mal|me confundi|me equivoque|perdon|disculpa|disculpame|nada|no nada|nada nada|ja(?:ja)+|je(?:je)+|ji(?:ji)+)$/;
+function isFiller(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 24 || /[?¿\d]/.test(raw)) return false;
+  const t = clean(raw);
+  if (!t) return !/[a-zñ]/i.test(norm(raw));   // solo emojis o signos
+  return FILLER_RE.test(t);
+}
+
+// Frases de pura cortesía u ofrecimiento genérico de ayuda. Cada parte de la respuesta tiene que
+// ser una de estas para que la respuesta cuente como "solo cortesía".
+const POLITE_PART_RE = new RegExp('^(?:' + [
+  '(?:hay )?algo (?:mas )?en (?:lo )?que (?:te )?(?:pueda|puedo|podamos|podemos) ayudar(?:te)?',
+  'en que (?:mas )?(?:te )?(?:puedo|podemos|pueda) ayudar(?:te)?',
+  '(?:necesitas|precisas|queres) algo mas',
+  'no hay (?:ningun )?(?:problema|drama)', 'no pasa nada', 'no te preocupes', 'tranqui(?:la|lo)?', 'todo bien', 'esta todo bien',
+  '(?:si )?(?:despues |luego |mas adelante |mas tarde )?(?:tenes|te surge|surge|te queda|necesitas) (?:alguna |otra |alguna otra |cualquier )?(?:consulta|duda|pregunta|cosa)(?: mas)?',
+  '(?:cualquier (?:cosa|consulta|duda)|lo que necesites)(?: que necesites)?(?: nos| me)? ?(?:avisas|avisame|avisanos|escribis|escribinos|escribime|consultame|consultanos|estamos|aca estamos|estamos aca|estamos por aca)?',
+  '(?:aca|aqui|por aca) estamos(?: para (?:lo que necesites|ayudarte|cualquier cosa))?',
+  'estamos (?:aca|por aca|a las ordenes|para ayudarte|para lo que necesites)', '(?:quedo |quedamos )?a las ordenes',
+  'de nada', 'por nada', 'no hay de que', '(?:muchas )?gracias(?: a (?:vos|ti|usted|ustedes))?', 'un gusto', 'con gusto',
+  '(?:que )?(?:tengas|tengan|pases|pasen) (?:un |una |muy )?(?:buen|buena|lindo|linda|excelente) (?:dia|tarde|noche|finde|fin de semana|jornada|resto del dia|semana)(?: tambien)?',
+  'hasta (?:pronto|luego|manana)', 'saludos', 'un abrazo', 'nos vemos',
+  'perfecto', 'genial', 'dale', 'listo', 'buenisimo', 'barbaro', 'claro', 'entiendo', 'ok', 'joya', 'excelente', 'bien', 'bueno',
+  'hola', 'buen dia', 'buenos dias', 'buenas(?: tardes| noches)?',
+].join('|') + ')$');
+/** ¿La respuesta es solo cortesía (no informa, no pide ni pregunta nada concreto)? */
+function isOnlyPoliteness(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 160 || /\d/.test(t)) return false;
+  const parts = t.split(/[.!?¿¡,;:\n]+|\s[—–-]\s/).map(clean).filter(Boolean);
+  return parts.length > 0 && parts.every((p) => POLITE_PART_RE.test(p));
+}
+
 /**
  * ¿Conviene no contestar nada?
  * @param {object} p
@@ -125,19 +173,25 @@ function isQuestion(text) {
  * @returns {{ quiet: boolean, reason?: string, agoMin?: number }}
  */
 function shouldStayQuiet({ reply, userText = '', history = [], nowMs = Date.now() }) {
-  if (!isOnlyDeferral(reply)) return { quiet: false };
+  const notice = isOnlyDeferral(reply);
+  const polite = !notice && isOnlyPoliteness(reply) && isFiller(userText);
+  if (!notice && !polite) return { quiet: false };
   // Pregunta nueva: se contesta, aunque la respuesta sea otra vez "te lo confirma el equipo".
   if (isQuestion(userText)) return { quiet: false };
+  // Lo último que el cliente RECIBIÓ: una respuesta guardada que no se envió no cuenta.
   let last = null;
   for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i] && history[i].role === 'assistant') { last = history[i]; break; }
+    const h = history[i];
+    if (h && h.role === 'assistant' && !String(h.content || '').includes(NOT_SENT_NOTE)) { last = h; break; }
   }
-  if (!last || !isDeferral(last.content)) return { quiet: false };
+  if (!last) return { quiet: false };
+  // El aviso solo se calla si lo último que recibió el cliente fue ese aviso.
+  if (notice && !isDeferral(last.content)) return { quiet: false };
   const at = toMs(last.created_at);
   if (!Number.isFinite(at)) return { quiet: false };
   const ago = nowMs - at;
   if (ago < 0 || ago > QUIET_WINDOW_MS) return { quiet: false };
-  return { quiet: true, reason: 'deferral_again', agoMin: Math.round(ago / 60000) };
+  return { quiet: true, reason: notice ? 'deferral_again' : 'nothing_to_add', agoMin: Math.round(ago / 60000) };
 }
 
-module.exports = { isDeferral, isOnlyDeferral, isQuestion, shouldStayQuiet, QUIET_WINDOW_MS };
+module.exports = { isDeferral, isOnlyDeferral, isQuestion, isFiller, isOnlyPoliteness, shouldStayQuiet, QUIET_WINDOW_MS, NOT_SENT_NOTE };

@@ -41,4 +41,20 @@ function adContextNote(ad) {
   return `[Contexto: esta persona escribió tocando un anuncio del negocio. Título del anuncio: «${ad.headline || ''}». Texto del anuncio: «${ad.body || ''}». Su mensaje es sobre lo que ofrece ese anuncio.]`;
 }
 
-module.exports = { pickFlyers, parseAdReferral, adContextNote, FLYERS_MAX_PER_REPLY };
+// The customer never hears about "el anuncio": the ad text is context for the assistant, and
+// often it is only the business name. A sentence like "El anuncio no especifica una promo en
+// particular." is dropped from the reply, unless the customer brought up the ad first or nothing
+// usable would be left.
+const AD_WORD_RE = /\b(anuncio|anuncios|publicidad|publicidades)\b/;
+function stripAdMentions(reply, userText = '') {
+  const norm = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const src = String(reply || '');
+  if (!AD_WORD_RE.test(norm(src)) || AD_WORD_RE.test(norm(userText))) return { text: src, removed: 0 };
+  const sentences = src.split(/(?<=[.!?\n])/);
+  const kept = sentences.filter((sn) => !AD_WORD_RE.test(norm(sn)));
+  const text = kept.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+  if (text.replace(/[^\p{L}]/gu, '').length < 12) return { text: src, removed: 0 };
+  return { text, removed: sentences.length - kept.length };
+}
+
+module.exports = { pickFlyers, parseAdReferral, adContextNote, stripAdMentions, FLYERS_MAX_PER_REPLY };

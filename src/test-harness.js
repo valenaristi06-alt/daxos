@@ -31,7 +31,8 @@ function register(app, processIncomingMessage, getBusinessById) {
   app.post('/test/mock-reply', (req, res) => {
     if (!guardToken(req, res)) return;
     const { _pushTestMockReply } = require('./claude');
-    _pushTestMockReply(req.body.reply);
+    // Optional delayMs: the fake model takes that long to answer.
+    _pushTestMockReply(req.body.delayMs ? { reply: req.body.reply, delayMs: Number(req.body.delayMs) } : req.body.reply);
     res.json({ ok: true });
   });
 
@@ -41,7 +42,7 @@ function register(app, processIncomingMessage, getBusinessById) {
   // the booking (createAppointment + recordOwnerAlert) from completing first.
   app.post('/test/inject-message', async (req, res) => {
     if (!guardToken(req, res)) return;
-    const { businessId, customerPhone, text } = req.body;
+    const { businessId, customerPhone, text, adReferral } = req.body;
     const business = getBusinessById(Number(businessId));
     if (!business) return res.status(404).json({ error: 'business not found' });
     const fakeCreds = { provider: 'test-noop', phoneNumberId: 'test', accessToken: null };
@@ -52,6 +53,8 @@ function register(app, processIncomingMessage, getBusinessById) {
         text,
         msgTimestamp:      null,
         msgTimestampField: null,
+        // Optional: the message came from an ad ({ headline, body }).
+        ...(adReferral && typeof adReferral === 'object' ? { adReferral: { headline: String(adReferral.headline || ''), body: String(adReferral.body || '') } } : {}),
       });
       res.json({ ok: true });
     } catch (err) {
