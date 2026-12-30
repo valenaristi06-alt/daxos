@@ -219,6 +219,10 @@ function parseAction(reply) {
 
 const CANCEL_INTENT_RE = /cancel|anul|dar de baja|suspend|no (voy|puedo|podre|llego|vamos|podemos|quiero)|borra/;
 const MOVE_INTENT_RE = /cambi|mov|pas(a|ar|ame|alo)|reprogram|reagend|correr|otro (dia|horario)|otra hora|en vez|mejor/;
+// "al final no va a poder ir", "se nos complicó": cannot come, without the word cancel.
+const CANT_COME_RE = /no (va|van|vas|voy|vamos) a (poder|ir|llegar|asistir)|no (puede|pueden|llega|llegan|llegamos|viene|vienen|vendra|vendran|asist\w*)\b|se (me|nos|le|les) complic|imposible (ir|llegar)/;
+// The customer is rescheduling: said so, or said they cannot make it.
+const RESCHEDULE_RE = /cambi|mover|muev|pasar|pasam|pasalo|pasarlo|reprogram|reagend|correr|otro dia|otra hora|otro horario|en vez|quedar para|semana que viene|sem q viene|proxima semana|otra semana/;
 
 // ── Tratamientos que agenda el equipo (businesses.agenda_team_only) ──────────
 // Por ejemplo extracciones: el tiempo depende del caso y las agenda una persona. Si el cliente
@@ -455,6 +459,72 @@ async function handleReply({ business, conversation, customerPhone, userText, re
     return booking;
   };
 
+  // ── The model said "cancel" and the customer did not ────────────────────────────
+  // Real case: a customer was moving her appointment ("Dale lunes a las 10"), the model sent a
+  // cancel tag, the code asked "¿Querés cancelar…? Respondeme sí", she said yes thinking of the
+  // change, and the appointment was cancelled with no new one. Her next "Muchas gracias!" got
+  // "¿Querés cancelar tu turno del martes?". What the customer wrote decides what the tag is:
+  //   · asks to cancel, or cannot come   → the cancel flow below, as always
+  //   · is choosing a new day and time   → a change: it goes through the move flow
+  //   · neither                          → the tag is ignored
+  let moveFromCancel = null;      // null | { backed: boolean }
+  let cancelTagIgnored = false;
+  if (action && action.kind === 'cancel' && !confirmedByCustomer) {
+    const apt0 = ownApt(action.aptCode);
+    const un0 = auto.norm(userText);
+    const wantsCancel = CANCEL_INTENT_RE.test(un0) || CANT_COME_RE.test(un0)
+      || (auto.isAffirmative(userText) && /cancel/.test(auto.norm(prevAssistantText)));
+    if (apt0 && !wantsCancel && !tooLateToChange(apt0)) {
+      const aptDate0 = mvdDateOf(apt0.starts_at), aptMin0 = auto.toMin(agenda.utcIsoToMvdHHMM(apt0.starts_at));
+      const uDates = [...auto.parseDays(userText, todayStr).dates];
+      const uTimes = auto.parseTimes(userText);
+      const namesThisApt = uDates.includes(aptDate0) || uTimes.some((m) => m.options.includes(aptMin0));
+      // "nos vemos el martes" about another appointment she already has is not a new day.
+      const aboutOtherApt = upcoming.some(([, a]) => a.id !== apt0.id && uDates.includes(mvdDateOf(a.starts_at))
+        && (uTimes.length === 0 || uTimes.some((m) => m.options.includes(auto.toMin(agenda.utcIsoToMvdHHMM(a.starts_at))))));
+      const recent = [userText, ...earlierUserTexts.slice(-4)];
+      const context = recent.some((t) => { const n = auto.norm(t); return RESCHEDULE_RE.test(n) || CANT_COME_RE.test(n) || CANCEL_INTENT_RE.test(n); });
+      if ((uDates.length > 0 || uTimes.length > 0) && !namesThisApt && !aboutOtherApt) {
+        // A new day and time, in the customer's words (the day may come from the single day the
+        // assistant had just offered).
+        const pDates = [...auto.parseDays(prevAssistantText, todayStr).dates];
+        const date = uDates.length === 1 ? uDates[0] : (uDates.length === 0 && pDates.length === 1 ? pDates[0] : null);
+        const duration = Math.round((new Date(apt0.ends_at) - new Date(apt0.starts_at)) / 60000);
+        let time = null;
+        if (date && uTimes.length === 1) {
+          const opts = uTimes[0].options.map(auto.hhmm);
+          time = opts.find((t) => agenda.checkSlot(business, date, t, duration, { nowMs, excludeAptId: apt0.id }).ok)
+            || opts.find((t) => t >= '08:00') || opts[0];
+        }
+        if (date && time) {
+          // Which appointment, and that it is a change, must come from the customer too:
+          // otherwise the code asks "¿te paso tu turno del … al …?" before touching anything.
+          const named = upcoming.length <= 1 || recent.some((t) => auto.parseDays(t, todayStr).dates.has(aptDate0)
+            || auto.parseTimes(t).some((m) => m.options.includes(aptMin0)));
+          moveFromCancel = { backed: named && context };
+          audit(`tag=cancel result=read_as_move slot=${date}T${time} backed=${moveFromCancel.backed}`);
+          events.push('cancel_read_as_move');
+          action = { kind: 'move', aptCode: action.aptCode, date, time };
+        } else if (context) {
+          serverReply = `¿Para qué día y hora querés pasar tu turno del ${summary(apt0.starts_at)}?`;
+          audit('tag=cancel result=asked_new_slot');
+          events.push('cancel_read_as_move');
+          action = null;
+        } else {
+          audit('tag=cancel result=ignored:no_intent');
+          events.push('cancel_ignored');
+          action = null;
+          cancelTagIgnored = true;
+        }
+      } else if (!namesThisApt) {
+        audit('tag=cancel result=ignored:no_intent');
+        events.push('cancel_ignored');
+        action = null;
+        cancelTagIgnored = true;
+      }
+    }
+  }
+
   if (action && (action.kind === 'book' || action.kind === 'move')) {
     const isMove = action.kind === 'move';
     const apt = isMove ? ownApt(action.aptCode) : null;
@@ -497,8 +567,9 @@ async function handleReply({ business, conversation, customerPhone, userText, re
             freeByDate: new Map(agenda.getAvailability(business, svc.duration, { nowMs, excludeAptId: apt ? apt.id : null })
               .map((d) => [d.date, new Set(d.times.map(auto.toMin))])),
           });
-        const moveBacked = !isMove || confirmedByCustomer || MOVE_INTENT_RE.test(auto.norm(userText))
-          || MOVE_INTENT_RE.test(auto.norm(prevAssistantText)) || earlierUserTexts.slice(-3).some((t) => MOVE_INTENT_RE.test(auto.norm(t)));
+        const moveBacked = moveFromCancel ? moveFromCancel.backed
+          : (!isMove || confirmedByCustomer || MOVE_INTENT_RE.test(auto.norm(userText))
+            || MOVE_INTENT_RE.test(auto.norm(prevAssistantText)) || earlierUserTexts.slice(-3).some((t) => MOVE_INTENT_RE.test(auto.norm(t))));
         if (!grounded.ok || !moveBacked) {
           const verb = isMove ? `paso tu turno del ${summary(apt.starts_at)} al` : `${ctx.autoConfirm ? 'reservo' : 'anoto'} ${svc.name} el`;
           const q = askConfirm({ kind: action.kind, svcId: svc.id, aptCode: action.aptCode || null, date: action.date, time: action.time },
@@ -662,7 +733,12 @@ async function handleReply({ business, conversation, customerPhone, userText, re
   }
 
   let out = serverReply !== null ? serverReply : visible;
-  if (serverReply === null) {
+  if (serverReply === null && cancelTagIgnored) {
+    // Nothing was cancelled, so no sentence about cancelling goes out.
+    const kept = auto.dropClaims(out).split(/(?<=[.!?\n])/).filter((sn) => !/cancel|anul/.test(auto.norm(sn))).join('')
+      .replace(/\n{3,}/g, '\n\n').trim();
+    out = kept.replace(/[^\p{L}]/gu, '').length >= 4 ? kept : '¿En qué te puedo ayudar? 😊';
+  } else if (serverReply === null) {
     // The model corrected itself inside the message ("…dejame revisar, el último es 18:30"):
     // only its final answer goes out.
     const rethink = auto.dropThinkingAloud(out);

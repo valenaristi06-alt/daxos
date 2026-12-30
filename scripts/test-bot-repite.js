@@ -306,7 +306,9 @@ const times = (t) => auto.parseTimes(t).map((m) => m.options.map(auto.hhmm).join
     await turn(biz, c, `quiero turno el ${w} ${ddmm(D1)} a las 10`, `[TURNO_RESERVAR:S1|${D1}|10:00]`);
     const code = Object.keys(flow.buildContext({ business: db.getBusinessById(biz.id), customerPhone: c.phone, state: c.state, waProfileName: null, userText: '' }).ctx.appointmentsMap)[0];
     r = await turn(biz, c, 'hola', `[TURNO_CANCELAR:${code}]`);
-    ok('el modelo quiere cancelar sin que lo pidan → el código pregunta', /¿Querés cancelar/.test(r.reply) && confirmedCount(biz.id) === 1, r.reply);
+    ok('el modelo quiere cancelar y el cliente solo saludó → no se le pregunta por cancelar', !/cancel/i.test(r.reply) && confirmedCount(biz.id) === 1, r.reply);
+    r = await turn(biz, c, 'al final no va a poder ir', `[TURNO_CANCELAR:${code}]`);
+    ok('dice que no puede ir, sin decir "cancelar" con claridad → el código pregunta', /¿Querés cancelar/.test(r.reply) && confirmedCount(biz.id) === 1, r.reply);
     r = await turn(biz, c, 'si para atlantida', 'Ok');
     ok('"si para atlantida" NO cancela un turno (ahí hace falta un sí limpio)', confirmedCount(biz.id) === 1, r.reply);
   }
@@ -441,6 +443,70 @@ const times = (t) => auto.parseTimes(t).map((m) => m.options.map(auto.hhmm).join
     c = newConv(biz, [{ role: 'assistant', content: `El ${w} ${ddmm(D1)} tengo a las 10:00 o 10:30. ¿Cuál preferís?`, created_at: old(2) }]);
     r = await turn(biz, c, 'buenísimo', 'Listo, ya quedó reservado 😊');
     ok('le estaban ofreciendo horarios hace 2 minutos → también como antes', r.events.includes('guard:claim') && /Todavía no te reservé nada/.test(r.reply), r.reply);
+  }
+
+  // ── I. El modelo dice "cancelar" y el cliente no ──────────────────────────────
+  console.log('\n--- I. Quería CAMBIAR el turno y el asistente le preguntaba si lo cancelaba ---');
+  {
+    const w1 = dayWord(D1), w2 = dayWord(D2);
+    const svcId = (b) => raw.prepare('SELECT id FROM agenda_services WHERE business_id = ?').get(b.id).id;
+    const status = (id) => raw.prepare('SELECT status FROM agenda_appointments WHERE id = ?').get(id).status;
+    const codeOf = (biz, c, startsAt) => {
+      const map = flow.buildContext({ business: db.getBusinessById(biz.id), customerPhone: c.phone, state: c.state, waProfileName: null, userText: '' }).ctx.appointmentsMap;
+      return Object.keys(map).find((k) => map[k].starts_at === startsAt);
+    };
+    // Como en el caso real: dos turnos a su número, y quiere pasar el primero para otro día.
+    const setup = (autoConfirm) => {
+      const biz = makeBusiness({ autoConfirm });
+      const c = newConv(biz);
+      const a = db.createAppointment({ businessId: biz.id, customerPhone: c.phone, serviceId: svcId(biz), clientName: 'Laura', startsAt: iso(D1, '09:30'), endsAt: plus30(D1, '09:30') });
+      const b = db.createAppointment({ businessId: biz.id, customerPhone: c.phone, serviceId: svcId(biz), clientName: 'Laura', startsAt: iso(D2, '11:00'), endsAt: plus30(D2, '11:00') });
+      c.history.push(
+        { role: 'user', content: 'Te confirme recién pero al final no va a poder ir' },
+        { role: 'assistant', content: 'Ay, no pasa nada 😊 ¿Querés cancelar el turno o lo pasamos para otro día?' },
+        { role: 'user', content: `El del ${w1} 9 30. Puede quedar para la sem q viene?` },
+        { role: 'assistant', content: `¡Claro! Tengo disponibilidad el ${w2} ${ddmm(D2)} desde las 10:00. ¿Qué horario te queda mejor?` },
+      );
+      return { biz, c, a, b };
+    };
+
+    let { biz, c, a, b } = setup(0);
+    let r = await turn(biz, c, `Dale ${w2} a las 10 😊`, `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]\nDale!`);
+    ok('elige día y hora nuevos y el modelo manda "cancelar" → NO se le pregunta si cancela', !/¿Querés cancelar/.test(r.reply) && r.events.includes('cancel_read_as_move'), r.reply);
+    ok('se toma como un cambio: el pedido le llega al equipo', pendingCount(biz.id) === 1 && /10:00/.test(lastPendingSlot(biz.id)) && /pedido de cambio/.test(r.reply), r.reply);
+    ok('el turno original sigue en pie hasta que el equipo confirme', status(a.id) === 'confirmed' && /sigue como estaba/.test(r.reply));
+    r = await turn(biz, c, 'Muchas  gracias!', `[TURNO_CANCELAR:${codeOf(biz, c, iso(D2, '11:00'))}]\n¡De nada! 😊`);
+    ok('"Muchas gracias!" y el modelo manda "cancelar" el otro turno → no se le pregunta nada de cancelar', r.reply === '¡De nada! 😊' && r.events.includes('cancel_ignored'), r.reply);
+    r = await turn(biz, c, 'Si', 'Perfecto 😊');
+    ok('y un "Si" después no cancela nada', status(a.id) === 'confirmed' && status(b.id) === 'confirmed', `${status(a.id)} ${status(b.id)}`);
+
+    ({ biz, c, a, b } = setup(1));
+    r = await turn(biz, c, `Dale ${w2} a las 10 😊`, `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]\nDale!`);
+    ok('con confirmación automática: el turno queda cambiado, no cancelado', /quedó cambiado/.test(r.reply) && r.reply.includes('10:00') && confirmedCount(biz.id) === 2
+      && raw.prepare("SELECT COUNT(*) n FROM agenda_appointments WHERE business_id = ? AND status = 'confirmed' AND starts_at = ?").get(biz.id, iso(D2, '10:00')).n === 1, r.reply);
+    ok('el otro turno no se toca', status(b.id) === 'confirmed');
+
+    // No dijo cuál turno ni que quería cambiarlo → el código pregunta antes de tocar nada.
+    biz = makeBusiness({ autoConfirm: 1 });
+    c = newConv(biz);
+    a = db.createAppointment({ businessId: biz.id, customerPhone: c.phone, serviceId: svcId(biz), startsAt: iso(D1, '09:30'), endsAt: plus30(D1, '09:30') });
+    b = db.createAppointment({ businessId: biz.id, customerPhone: c.phone, serviceId: svcId(biz), startsAt: iso(D2, '11:00'), endsAt: plus30(D2, '11:00') });
+    r = await turn(biz, c, `${w2} a las 10`, `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]\nListo`);
+    ok('sin decir cuál ni que es un cambio → pregunta "¿te paso tu turno del … al …?" y no cambia nada', /¿te paso tu turno del/.test(r.reply) && status(a.id) === 'confirmed' && confirmedCount(biz.id) === 2, r.reply);
+
+    // Lo que sigue igual.
+    ({ biz, c, a, b } = setup(1));
+    r = await turn(biz, c, `no voy a poder ir el ${w1}, cancelalo`, `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]`);
+    ok('pide cancelar y dice cuál → se cancela (como antes)', /Listo, cancelé tu turno/.test(r.reply) && status(a.id) === 'cancelled' && status(b.id) === 'confirmed', r.reply);
+    ({ biz, c, a, b } = setup(1));
+    r = await turn(biz, c, 'al final no va a poder ir', `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]`);
+    ok('"no va a poder ir" → pregunta si cancela (como antes), no cancela solo', /¿Querés cancelar tu turno/.test(r.reply) && status(a.id) === 'confirmed', r.reply);
+    ({ biz, c, a, b } = setup(1));
+    r = await turn(biz, c, `Gracias, nos vemos el ${w2}`, `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]\n¡Nos vemos! 😊`);
+    ok('nombra el día de su OTRO turno → no es un cambio ni una cancelación', r.reply === '¡Nos vemos! 😊' && status(a.id) === 'confirmed' && status(b.id) === 'confirmed', r.reply);
+    ({ biz, c, a, b } = setup(1));
+    r = await turn(biz, c, 'gracias!', `[TURNO_CANCELAR:${codeOf(biz, c, iso(D1, '09:30'))}]\nListo, cancelé tu turno. ¡Que tengas buen día!`);
+    ok('si el modelo además escribe "cancelé tu turno" → esa frase no sale (no se canceló nada)', !/cancel/i.test(r.reply) && /buen día/.test(r.reply) && status(a.id) === 'confirmed', r.reply);
   }
 
   // ── F. De punta a punta ───────────────────────────────────────────────────────

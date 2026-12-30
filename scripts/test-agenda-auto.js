@@ -275,7 +275,9 @@ async function turn(biz, c, userText, modelReply, waProfileName = null) {
     r = await turn(biz, c, `quiero un corte el ${w} ${ddmm(D1)} a las 13`, `[TURNO_RESERVAR:S1|${D1}|13:00]`);
     const before = confirmedCount(biz.id);
     r = await turn(biz, c, 'gracias', '[TURNO_CANCELAR:A1]\nListo, cancelado.');
-    ok('cancel tag when the customer did not ask to cancel → not cancelled, the code asks', confirmedCount(biz.id) === before && /¿Querés cancelar/.test(r.reply), r.reply);
+    ok('cancel tag on a plain "gracias" → not cancelled, and nothing about cancelling is said', confirmedCount(biz.id) === before && !/cancel/i.test(r.reply), r.reply);
+    r = await turn(biz, c, 'al final no va a poder ir', '[TURNO_CANCELAR:A1]\nListo, cancelado.');
+    ok('cancel tag when the customer says they cannot come, without asking to cancel → not cancelled, the code asks', confirmedCount(biz.id) === before && /¿Querés cancelar/.test(r.reply), r.reply);
     r = await turn(biz, c, `mejor pasame el turno al ${w} a las 16`, `[TURNO_CAMBIAR:A1|${D1}|16:00]`);
     ok('move to a free time → moved', r.events.some((e) => e.startsWith('moved:')) && r.reply.includes('16:00'), r.reply);
     const mine = raw.prepare("SELECT starts_at FROM agenda_appointments WHERE business_id = ? AND customer_phone = ? AND status='confirmed'").all(biz.id, c.phone);
